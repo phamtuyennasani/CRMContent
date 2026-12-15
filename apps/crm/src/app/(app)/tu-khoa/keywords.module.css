@@ -10,17 +10,52 @@
 .muted { font: var(--type-small); color: var(--ink-3); }
 .heading { display: flex; align-items: center; gap: 8px; }
 .heading svg { color: var(--accent); }
+.layout :global(.card), .output { scroll-margin-top: 84px; }
+@media (width >= 800px) {
+  a.jump { display: none; }
+}
+.link { color: var(--accent); font: var(--type-caption-bold); }
+.history { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 0; font: var(--type-label); }
+.history + .history { border-top: 1px solid var(--line-subtle); }
+.history > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.history small { display: block; margin-top: 3px; color: var(--ink-3); font: var(--type-small); }
+.history:hover strong, .history[aria-current] strong { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.output { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.layout .summary, .layout .progress {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 14px 16px; font: var(--type-secondary);
+}
+.progress { justify-content: space-between; }
+.summary .muted { flex: 1 1 190px; }
+.fees { margin-left: auto; font: var(--type-caption-medium); }
+.topics { display: grid; gap: 12px; }
+.heading { font: 600 17px/22px var(--font-title); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr)); gap: 14px; }
+.layout .topic { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px; min-width: 0; }
+.topic p { font: var(--type-small); color: var(--ink-2); }
+.topic strong { color: var(--ink); }
+.topic h3 { font: var(--type-card); }
+.topic a { margin-top: auto; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.tags span { white-space: normal; height: auto; min-height: 22px; max-width: 100%; }
 .layout .results { padding: 0; overflow: hidden; }
 .results :global(.card-header) { padding: 16px 18px; margin: 0; }
 .results :global(.table-scroll) { border: 0; border-radius: 0; }
 .results th { padding: 11px 12px; }
-.results th:first-child { width: 33%; }
+.results th:first-child { width: 33%; min-width: 165px; }
 .results th:last-child { text-align: right; }
-.results td { text-align: center; padding: 32px 12px; }
+.results td { padding: 13px 12px; vertical-align: middle; overflow-wrap: normal; }
+.results td:first-child { overflow-wrap: anywhere; }
+.results td:nth-child(4), .results td .muted { white-space: nowrap; }
+.actions, .pages { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
+.pages { padding: 12px 16px; gap: 8px; border-top: 1px solid var(--line-subtle); flex-wrap: wrap; }
+.pages span { margin-right: auto; }
 @media (width < 1200px) {
   .layout { grid-template-columns: 310px minmax(0, 1fr); gap: 14px; }
 }
 @media (width < 800px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
-  .layout > div:last-child { grid-row: 1; }
+  .output { grid-row: 1; }
+  .fees { width: 100%; }
+  .layout :global(.card):not(.results) { padding: 16px; }
+  .results :global(.card-header) { flex-wrap: wrap; }
 }

@@ -42,7 +42,7 @@ function Illustration() {
   )
 }
 
-function PasswordStep({ state, action, pending }: StepProps) {
+function PasswordStep({ state, action, pending, otpEnabled }: StepProps & { otpEnabled: boolean }) {
   const [forgot, setForgot] = useState(false)
   const [remember, setRemember] = useState(true)
   return (
@@ -65,9 +65,9 @@ function PasswordStep({ state, action, pending }: StepProps) {
           Ghi nhớ đăng nhập<span className={styles.duration}>· tối đa 30 ngày</span>
         </Checkbox>
         <Button type="submit" size={48} loading={pending}>{pending ? 'Đang đăng nhập…' : 'Đăng nhập'}</Button>
-        <p>Đăng nhập trên thiết bị mới sẽ cần thêm mã OTP gửi qua email.</p>
+        {otpEnabled && <p>Đăng nhập trên thiết bị mới sẽ cần thêm mã OTP gửi qua email.</p>}
       </form>
-      <footer>Giờ Việt Nam · Phiên đăng nhập được bảo vệ bằng OTP</footer>
+      <footer>{otpEnabled ? 'Giờ Việt Nam · Phiên đăng nhập được bảo vệ bằng OTP' : 'Bản phát triển · Đăng nhập bằng mật khẩu'}</footer>
     </div>
   )
 }
@@ -180,7 +180,7 @@ function OtpStep({ state, action, pending, otp, trust, onTrustChange }: OtpProps
   )
 }
 
-export function LoginForm({ device }: { device: string }) {
+export function LoginForm({ device, otpEnabled }: { device: string, otpEnabled: boolean }) {
   const [state, action, pending] = useActionState<LoginState, FormData>(loginAction, {})
   // Gửi lại mã chỉ đặt lại các ô số và đồng hồ, giữ lựa chọn về thiết bị.
   // Mặc định không tin thiết bị: người dùng tự chọn, tránh máy dùng chung bỏ qua OTP.
@@ -200,7 +200,7 @@ export function LoginForm({ device }: { device: string }) {
       <section className={styles.formPanel}>
         {state.otp
           ? <OtpStep {...step} otp={state.otp} key={state.issued} trust={trust} onTrustChange={setTrust} />
-          : <PasswordStep {...step} />}
+          : <PasswordStep {...step} otpEnabled={otpEnabled} />}
       </section>
     </main>
   )

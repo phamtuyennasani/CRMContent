@@ -1,5 +1,6 @@
 export { createDatabase, connectionOptions, mysqlErrno, withTransaction, ER_DUP_ENTRY, ER_LOCK_DEADLOCK, ER_NO_SUCH_TABLE } from './client.ts'
 export type { Database, Tx } from './client.ts'
+export { mysqlUrlFromFields } from './config.ts'
 export { latestMigration, schemaVersion } from './version.ts'
 export type { DB } from './schema.ts'
 export { sql } from 'kysely'

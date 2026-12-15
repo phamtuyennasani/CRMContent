@@ -36,3 +36,14 @@ export function runtime(): Promise<Runtime> {
   state.crmRuntime ??= boot().catch(error => { state.crmRuntime = undefined; throw error })
   return state.crmRuntime
 }
+
+/** Chỉ gọi khi khởi động máy chủ Node.js. */
+export async function startRuntime() {
+  try {
+    await runtime()
+  } catch (error) {
+    console.error(`\nCRM không khởi động được.\n${error instanceof Error ? error.message : String(error)}\n`)
+    // Production phải báo lỗi cho trình quản lý tiến trình khi không mở được database.
+    if (process.env.NODE_ENV === 'production') process.exit(1)
+  }
+}

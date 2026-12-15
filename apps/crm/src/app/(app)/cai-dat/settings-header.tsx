@@ -3,7 +3,7 @@
 import { usePathname } from 'next/navigation'
 import Link from 'next/link'
 import { routes, type CrmMode } from '@crm/core/mode'
-import { Button, PageHeader, Tabs, Topbar } from '@/components/ui'
+import { Button, ButtonLink, PageHeader, Tabs, Topbar } from '@/components/ui'
 import { dateTime } from '@/components/settings/format'
 import styles from './settings.module.css'
 
@@ -30,7 +30,7 @@ export function SettingsHeader({ mode, dates }: { mode: CrmMode, dates: Record<s
       <PageHeader title="Cài đặt" description="Mỗi lần lưu cần nhập lại mật khẩu để xác nhận."
         actions={hasDefaults ? <Button type="reset" form="runtime" variant="secondary">Điền mặc định</Button>
           : current === keywords && (
-            <span role="status" className={styles.note}>Cài đặt Từ khóa sẽ dùng được khi có tính năng Từ khóa.</span>
+            <ButtonLink variant="secondary" href="/tu-khoa">Phân tích từ khóa</ButtonLink>
           )} />
       <div className={styles.tabs}>
         {mode === 'company' ? <Tabs label="Cài đặt" items={tabs} current={path} /> : (

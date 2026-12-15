@@ -192,6 +192,19 @@ export interface Cost {
 
 export type Usage = { input: number, output: number } | { images: number }
 
+/** Ghi cùng một định dạng giá cho lượt viết bài và phân tích từ khóa. */
+export function costColumns(price: PriceVersion | null, usage: Usage | null) {
+  if (!price || !usage || (price.mode === 'image') !== ('images' in usage)) return { cost_source: 'pending' as const }
+  const cost = priceCost(price, usage)
+  return {
+    price_id: price.id, cost_usd: cost.usd, cost_source: 'provider' as const,
+    pricing_snapshot: JSON.stringify({
+      mode: price.mode, currency: price.currency, inputPrice: price.inputPrice, outputPrice: price.outputPrice,
+      totalPrice: price.totalPrice, imagePrice: price.imagePrice, usdToVnd: price.usdToVnd, amount: cost.amount, vndExact: cost.vndExact,
+    }),
+  }
+}
+
 /**
  * Chi phí theo một phiên bản giá.
  * In/Out riêng: (In × giá In + Out × giá Out) ÷ 1.000.000. Giá chung: (In + Out) × giá ÷ 1.000.000. Ảnh: số ảnh × giá.

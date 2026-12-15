@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   acquireLease, assertMode, claimDelivery, claimJob, deleteExpired, duckDuckGoEndpoint, recoverExpiredDeliveries, runDelivery, type DeliveryContext,
+  recoverKeywordAnalyses, runKeywordOnce,
   ensureEncryptionContext, EnvError, loadEnvFile, parseEnv, recoverExpiredJobs, releaseLease, runJob, runScheduledRetention, runtimeSettings,
   SystemError, WriteError, type RuntimeSettings, type WriterContext,
 } from '@crm/core'
@@ -44,6 +45,7 @@ async function main() {
   const active = new Set<Promise<void>>()
   /** Webhook nhanh (tối đa 45 giây) nên chạy riêng, không chiếm chỗ của bài đang viết. */
   const sending = new Set<Promise<void>>()
+  let keywordTask: Promise<void> | undefined
   const controller = new AbortController()
   const stop = (signal: string) => { log('Đang dừng worker', { signal }); controller.abort() }
   process.once('SIGTERM', () => stop('SIGTERM'))
@@ -80,6 +82,12 @@ async function main() {
         if (recovered) log('Đã phục hồi bài bị treo', { recovered })
         const interrupted = await recoverExpiredDeliveries(deliveryCtx)
         if (interrupted) log('Đã phục hồi lệnh gửi bị treo', { interrupted })
+        if (env.mode === 'company') await recoverKeywordAnalyses(db)
+      }
+      if (env.mode === 'company' && !keywordTask && !controller.signal.aborted) {
+        keywordTask = runKeywordOnce(ctx).then(() => undefined, error => {
+          console.error('Lỗi khi phân tích từ khóa', error)
+        }).finally(() => { keywordTask = undefined })
       }
       // Giảm số luồng thì việc đang chạy vẫn chạy hết; chỉ không nhận thêm.
       while (sending.size < settings.deliveryConcurrency && !controller.signal.aborted) {
@@ -128,9 +136,9 @@ async function main() {
       }
       await sleep(settings.queuePollSeconds * 1000, undefined, { signal: controller.signal }).catch(() => undefined)
     }
-    if (active.size || sending.size) {
-      log('Đợi việc đang chạy', { writing: active.size, sending: sending.size })
-      await Promise.race([Promise.allSettled([...active, ...sending]), sleep(shutdownWaitMs)])
+    if (active.size || sending.size || keywordTask) {
+      log('Đợi việc đang chạy', { writing: active.size, sending: sending.size, keywords: Boolean(keywordTask) })
+      await Promise.race([Promise.allSettled([...active, ...sending, keywordTask]), sleep(shutdownWaitMs)])
     }
     await db.deleteFrom('worker_heartbeats').where('id', '=', workerId).execute()
   } finally {

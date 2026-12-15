@@ -29,8 +29,10 @@ describeDb('cài đặt và chế độ chạy', () => {
   })
 
   it('chạy song song vẫn chỉ có một khách hàng ẩn', async () => {
-    await Promise.all(Array.from({ length: 6 }, () => applyMode(db, 'single')))
-    expect(await db.selectFrom('customers').select('id').execute()).toHaveLength(1)
+    const changes = await Promise.all(Array.from({ length: 12 }, () => applyMode(db, 'single')))
+    expect(changes.filter(c => c.previous === null)).toHaveLength(1)
+    expect(changes.filter(c => c.previous === 'single')).toHaveLength(11)
+    expect(await db.selectFrom('customers').select('id').execute()).toEqual([{ id: await ownerCustomerId(db) }])
   })
 
   it('single → company → single giữ nguyên dữ liệu', async () => {

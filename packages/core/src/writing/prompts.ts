@@ -148,6 +148,7 @@ export interface WritingInput {
   /** Số từ mục tiêu. */
   length: number
   instructions: string | null
+  keywordBrief?: { country: string, business: string, audience: string, title?: string, intent?: string, angle?: string, related: string[] } | null
   locale: string
   siteDomain: string
   generateImages: boolean
@@ -295,6 +296,11 @@ function promptFields(input: WritingInput) {
     phong_cách: input.style,
     số_từ_mục_tiêu: input.length,
     yêu_cầu_bổ_sung: input.instructions,
+    ...(input.keywordBrief && { tham_khảo_từ_phân_tích_từ_khóa: {
+      thị_trường: input.keywordBrief.country, sản_phẩm: input.keywordBrief.business, độc_giả: input.keywordBrief.audience,
+      tiêu_đề_gợi_ý: input.keywordBrief.title, ý_định: input.keywordBrief.intent, góc_viết: input.keywordBrief.angle,
+      từ_khóa_liên_quan: input.keywordBrief.related,
+    } }),
     tên_miền_website: input.siteDomain,
   }
 }

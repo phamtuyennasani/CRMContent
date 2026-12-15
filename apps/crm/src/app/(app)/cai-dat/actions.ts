@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import {
   UserError, confirmPassword, readRuntimeSettings, retentionImpact, routes, saveOperations, saveRetention,
+  saveKeywordSettings, type KeywordSettingsInput,
   saveSmtpSettings, testSmtpSettings, type OperationsInput, type RetentionImpact, type RetentionInput, type SmtpInput,
 } from '@crm/core'
 import { runtime } from '@/server/runtime'
@@ -13,6 +14,7 @@ type Change =
   | { tab: 'operations', input: OperationsInput }
   | { tab: 'retention', input: RetentionInput }
   | { tab: 'smtp', input: SmtpInput }
+  | { tab: 'keywords', input: KeywordSettingsInput }
 
 export async function saveSettings(change: Change, password: string, confirmDeletion: boolean) {
   const { session, env } = await requirePage('settings')
@@ -20,6 +22,10 @@ export async function saveSettings(change: Change, password: string, confirmDele
   try {
     const confirmed = await confirmPassword(db, session, password)
     switch (change.tab) {
+      case 'keywords':
+        await saveKeywordSettings(db, env.mode, env.encryptionKey, confirmed, change.input)
+        revalidatePath(routes.keywords)
+        break
       case 'operations':
         await saveOperations(db, env.mode, confirmed, change.input)
         break

@@ -113,7 +113,12 @@ Mỗi bài có công tắc **"Tự gửi về website khi viết xong"**, lưu �
 
 ```dotenv
 CRM_MODE=single
-DATABASE_URL=mysql://...
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=crm
+DB_USERNAME=crmcontent
+DB_PASSWORD=
 ENCRYPTION_KEY=...
 PUBLIC_URL=https://crm.example.com
 MEDIA_DIR=/var/lib/crm/media

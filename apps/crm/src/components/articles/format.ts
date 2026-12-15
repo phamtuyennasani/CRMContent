@@ -38,7 +38,10 @@ export function href(path: string, params: Params, updates: Params = {}) {
   return query.size ? path + '?' + query : path
 }
 
-const names: Record<string, string> = { vi: 'Tiếng Việt', en: 'English', ja: '日本語', zh: '中文', ko: '한국어', fr: 'Français', de: 'Deutsch', es: 'Español', th: 'ไทย' }
+const names: Record<string, string> = {
+  vi: 'Tiếng Việt', en: 'English', ja: '日本語', zh: '中文', ko: '한국어', fr: 'Français', de: 'Deutsch', es: 'Español',
+  th: 'ไทย', 'zh-CN': 'Tiếng Trung giản thể', lo: 'Tiếng Lào', km: 'Tiếng Khmer', ru: 'Tiếng Nga',
+}
 export const language = (code: string) => names[code] ?? code
 export function source(job: { mode: string, is_translation: number, retry_of_job_id: string | null }) {
   if (job.retry_of_job_id || job.mode === 'rewrite') return 'Viết lại'

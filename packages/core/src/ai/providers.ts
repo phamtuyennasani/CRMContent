@@ -66,6 +66,18 @@ export interface ListedModel {
 
 const activeJobStatuses = ['scheduled', 'queued', 'writing'] as const
 
+/** Dùng chung số luồng giữa viết bài và phân nhóm từ khóa. */
+export async function providerBusy(tx: Tx, code: string) {
+  const provider = await tx.selectFrom('ai_providers').select('max_concurrency').where('code', '=', code).forUpdate().executeTakeFirst()
+  if (!provider) return false
+  const writing = await tx.selectFrom('jobs').select(eb => eb.fn.countAll().as('n'))
+    .where('status', '=', 'writing').where('key_mode', '=', 'service').where('provider_code', '=', code).executeTakeFirstOrThrow()
+  const keywords = await tx.selectFrom('keyword_analyses as k').innerJoin('ai_calls as a', 'a.analysis_id', 'k.id')
+    .select(eb => eb.fn.countAll().as('n')).where('k.status', '=', 'running')
+    .where('a.status', '=', 'running').where('a.provider_code', '=', code).executeTakeFirstOrThrow()
+  return Number(writing.n) + Number(keywords.n) >= provider.max_concurrency
+}
+
 const nameOf = (value: string) => {
   const name = value.trim().replace(/\s+/g, ' ')
   if (!name) throw new UserError('invalid_input', 'Nhập tên nhà cung cấp.')

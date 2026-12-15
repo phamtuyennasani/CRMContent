@@ -196,6 +196,10 @@ export async function deleteSite(db: Database, scope: SiteScope, id: string): Pr
     if (await tx.selectFrom('jobs').select('id').where('site_id', '=', id).limit(1).executeTakeFirst()) {
       throw new UserError('in_use', 'Không xóa được website còn bài viết hoặc lịch đăng. Xóa các bài của website trước.')
     }
+    if (await tx.selectFrom('keyword_analyses').select('id').where('site_id', '=', id)
+      .where('status', 'in', ['queued', 'running']).limit(1).executeTakeFirst()) {
+      throw new UserError('in_use', 'Website còn lượt phân tích từ khóa. Hãy hủy hoặc đợi phân tích xong trước khi xóa.')
+    }
     await tx.deleteFrom('article_groups').where('site_id', '=', id).execute()
     await tx.deleteFrom('sites').where('id', '=', id).execute()
   })

@@ -4,7 +4,7 @@
 .sources > div { align-items: stretch; }
 .sources label {
   min-height: 76px;
-  cursor: not-allowed;
+  cursor: pointer;
   border: 1px solid var(--line-strong);
   padding: 15px 16px;
   border-radius: var(--radius-14);
@@ -18,3 +18,5 @@
   box-shadow: 0 0 0 3px #2f6b5c1f;
 }
 .sources strong { display: block; font: 600 15px/19px var(--font-ui); color: var(--ink); margin-bottom: 3.5px; }
+.sources label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scope { max-width: 320px; }

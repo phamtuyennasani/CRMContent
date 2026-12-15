@@ -10,7 +10,7 @@ import { testConnection } from '../actions'
 import grid from '../settings.module.css'
 import styles from './smtp.module.css'
 
-export function SmtpForm({ view, children }: { view: SmtpView, children: ReactNode }) {
+export function SmtpForm({ view, children, otpEnabled }: { view: SmtpView, children: ReactNode, otpEnabled: boolean }) {
   const saved = {
     host: view.values?.host ?? '', port: String(view.values?.port ?? 587),
     fromEmail: view.values?.fromEmail ?? '', security: view.values?.security ?? 'starttls',
@@ -40,7 +40,7 @@ export function SmtpForm({ view, children }: { view: SmtpView, children: ReactNo
       {view.values ? (
         <div className={styles.banner}>
           <Notice icon={<Check20 />}>
-            <strong>Email đang hoạt động.</strong> Mã OTP đăng nhập được gửi từ {view.values.fromEmail}.
+            <strong>Email đang hoạt động.</strong> Địa chỉ gửi thư là {view.values.fromEmail}.
           </Notice>
         </div>
       ) : (
@@ -48,7 +48,9 @@ export function SmtpForm({ view, children }: { view: SmtpView, children: ReactNo
           {view.revision ? 'Không đọc được cấu hình SMTP. Hãy nhập và lưu lại.' : 'Chưa cấu hình email. Lưu máy chủ SMTP để gửi mã OTP.'}
         </Notice>
       )}
-      <Card title="Máy chủ gửi thư" description="Dùng để gửi mã OTP khi đăng nhập trên thiết bị mới và khi đổi email.">
+      <Card title="Máy chủ gửi thư" description={otpEnabled
+        ? 'Dùng để gửi mã OTP khi đăng nhập trên thiết bị mới và khi đổi email.'
+        : 'Bản phát triển chỉ gửi mã xác minh khi đổi email. OTP đăng nhập đã tắt.'}>
         <div className="stack">
           <div className={styles.server}>
             <Field label="Máy chủ SMTP" className={changed('host')}>

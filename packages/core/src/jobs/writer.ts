@@ -3,7 +3,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { sql, withTransaction, type Database, type Tx } from '@crm/db'
 import { unseal } from '../crypto.ts'
 import { chatJson, generateImage, ProviderError, type ChatResult, type Connection, type TokenUsage } from '../ai/openai.ts'
-import { currentPrice, priceCost, type Usage } from '../ai/pricing.ts'
+import { costColumns, currentPrice, type Usage } from '../ai/pricing.ts'
+import { providerBusy } from '../ai/providers.ts'
 import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
 import { finishArticleQuota, seoPasses, settleCredits } from '../customers/quota.ts'
 import { MediaError, storeImage } from '../media/media.ts'
@@ -105,10 +106,7 @@ export async function claimJob(ctx: WriterContext, now = new Date()): Promise<Cl
     for (const row of rows) {
       if (row.key_mode === 'service') {
         if (!busy.has(row.provider_code)) {
-          const provider = await tx.selectFrom('ai_providers').select('max_concurrency').where('code', '=', row.provider_code).executeTakeFirst()
-          const writing = await tx.selectFrom('jobs').select(eb => eb.fn.countAll<number>().as('n'))
-            .where('status', '=', 'writing').where('key_mode', '=', 'service').where('provider_code', '=', row.provider_code).executeTakeFirstOrThrow()
-          busy.set(row.provider_code, Boolean(provider) && Number(writing.n) >= provider!.max_concurrency)
+          busy.set(row.provider_code, await providerBusy(tx, row.provider_code))
         }
         if (busy.get(row.provider_code)) continue
       }
@@ -122,23 +120,6 @@ export async function claimJob(ctx: WriterContext, now = new Date()): Promise<Cl
     }
     return null
   })
-}
-
-// ---------------------------------------------------------------------------
-// Chi phí
-// ---------------------------------------------------------------------------
-
-async function costColumns(db: Database, modelCode: string, at: Date, usage: Usage | null) {
-  const price = await currentPrice(db, modelCode, at)
-  if (!price || !usage || (price.mode === 'image') !== ('images' in usage)) return { cost_source: 'pending' as const }
-  const cost = priceCost(price, usage)
-  return {
-    price_id: price.id, cost_usd: cost.usd, cost_source: 'provider' as const,
-    pricing_snapshot: JSON.stringify({
-      mode: price.mode, currency: price.currency, inputPrice: price.inputPrice, outputPrice: price.outputPrice,
-      totalPrice: price.totalPrice, imagePrice: price.imagePrice, usdToVnd: price.usdToVnd, amount: cost.amount, vndExact: cost.vndExact,
-    }),
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +206,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
         input_tokens: result.usage?.input ?? null, output_tokens: result.usage?.output ?? null,
         token_usage: result.usage ? JSON.stringify(result.usage) : null,
         ...(describe ? { generation: JSON.stringify(describe(result)) } : {}),
-        ...(target.keyMode === 'service' ? await costColumns(db, target.modelCode, requestedAt, usage) : {}),
+        ...(target.keyMode === 'service' ? costColumns(await currentPrice(db, target.modelCode, requestedAt), usage) : {}),
       }).where('id', '=', id).execute()
       return result
     } catch (error) {
@@ -267,7 +248,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
   }
 
   try {
-    const inputs = await db.selectFrom('job_inputs').select(['instructions', 'exclude_content_ids', 'languages', 'translation_source']).where('job_id', '=', jobId).executeTakeFirst()
+    const inputs = await db.selectFrom('job_inputs').select(['instructions', 'keyword_brief', 'exclude_content_ids', 'languages', 'translation_source']).where('job_id', '=', jobId).executeTakeFirst()
     const translationSource = inputs?.translation_source as Record<string, unknown> | null | undefined
     const site = await db.selectFrom('sites').select(['id', 'domain', 'catalog_synced_at']).where('id', '=', job.site_id).executeTakeFirstOrThrow()
     const source = job.source_job_id
@@ -276,6 +257,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
     const text = job.key_mode === 'service' ? await serviceTarget(ctx, job.model_code) : ownTarget(ctx, job.connection_encrypted, job.model_code)
     const input: WritingInput = {
       keyword: job.keyword, tone: job.tone, style: job.style, length: job.target_words, instructions: inputs?.instructions ?? null,
+      keywordBrief: inputs?.keyword_brief as WritingInput['keywordBrief'],
       locale: job.locale, siteDomain: site.domain, generateImages: Boolean(job.generate_images),
       source: source ? { Title: source.title, Desc: source.summary, Content: source.content } : null,
       languages: (inputs?.languages as WritingInput['languages']) ?? null,

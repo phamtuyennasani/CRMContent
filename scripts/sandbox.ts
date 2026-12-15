@@ -66,7 +66,9 @@ function writeEnv() {
   if (existsSync(file)) return false
   const template = readFileSync(join(root, '.env.example'), 'utf8')
   const values: Record<string, string> = {
-    DATABASE_URL: sandboxUrl('crm_dev'),
+    DB_CONNECTION: 'mysql', DB_HOST: '127.0.0.1', DB_PORT: String(sandboxPort),
+    DB_DATABASE: 'crm_dev', DB_USERNAME: 'crm', DB_PASSWORD: 'crm',
+    DB_TEST_DATABASE: '', DB_TYPES_DATABASE: '', DB_TOOLS_USERNAME: '', DB_TOOLS_PASSWORD: '',
     ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     CRM_ADMIN_USERNAME: 'admin',
     CRM_ADMIN_EMAIL: 'admin@example.test',

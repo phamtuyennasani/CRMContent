@@ -9,6 +9,7 @@ import { articleLength, planActive, planOf, type Plan } from '../customers/plan.
 import { creditHold, releaseQuota, reserveQuota, settleCredits, type CreditHold } from '../customers/quota.ts'
 import { languageTag, type LanguageConfig, type TranslationSource } from '../writing/languages.ts'
 import { jobCostVnd } from './cost.ts'
+import { keywordBrief } from '../keywords/service.ts'
 
 /**
  * Tạo bài: "Viết ngay" hoặc "Lên lịch", tùy chọn tự gửi về website, chọn key (của hệ thống hoặc key riêng),
@@ -61,6 +62,7 @@ export interface JobLink {
 
 /** Tùy chọn của API /v1 và widget. CRM chỉ dùng link. */
 export interface CreateOptions {
+  keywordAnalysisId?: string
   link?: JobLink
   /** Kết nối AI đã mã hóa: key riêng website gửi kèm yêu cầu, hoặc key CRM cho widget dùng. */
   ownConnection?: { sealed: string, model: string }
@@ -243,7 +245,8 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
 
   const clientRequestId = values.clientRequestId ?? randomUUID()
   const requestHash = options.requestHash ?? digest(JSON.stringify([values.keyword, values.tone, values.style, values.length, values.instructions, values.locale,
-    at?.toISOString() ?? null, input.autoDeliver, input.key, Boolean(input.generateImages), input.imageModel ?? null, options.link ?? null]))
+    at?.toISOString() ?? null, input.autoDeliver, input.key, Boolean(input.generateImages), input.imageModel ?? null, options.link ?? null,
+    ...(options.keywordAnalysisId ? [options.keywordAnalysisId] : [])]))
   const jobId = randomUUID()
   const lead = actor.role === 'customer' && options.publishAt !== false ? customerLeadMs : 0
   const availableAt = at ? new Date(Math.max(now.getTime(), at.getTime() - lead)) : now
@@ -274,6 +277,8 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
         if (!source) throw notFound('bài gốc')
       }
 
+      const brief = options.keywordAnalysisId
+        ? await keywordBrief(tx, actor, options.keywordAnalysisId, site.id, values.keyword, values.locale) : null
       const group = await resolveGroup(tx, site, values.locale, options)
       await tx.insertInto('jobs').values({
         id: jobId, customer_id: site.customer_id, site_id: site.id, group_id: group.groupId, client_request_id: clientRequestId, request_hash: requestHash,
@@ -289,6 +294,7 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
         publish_at: at && input.autoDeliver && options.publishAt !== false ? at : null, created_at: now,
       }).execute()
       await tx.insertInto('job_inputs').values({
+        keyword_brief: brief ? JSON.stringify(brief) : null,
         job_id: jobId, instructions: values.instructions, exclude_content_ids: JSON.stringify([...new Set(options.excludeContentIds ?? [])]),
         languages: language?.languages ? JSON.stringify(language.languages) : null,
         translation_source: language?.translationSource ? JSON.stringify(language.translationSource) : null,

@@ -10,7 +10,7 @@ import type { Scope, WriterOptions } from '@/server/articles'
 import { checkKey, getQuote, submitArticle } from './actions'
 import styles from './form.module.css'
 
-type Props = { scope: Scope, initial: WriterOptions, siteId: string, request: string, user: string, keyword: string, locale: string, now: Date }
+type Props = { scope: Scope, initial: WriterOptions, siteId: string, request: string, user: string, keyword: string, locale: string, now: Date, analysis: string }
 const tones = ['Thân thiện', 'Chuyên nghiệp', 'Tư vấn', 'Thuyết phục', 'Trang trọng', 'Hài hước']
 const formats = ['Hướng dẫn', 'SEO', 'Chuyên gia', 'Kể chuyện', 'Danh sách', 'Tin tức']
 const modes = { service: 'Hạn mức của gói', saved: 'Key đã lưu', once: 'Nhập key cho bài này' }
@@ -34,7 +34,7 @@ function Balance({ data, admin, at }: { data: WriterOptions, admin: boolean, at:
   </div>
 }
 
-export function CreateForm({ scope, initial, siteId, request, user, keyword, locale, now }: Props) {
+export function CreateForm({ scope, initial, siteId, request, user, keyword, locale, now, analysis }: Props) {
   const router = useRouter()
   const single = !initial.balance
   const initialLimit = initial.balance?.plan.kind === 'own' ? null : initial.balance?.plan.maxLength
@@ -44,6 +44,8 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
     research: initial.research, images: false, image: '', instructions: '', source: 'service',
   }
   const [draft, setDraft] = useState(defaultState)
+  const [linked, setLinked] = useState(Boolean(analysis))
+  const attach = linked && draft.site === siteId && draft.keyword.trim() === keyword && draft.locale === locale
   const [loaded, setLoaded] = useState(false)
   const [saved, setSaved] = useState('')
   const [options, setOptions] = useState(initial)
@@ -269,7 +271,11 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
         </Card>
         <Card title={title(3, 'Nội dung')}>
           <div className={styles.content}>
-            {keyword && <Notice>Đã điền từ khóa đề xuất. Bạn có thể chỉnh sửa trước khi viết.</Notice>}
+            {attach ? <Notice>
+              <input type="hidden" name="analysis" value={analysis} />
+              Đã liên kết với <Link href={'/tu-khoa?id=' + encodeURIComponent(analysis)}>kết quả phân tích</Link>. AI sẽ tham khảo thông tin và góc viết đã chọn.{' '}
+              <Button size={32} variant="ghost" onClick={() => setLinked(false)}>Bỏ liên kết</Button>
+            </Notice> : keyword && <Notice>Đã điền từ khóa đề xuất. Bạn có thể chỉnh sửa trước khi viết.</Notice>}
             <Field label="Từ khóa" required error={fields.keyword ?? fieldError(/từ khóa|ngôn ngữ/i)} className={styles.keyword} hint="Viết như câu người đọc gõ tìm trên Google"
               counter={draft.keyword.length + '/500'} action={
                 <select aria-label="Ngôn ngữ bài viết" name="locale" value={draft.locale} onChange={e => patch({ locale: e.target.value })}>

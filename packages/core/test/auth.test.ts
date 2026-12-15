@@ -1,10 +1,10 @@
-import { afterAll, beforeEach, expect, it, test } from 'vitest'
+import { afterAll, afterEach, beforeEach, expect, it, test, vi } from 'vitest'
 import type { Database } from '@crm/db'
 import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
 import { listTrustedDevices, removeTrustedDevices, startEmailChange, verifyEmailChange } from '../src/account-security.ts'
 import { createAdmin } from '../src/accounts.ts'
 import {
-  changePassword, confirmPassword, login, logout, readSession, rememberedMaxAgeSeconds, resendLoginOtp, sessionIdleSeconds, verifyLoginOtp,
+  changePassword, confirmPassword, login, loginOtpEnabled, logout, readSession, rememberedMaxAgeSeconds, resendLoginOtp, sessionIdleSeconds, verifyLoginOtp,
   updateDisplayName, type AuthContext, type LoginInput, type SessionUser,
 } from '../src/auth.ts'
 import { hashPassword } from '../src/crypto.ts'
@@ -18,6 +18,13 @@ import { applyMode } from '../src/system.ts'
 const password = 'mat-khau-quan-tri'
 const encryptionKey = Buffer.alloc(32, 3)
 const input = (extra: Partial<LoginInput> = {}): LoginInput => ({ username: 'admin', password, remember: false, ip: '10.0.0.1', ...extra })
+
+afterEach(() => { vi.unstubAllEnvs() })
+
+test.each(['production', 'test', undefined])('giữ OTP khi NODE_ENV là %s', value => {
+  vi.stubEnv('NODE_ENV', value)
+  expect(loginOtpEnabled()).toBe(true)
+})
 
 test('mẫu thư OTP: có mã, không có liên kết hay ảnh ngoài, chống chèn HTML', () => {
   const mail = renderOtpEmail({ code: '01234567', purpose: 'login' })
@@ -181,6 +188,37 @@ describeDb('đăng nhập và phiên', () => {
     expect(await confirmPassword(db, user, password)).toMatchObject({ userId: user.userId, role: 'admin', sessionId: user.sessionId })
     for (let i = 0; i < 8; i++) await confirmPassword(db, user, 'sai-mat-khau-roi').catch(() => undefined)
     await expect(confirmPassword(db, user, password)).rejects.toMatchObject({ code: 'too_many_attempts' })
+  })
+
+  it('dev kiểm tra mật khẩu và cấp phiên ngay trên thiết bị mới, không tạo hoặc gửi OTP dù đã lưu SMTP', async () => {
+    await enableSmtp()
+    vi.stubEnv('NODE_ENV', 'development')
+    mailFails = true
+    await expect(login(ctx(), input({ password: 'sai-mat-khau' }))).rejects.toMatchObject({ code: 'invalid_credentials' })
+    const session = await signIn({ remember: true })
+    expect(await readSession(db, 'single', session.token)).toMatchObject({ username: 'admin', rememberMe: true })
+    expect(await db.selectFrom('otp_challenges').select('id').execute()).toEqual([])
+    expect(await db.selectFrom('trusted_devices').select('id').execute()).toEqual([])
+    expect(sent).toHaveLength(0)
+    await db.updateTable('users').set({ enabled: 0 }).where('username', '=', 'admin').execute()
+    await expect(login(ctx(), input())).rejects.toMatchObject({ code: 'account_disabled' })
+  })
+
+  it('dev không xử lý mã đăng nhập cũ, production vẫn yêu cầu và xác minh OTP', async () => {
+    await enableSmtp()
+    vi.stubEnv('NODE_ENV', 'production')
+    const start = new Date()
+    const result = await login(ctx(), input(), start)
+    if (result.kind !== 'otp') throw new Error('Production phải yêu cầu OTP')
+    const challengeId = result.challenge.challengeId
+    const verify = { challengeId, code: lastCode(), ip: '10.0.0.1', trustDevice: false }
+    vi.stubEnv('NODE_ENV', 'development')
+    await expect(resendLoginOtp(ctx(), { challengeId }, new Date(start.getTime() + otpResendMs))).rejects.toMatchObject({ code: 'otp_expired' })
+    await expect(verifyLoginOtp(ctx(), verify, start)).rejects.toMatchObject({ code: 'otp_expired' })
+    expect(sent).toHaveLength(1)
+    vi.stubEnv('NODE_ENV', 'production')
+    const { session } = await verifyLoginOtp(ctx(), verify, start)
+    expect(await readSession(db, 'single', session.token)).toMatchObject({ username: 'admin' })
   })
 
   it('có SMTP: thiết bị mới phải nhập mã gửi qua email; tin cậy thiết bị thì lần sau không hỏi', async () => {

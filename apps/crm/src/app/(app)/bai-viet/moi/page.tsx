@@ -19,6 +19,8 @@ export default async function CreateArticlePage({ searchParams }: { searchParams
   </>
   const now = new Date()
   const options = await writerOptions(ctx, site.customer_id, now)
-  return <CreateForm scope={scope} initial={options} siteId={site.id} request={randomUUID()} user={ctx.session.userId}
+  return <CreateForm key={JSON.stringify([site.id, params.analysis, params.keyword, params.locale])}
+    scope={scope} initial={options} siteId={site.id} request={randomUUID()} user={ctx.session.userId}
+    analysis={ctx.companyAdmin && value(params.site) === site.id ? value(params.analysis) : ''}
     keyword={value(params.keyword ?? params.tuKhoa).slice(0, 500)} locale={value(params.locale ?? params.language) || 'vi'} now={now} />
 }

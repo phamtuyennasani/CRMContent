@@ -1,3 +1,4 @@
+import { loginOtpEnabled } from '@crm/core'
 import { homePath, roleLabel } from '@crm/core/mode'
 import { Avatar, Button, Card, PageHeader, Topbar } from '@/components/ui'
 import { Devices } from '@/components/settings/devices'
@@ -26,7 +27,9 @@ export default async function AccountPage() {
           <Card title="Thông tin" description="Tên hiển thị dùng trong CRM và lịch sử bài viết.">
             <ProfileForm name={session.displayName} username={session.username} />
           </Card>
-          <Card title="Email nhận OTP" description="Mã đăng nhập trên thiết bị mới gửi tới email này.">
+          <Card title="Email nhận OTP" description={loginOtpEnabled()
+            ? 'Mã đăng nhập trên thiết bị mới gửi tới email này.'
+            : 'Bản phát triển chỉ yêu cầu mã xác minh khi đổi email.'}>
             <EmailForm email={session.email} verified={verified} />
           </Card>
         </div>

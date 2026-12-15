@@ -114,6 +114,11 @@ async function smtpFor(ctx: AuthContext): Promise<SmtpConfig | null> {
 
 const verifiedEmail = (user: { email: string | null, email_verified_at: Date | null }) => user.email_verified_at ? user.email : null
 
+/** Chỉ bỏ OTP đăng nhập trong bản dev. Việc xác minh khi đổi email vẫn hoạt động. */
+export function loginOtpEnabled(): boolean {
+  return process.env.NODE_ENV !== 'development'
+}
+
 export async function login(ctx: AuthContext, input: LoginInput, now = new Date()): Promise<LoginResult> {
   const { db, mode } = ctx
   const username = input.username.trim().toLowerCase()
@@ -141,7 +146,7 @@ export async function login(ctx: AuthContext, input: LoginInput, now = new Date(
   if (!roleAllowed(mode, user.role)) throw new AuthError('account_not_allowed', 'Tài khoản này không dùng được trên CRM hiện tại. Vui lòng liên hệ quản trị viên.')
 
   const email = verifiedEmail(user)
-  const smtp = email ? await smtpFor(ctx) : null
+  const smtp = email && loginOtpEnabled() ? await smtpFor(ctx) : null
   const credentialVersion = digest(user.password_hash)
   const direct = await withTransaction(db, async tx => {
     if (smtp && email) {
@@ -204,6 +209,7 @@ export interface VerifyOtpInput {
 
 /** Bước 2 của đăng nhập: nhập mã. Sai quá 5 lần thì phải đăng nhập lại để nhận mã mới. */
 export async function verifyLoginOtp(ctx: AuthContext, input: VerifyOtpInput, now = new Date()): Promise<{ session: NewSession, device?: TrustedDeviceCookie }> {
+  if (!loginOtpEnabled()) throw otpGone('Bản phát triển chỉ cần đăng nhập bằng mật khẩu.')
   const { db } = ctx
   const code = input.code.replace(/\s+/g, '')
   if (!tokenPattern.test(input.challengeId)) throw otpGone()
@@ -253,6 +259,7 @@ export async function verifyLoginOtp(ctx: AuthContext, input: VerifyOtpInput, no
 
 /** "Gửi lại mã" sau 60 giây. Mã cũ hết hiệu lực, số lần thử và thời hạn tính lại từ đầu. */
 export async function resendLoginOtp(ctx: AuthContext, input: { challengeId: string }, now = new Date()): Promise<OtpChallengeInfo> {
+  if (!loginOtpEnabled()) throw otpGone('Bản phát triển chỉ cần đăng nhập bằng mật khẩu.')
   const { db } = ctx
   const gone = () => new AuthError('otp_expired', 'Phiên nhập mã đã hết. Đăng nhập lại để nhận mã mới.')
   if (!tokenPattern.test(input.challengeId)) throw gone()

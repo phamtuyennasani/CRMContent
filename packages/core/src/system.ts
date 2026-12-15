@@ -47,9 +47,9 @@ export interface ModeChange {
  * khách hàng ẩn: tạo mới nếu chưa có, từ chối nếu database đang có nhiều khách.
  */
 export async function applyMode(db: Database, mode: CrmMode): Promise<ModeChange> {
-  // Tạo dòng khóa ngoài transaction: nhiều tiến trình cùng INSERT IGNORE trong transaction sẽ deadlock khi nâng khóa.
-  await db.insertInto('system_meta').orIgnore().values({ name: modeName, content: '' }).execute()
   return withTransaction(db, async tx => {
+    // Lấy khóa ghi ngay cả khi dòng đã tồn tại. Giữ nguyên content để đọc đúng chế độ trước đó.
+    await tx.insertInto('system_meta').values({ name: modeName, content: '' }).onDuplicateKeyUpdate({ name: modeName }).execute()
     const row = await tx.selectFrom('system_meta').select('content').where('name', '=', modeName).forUpdate().executeTakeFirstOrThrow()
     const previous = row.content === 'single' || row.content === 'company' ? row.content : null
 

@@ -57,6 +57,7 @@ export async function submitArticle(form: FormData) {
       throw new UserError('not_allowed', 'Không thể sử dụng key riêng của khách hàng.')
     }
     const options: CreateOptions = { useResearch: form.has('research'), publishAt: field('timing') === 'publish' }
+    if (companyAdmin && field('analysis')) options.keywordAnalysisId = field('analysis')
     const content = {
       keyword: field('keyword'), tone: field('tone'), style: field('style'), length: Number(field('length')),
       instructions: field('instructions'), locale: field('locale'),
@@ -79,7 +80,8 @@ export async function submitArticle(form: FormData) {
     }
     if (field('scheduled') && !input.scheduleAt) throw new UserError('invalid_input', 'Chọn ngày giờ hẹn.')
     options.requestHash = createHmac('sha256', env.encryptionKey)
-      .update(JSON.stringify([input, options.useResearch, options.publishAt, source, field('baseUrl'), field('apiKey')])).digest('hex')
+      .update(JSON.stringify([input, options.useResearch, options.publishAt, source, field('baseUrl'), field('apiKey'),
+        ...(options.keywordAnalysisId ? [options.keywordAnalysisId] : [])])).digest('hex')
     const created = await createJob(db, actor, input, new Date(), options)
     revalidatePath('/bai-viet')
     revalidatePath('/')

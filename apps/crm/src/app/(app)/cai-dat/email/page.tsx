@@ -1,4 +1,4 @@
-import { readSmtpSettings } from '@crm/core'
+import { loginOtpEnabled, readSmtpSettings } from '@crm/core'
 import { Card, Table } from '@/components/ui'
 import { runtime } from '@/server/runtime'
 import { requirePage } from '@/server/session'
@@ -10,7 +10,7 @@ export default async function EmailPage() {
   const { db } = await runtime()
   const view = await readSmtpSettings(db)
   return (
-    <SmtpForm view={view} key={view.revision}>
+    <SmtpForm view={view} key={view.revision} otpEnabled={loginOtpEnabled()}>
       <Card title="Cấu hình thường gặp" className={styles.reference}
         description="Gợi ý cho người ít rành kỹ thuật. Kiểm tra lại với nhà cung cấp email của bạn.">
         <Table aria-label="Cấu hình SMTP thường gặp">

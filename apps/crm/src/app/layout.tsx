@@ -31,6 +31,7 @@ const mono = DM_Mono({
 
 export const metadata: Metadata = {
   title: { default: 'Bàn biên tập', template: '%s · Bàn biên tập' },
+  icons: { apple: { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' } },
   robots: { index: false, follow: false },
 }
 

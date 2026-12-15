@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
+import { mysqlUrlFromFields } from '@crm/db'
 import type { CrmMode } from './mode.ts'
 
 export interface Env {
@@ -44,13 +45,16 @@ export function parseEnv(source: NodeJS.ProcessEnv = process.env): Env {
     problems.push(mode ? `CRM_MODE="${mode}" không hợp lệ. Chỉ nhận single hoặc company.` : 'Thiếu CRM_MODE. Đặt single (người dùng cuối) hoặc company (công ty có nhiều khách hàng).')
   }
 
-  const databaseUrl = source.DATABASE_URL?.trim() ?? ''
-  try {
-    const url = new URL(databaseUrl)
-    if (url.protocol !== 'mysql:') problems.push('DATABASE_URL phải bắt đầu bằng mysql://')
-    else if (url.pathname.length < 2) problems.push('DATABASE_URL thiếu tên database, ví dụ mysql://user:pass@127.0.0.1:3306/crm')
-  } catch {
-    problems.push(databaseUrl ? 'DATABASE_URL không phải địa chỉ hợp lệ.' : 'Thiếu DATABASE_URL.')
+  // Giữ tương thích với máy chủ đã đặt DATABASE_URL, kể cả khi .env có DB_*.
+  let databaseUrl = source.DATABASE_URL?.trim() ?? ''
+  if (databaseUrl) {
+    const url = URL.parse(databaseUrl)
+    if (!url) problems.push('DATABASE_URL không phải địa chỉ hợp lệ.')
+    else if (url.protocol !== 'mysql:') problems.push('DATABASE_URL phải bắt đầu bằng mysql://')
+    else if (url.pathname.length < 2) problems.push('DATABASE_URL thiếu tên database.')
+  } else {
+    try { databaseUrl = mysqlUrlFromFields(source) }
+    catch (error) { problems.push(error instanceof Error ? error.message : 'Cấu hình DB_* không hợp lệ.') }
   }
 
   const encoded = source.ENCRYPTION_KEY?.trim() ?? ''

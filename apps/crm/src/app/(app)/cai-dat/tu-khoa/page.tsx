@@ -1,60 +1,32 @@
-import { notFound } from 'next/navigation'
-import { canUse } from '@crm/core/mode'
-import { Card, Field, StatTile, Switch, TextInput } from '@/components/ui'
+import { keywordFees, keywordUsage, readKeywordSettings } from '@crm/core'
+import { Card, StatTile } from '@/components/ui'
+import { number } from '@/components/settings/format'
+import { runtime } from '@/server/runtime'
 import { requirePage } from '@/server/session'
+import { KeywordSettingsForm, UsageScope } from './form'
 import grid from '../settings.module.css'
-import styles from './keywords.module.css'
 
-export default async function KeywordSettingsPage() {
-  const { session, env } = await requirePage('settings')
-  if (!canUse(env.mode, session.role, 'keywords')) notFound()
-  const month = new Date().toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', month: 'numeric' })
-  return (
-    <div className="stack">
-      {/* Chưa có tính năng Từ khóa: trạng thái mặc định theo thiết kế, hiện để xem trước và đang khóa. */}
-      <Card title="Phân tích từ khóa" description="Lấy gợi ý từ khóa và số liệu tìm kiếm cho màn Từ khóa."
-        actions={<><span className={styles.toggle}>Bật</span><Switch disabled defaultChecked aria-label="Bật phân tích từ khóa" /></>}>
-        <div className="stack">
-          <fieldset className={styles.sources} disabled>
-            <legend>Nguồn dữ liệu</legend>
-            <div className={grid.two}>
-              <label>
-                <input className="visually-hidden" name="source" type="radio" />
-                <strong>Miễn phí</strong>
-                Gợi ý từ khóa và câu hỏi. Phần lớn không có số liệu tìm kiếm.
-              </label>
-              <label>
-                <input className="visually-hidden" name="source" type="radio" defaultChecked />
-                <strong>Pro</strong>
-                Có lượt tìm kiếm, xu hướng, giá thầu và mức cạnh tranh. Cần API key.
-              </label>
-            </div>
-          </fieldset>
-          <div className={grid.two}>
-            <Field label="API key nguồn Pro" hint="Không hiện lại sau khi lưu.">
-              <TextInput type="password" autoComplete="off" disabled placeholder="Chưa thiết lập" />
-            </Field>
-          </div>
-        </div>
-      </Card>
-      <Card title="Giới hạn sử dụng"
-        description="Giữ chi phí trong tầm kiểm soát. Hết hạn mức thì màn Từ khóa báo và tạm dừng.">
-        <div className="stack">
-          <div className={grid.four}>
-            <Field label="Hạn mức ngày"><TextInput readOnly placeholder="—" suffix="lượt" /></Field>
-            <Field label="Hạn mức tháng"><TextInput readOnly placeholder="—" suffix="lượt" /></Field>
-            <Field label="Dùng lại kết quả" hint="Phân tích trùng chủ đề trong thời gian này dùng lại kết quả cũ, không tốn phí.">
-              <TextInput readOnly placeholder="—" suffix="ngày" />
-            </Field>
-            <Field label="Trần phí AI mỗi lượt"><TextInput readOnly placeholder="—" suffix="₫" /></Field>
-          </div>
-          <div className={`${grid.three} ${grid.tiles}`}>
-            <StatTile label="Hôm nay" value="—" />
-            <StatTile label={`Tháng ${month}`} value="—" />
-            <StatTile label="Phí AI tháng này" value="—" />
-          </div>
-        </div>
-      </Card>
-    </div>
-  )
+export default async function KeywordSettingsPage({ searchParams }: { searchParams: Promise<{ customer?: string }> }) {
+  await requirePage('keywords')
+  const { db } = await runtime()
+  const customers = await db.selectFrom('customers').select(['id', 'name']).orderBy('name').execute()
+  const { customer } = await searchParams
+  const customerId = customers.find(c => c.id === customer)?.id
+  const now = new Date()
+  const [view, usage, fees] = await Promise.all([
+    readKeywordSettings(db), keywordUsage(db, now, customerId), keywordFees(db, { month: now, customerId }),
+  ])
+  const month = now.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', month: 'numeric' })
+  const count = (value: number, limit: number) => number(value) + (customerId ? ' / ' + number(limit) : '') + ' lượt'
+  return <KeywordSettingsForm view={view} key={view.revision}>
+    <Card title="Mức sử dụng" description="Số lượt đã dùng và đang giữ theo giờ Việt Nam. Phí AI tính theo lượt gọi trong tháng."
+      actions={<UsageScope customers={customers} selected={customerId ?? ''} />}>
+      <div className={grid.three + ' ' + grid.tiles}>
+        <StatTile label="Hôm nay" value={count(usage.today, view.values.dailyLimit)} />
+        <StatTile label={'Tháng ' + month} value={count(usage.month, view.values.monthlyLimit)} />
+        <StatTile label="Phí AI tháng này" value={fees.total > 0 && fees.total < 1 ? 'Dưới 1 ₫' : number(fees.total) + ' ₫'}
+          description={fees.pending ? number(fees.pending) + ' lượt chưa xác định phí' : undefined} />
+      </div>
+    </Card>
+  </KeywordSettingsForm>
 }

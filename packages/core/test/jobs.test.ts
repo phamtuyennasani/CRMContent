@@ -25,6 +25,7 @@ import { jobCostVnd } from '../src/jobs/cost.ts'
 import { claimJob, defaultLeaseMs, recoverExpiredJobs, runJob, type WriterContext } from '../src/jobs/writer.ts'
 import { createSite, issueWebhookSecret, type SiteContext } from '../src/sites/sites.ts'
 import { applyMode } from '../src/system.ts'
+import { serveImage } from '../src/media/media.ts'
 import { startFakeOpenAi, type ChatBody, type FakeOpenAi } from './fake-openai.ts'
 
 const encryptionKey = Buffer.alloc(32, 7)
@@ -153,6 +154,15 @@ describeDb('viết bài', () => {
     expect(media).toHaveLength(3)
     expect(media[0]).toMatchObject({ width: 96, height: 64, mime_type: 'image/webp' })
     expect(existsSync(join(mediaDir, media[0]!.file_path))).toBe(true)
+    const filename = media[0]!.id + '.webp'
+    const url = publicUrl + '/media/' + filename
+    const image = await serveImage(db, mediaDir, filename, new Request(url))
+    expect(image.headers.get('content-type')).toBe('image/webp')
+    expect((await image.arrayBuffer()).byteLength).toBe(media[0]!.byte_size)
+    expect((await serveImage(db, mediaDir, filename, new Request(url, { method: 'HEAD' }))).status).toBe(200)
+    expect((await serveImage(db, mediaDir, filename, new Request(url, { headers: { 'If-None-Match': image.headers.get('etag')! } }))).status).toBe(304)
+    expect((await serveImage(db, mediaDir, '../' + filename, new Request(url))).status).toBe(404)
+    expect((await serveImage(db, mediaDir, randomUUID() + '.webp', new Request(url))).status).toBe(404)
 
     expect(await db.selectFrom('deliveries').select(['event', 'status']).where('job_id', '=', jobId).execute()).toEqual([{ event: 'article.ready', status: 'pending' }])
     const detail = await getJob(db, admin, jobId, publicUrl)
