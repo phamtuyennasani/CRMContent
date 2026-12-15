@@ -152,3 +152,51 @@ export async function generateImage(connection: Connection, model: string, promp
 }
 
 export const imageSizePattern = /^\d{2,5}x\d{2,5}$/
+
+export interface ChatRequest {
+  system: string
+  prompt: string
+  maxTokens: number
+  /** Mặc định 10 phút: bài dài với model suy luận có thể chạy lâu. */
+  timeoutMs?: number
+}
+
+export interface ChatResult {
+  text: string
+  /** stop, length, content_filter... null khi nhà cung cấp không báo. */
+  finishReason: string | null
+  usage: TokenUsage | null
+  responseId: string | null
+  latencyMs: number
+}
+
+const rejectsJsonMode = (body: unknown) => /response_format|json_object|json mode/i.test(JSON.stringify(object(body).error ?? body ?? ''))
+
+/**
+ * POST /chat/completions, yêu cầu trả JSON. Nhà cung cấp không hỗ trợ response_format thì gửi lại một lần không có trường này
+ * (prompt đã yêu cầu JSON). Không dùng stream: đơn giản hơn và đọc usage chắc chắn hơn.
+ */
+export async function chatJson(connection: Connection, model: string, request: ChatRequest, options: ClientOptions): Promise<ChatResult> {
+  const started = Date.now()
+  const base = {
+    model, max_tokens: request.maxTokens, stream: false,
+    messages: [{ role: 'system', content: request.system }, { role: 'user', content: request.prompt }],
+  }
+  const init = { method: 'POST' as const, timeoutMs: request.timeoutMs ?? 600_000, maxBytes: 4 * 1024 * 1024 }
+  let { status, body } = await call(connection, '/chat/completions', { ...init, body: { ...base, response_format: { type: 'json_object' } } }, options)
+  if (status === 400 && rejectsJsonMode(body)) {
+    ({ status, body } = await call(connection, '/chat/completions', { ...init, body: base }, options))
+  }
+  if (status < 200 || status >= 300) throw failure(status, body, connection.apiKey, modelMissing(model))
+  const choices = object(body).choices
+  if (!Array.isArray(choices) || !choices.length) throw new ProviderError('not_openai_compatible', 'Phản hồi không có "choices" theo chuẩn OpenAI.')
+  const choice = object(choices[0])
+  const content = object(choice.message).content
+  const text = typeof content === 'string' ? content
+    : Array.isArray(content) ? content.map(part => typeof object(part).text === 'string' ? object(part).text as string : '').join('') : ''
+  const id = object(body).id
+  return {
+    text, finishReason: typeof choice.finish_reason === 'string' ? choice.finish_reason : null,
+    usage: readUsage(object(body).usage), responseId: typeof id === 'string' ? id.slice(0, 255) : null, latencyMs: Date.now() - started,
+  }
+}

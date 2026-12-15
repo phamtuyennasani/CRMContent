@@ -152,6 +152,6 @@ describeDb('nhà cung cấp API và model', () => {
     await expect(testModel(ctx, 'gpt-image-1')).rejects.toMatchObject({ code: 'confirm_required' })
     expect(fake.requests.length).toBe(before)
     const result = await testModel(ctx, 'gpt-image-1', { confirmCharge: true })
-    expect(result.image).toEqual({ kind: 'base64', data: Buffer.from('fake-png').toString('base64') })
+    expect(result.image).toMatchObject({ kind: 'base64', data: expect.stringMatching(/^iVBOR/) })
   })
 })

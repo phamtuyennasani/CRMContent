@@ -215,6 +215,8 @@ export function lengthTier(words: number, maxLength: number | null): number {
 }
 
 export const outlineTokenLimit = 2_048
+/** Dàn ý có tạo ảnh: thêm chỗ cho 3 prompt ảnh. */
+export const outlineImageTokenLimit = 3_072
 export const outputTokenLimit = (words: number) => Math.max(1_024, Math.min(32_768, words * 6 + 1_024))
 /** Số lượt sửa SEO tối đa được tính trước. */
 export const seoPasses = 2
@@ -236,9 +238,10 @@ export async function creditHold(db: Database | Tx, input: {
   const words = lengthTier(input.words, input.maxLength)
   const output = outputTokenLimit(words)
   const prompt = 20 * 1024
+  const outline = input.imageModel ? outlineImageTokenLimit : outlineTokenLimit
   const calls = [
-    { input: prompt, output: outlineTokenLimit },
-    { input: prompt + 4 * outlineTokenLimit, output },
+    { input: prompt, output: outline },
+    { input: prompt + 4 * outline, output },
     ...Array.from({ length: seoPasses }, () => ({ input: prompt + 4 * output, output })),
   ]
   let vnd = 0n

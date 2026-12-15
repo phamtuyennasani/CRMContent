@@ -1,0 +1,343 @@
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
+import type { Database } from '@crm/db'
+import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
+import { saveConnection } from '../src/ai/connections.ts'
+import { addPrice } from '../src/ai/pricing.ts'
+import { addModels, connectProvider, type AiContext } from '../src/ai/providers.ts'
+import { createCustomer } from '../src/customers/customers.ts'
+import type { Plan } from '../src/customers/plan.ts'
+import { creditsForVnd } from '../src/customers/quota.ts'
+import { cancelJob, createJob, customerLeadMs, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
+import { composeArticle, deleteJob, getJob, listJobs, rewriteJob } from '../src/jobs/manage.ts'
+import { claimJob, defaultLeaseMs, jobCostVnd, recoverExpiredJobs, runJob, type WriterContext } from '../src/jobs/writer.ts'
+import { createSite, issueWebhookSecret, type SiteContext } from '../src/sites/sites.ts'
+import { applyMode } from '../src/system.ts'
+import { startFakeOpenAi, type ChatBody, type FakeOpenAi } from './fake-openai.ts'
+
+const encryptionKey = Buffer.alloc(32, 7)
+const publicUrl = 'https://crm.test'
+const terms = { maxLength: null, startsAt: null, endsAt: null }
+
+type Stage = 'outline' | 'article' | 'repair'
+const stageOf = (body: ChatBody): Stage => {
+  const system = body.messages[0]?.content ?? ''
+  if (system.startsWith('Bạn là biên tập viên lập dàn ý')) return 'outline'
+  if (system.startsWith('Bạn là biên tập viên SEO')) return 'repair'
+  return 'article'
+}
+
+const outlineReply = {
+  title: 'Cách chọn đàn guitar cho người mới', searchIntent: 'Chọn đàn', audience: 'Người mới', angle: 'Thực tế', questions: [],
+  sections: ['Chọn kích thước đàn', 'Chọn dây đàn', 'Thử đàn tại cửa hàng', 'Bảo quản đàn'].map(heading => ({ heading, purpose: 'p', estimatedWords: 250 })),
+  images: {
+    cover: { prompt: 'A wooden acoustic guitar resting on a stand in a bright, calm music room with soft daylight', alt: 'Cây đàn guitar gỗ trên giá' },
+    inline: [
+      { sectionIndex: 2, prompt: 'Close-up of hands changing steel strings on an acoustic guitar on a wooden table, soft daylight', alt: 'Thay dây đàn' },
+      { sectionIndex: 4, prompt: 'An acoustic guitar inside an open padded case next to a small humidity pack, soft daylight', alt: 'Đàn trong hộp' },
+    ],
+  },
+}
+
+const paragraph = (topic: string) => `<p>${`Khi chọn đàn guitar cho người mới, ${topic} là điều cần xem kỹ. `.repeat(6)}</p>`
+const articleReply = (title = 'Cách chọn đàn guitar cho người mới bắt đầu học') => ({
+  Title: title, SeoTitle: title,
+  Content: [paragraph('mở bài'), ...outlineReply.sections.flatMap(section => [`<h2>${section.heading}</h2>`, paragraph(section.heading), paragraph('ví dụ')]),
+    '<p><a href="https://evil.example/x">liên kết lạ</a></p><img src="https://evil.example/a.png">'].join(''),
+  Slug: 'chon-dan-guitar', Desc: 'Tóm tắt bài', Description: 'Hướng dẫn chọn đàn guitar cho người mới.', Keywords: ['đàn guitar'],
+})
+
+describeDb('viết bài', () => {
+  let db: Database
+  let fake: FakeOpenAi
+  let mediaDir: string
+  let writer: WriterContext
+  let textModel: string
+  let imageModel: string
+  let siteId: string
+  let customerId: string
+  const calls: Stage[] = []
+  let failStage: { stage: Stage, status: number, times: number } | null = null
+
+  beforeAll(async () => {
+    fake = await startFakeOpenAi()
+    mediaDir = await mkdtemp(join(tmpdir(), 'crm-media-'))
+  })
+  afterAll(async () => { await db?.destroy(); await fake.close(); await rm(mediaDir, { recursive: true, force: true }) })
+
+  beforeEach(async () => {
+    await db?.destroy()
+    db = (await freshDatabase()).db
+    await applyMode(db, 'company')
+    fake.apiKey = 'sk-test-key-123'
+    fake.image = null
+    calls.length = 0
+    failStage = null
+    fake.chat = body => {
+      const stage = stageOf(body)
+      calls.push(stage)
+      if (failStage?.stage === stage && failStage.times > 0) {
+        failStage.times -= 1
+        return { status: failStage.status, error: 'Lỗi giả lập' }
+      }
+      const content = stage === 'outline' ? outlineReply : stage === 'article' ? articleReply() : {}
+      return { content: JSON.stringify(content), usage: { prompt_tokens: 1000, completion_tokens: 2000 } }
+    }
+    const ai: AiContext = { db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }
+    const provider = await connectProvider(ai, { name: 'Fake', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
+    ;[textModel] = await addModels(ai, provider.code, 'text', ['gpt-4o-mini']) as [string]
+    ;[imageModel] = await addModels(ai, provider.code, 'image', ['gpt-image-1'], { imageSize: '1536x1024' }) as [string]
+    customerId = await customer({ kind: 'articles', dailyLimit: 10, monthlyLimit: 100, models: [textModel], ...terms })
+    const sites: SiteContext = { db, encryptionKey, sitePolicy: { allowPrivate: true } }
+    siteId = await createSite(sites, { mode: 'company', customerId: null }, { customerId, name: 'Blog', domain: 'anphat.vn', webhookUrl: 'https://anphat.vn/hook' })
+    await issueWebhookSecret(sites, { mode: 'company', customerId: null }, siteId)
+    writer = { db, encryptionKey, mediaDir, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true }, imageRetryDelayMs: 0 }
+  })
+
+  const customer = (plan: Plan) => createCustomer(db, 'company', { name: `Khách ${Math.random()}`, plan })
+  const admin: Actor = { mode: 'company', role: 'admin', customerId: null }
+  const job = (over: Partial<CreateJobInput> = {}, actor = admin, now?: Date) =>
+    createJob(db, actor, { siteId, keyword: 'đàn guitar', length: 1000, autoDeliver: false, key: { source: 'service' }, ...over }, now)
+  const runNext = async (now?: Date) => {
+    const claim = await claimJob(writer, now)
+    if (!claim) return null
+    return (await runJob(writer, claim)).outcome
+  }
+  const reservations = (jobId: string) => db.selectFrom('quota_reservations').selectAll().where('job_id', '=', jobId).execute()
+  const row = (jobId: string) => db.selectFrom('jobs').selectAll().where('id', '=', jobId).executeTakeFirstOrThrow()
+
+  it('viết ngay: dàn ý, bài, SEO, 3 ảnh; trừ lượt và tạo lệnh gửi', async () => {
+    const { jobId, status } = await job({ generateImages: true, autoDeliver: true })
+    expect(status).toBe('queued')
+    expect(await reservations(jobId)).toMatchObject([{ status: 'reserved', amount: '1.00' }])
+    expect(await runNext()).toBe('ready')
+
+    const done = await row(jobId)
+    expect(done).toMatchObject({ status: 'ready', lease_token: null, connection_encrypted: null, attempt_count: 1 })
+    expect(await reservations(jobId)).toMatchObject([{ status: 'used' }])
+    expect(calls[0]).toBe('outline')
+    expect(calls[1]).toBe('article')
+    // Prompt dàn ý có phần ảnh, prompt bài dặn không tự chèn ảnh.
+    const chats = fake.requests.filter(request => request.path === '/chat/completions').map(request => request.body as ChatBody)
+    expect(chats[0]!.messages[0]!.content).toContain('Trả thêm trường images')
+    expect(chats[0]!.max_tokens).toBe(3072)
+    expect(chats[1]!.messages[0]!.content).toContain('Không viết thẻ img hoặc figure')
+    expect(chats[0]!.response_format).toEqual({ type: 'json_object' })
+
+    const aiCalls = await db.selectFrom('ai_calls').selectAll().where('job_id', '=', jobId).orderBy('requested_at').execute()
+    expect(aiCalls.filter(call => call.stage === 'image')).toHaveLength(3)
+    expect(aiCalls.every(call => call.status === 'succeeded' && call.key_mode === 'service')).toBe(true)
+    // Chưa có bảng giá: ghi nhận là chưa tính được chi phí, không phải 0.
+    expect(aiCalls[0]).toMatchObject({ input_tokens: 1000, output_tokens: 2000, cost_usd: null, cost_source: 'pending' })
+
+    const composed = (await composeArticle(db, jobId, publicUrl))!
+    expect(composed.article.Content.match(/<figure>/g)).toHaveLength(2)
+    expect(composed.article.Content).not.toContain('evil.example')
+    expect(composed.article.Image?.Url).toMatch(/^https:\/\/crm\.test\/media\/[\w-]+\.webp$/)
+    const inline = composed.article.Content.indexOf('<figure>')
+    expect(inline).toBeGreaterThan(composed.article.Content.indexOf('<h2>Chọn dây đàn</h2>'))
+    expect(inline).toBeLessThan(composed.article.Content.indexOf('<h2>Thử đàn'))
+    const media = await db.selectFrom('media_files').selectAll().execute()
+    expect(media).toHaveLength(3)
+    expect(media[0]).toMatchObject({ width: 96, height: 64, mime_type: 'image/webp' })
+    expect(existsSync(join(mediaDir, media[0]!.file_path))).toBe(true)
+
+    expect(await db.selectFrom('deliveries').select(['event', 'status']).where('job_id', '=', jobId).execute()).toEqual([{ event: 'article.ready', status: 'pending' }])
+    const detail = await getJob(db, admin, jobId, publicUrl)
+    expect(detail).toMatchObject({ status: 'ready', missingImages: 0, generateImages: true })
+    expect(detail.article?.seoScore).toEqual(expect.any(Number))
+    expect((await listJobs(db, admin)).items.map(item => item.id)).toEqual([jobId])
+  })
+
+  it('kiểm tra khi tạo: độ dài, model ngoài gói, website chưa sẵn sàng nhận bài, Idempotency-Key', async () => {
+    await expect(job({ length: 300 })).rejects.toMatchObject({ code: 'invalid_input' })
+    await expect(job({ key: { source: 'service', model: imageModel } })).rejects.toMatchObject({ code: 'not_available' })
+    await expect(job({ key: { source: 'own' } })).rejects.toThrow(/chưa có API key riêng/)
+    const bare = await createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId, name: 'B', domain: 'b.vn' })
+    await expect(job({ siteId: bare, autoDeliver: true })).rejects.toThrow(/chưa sẵn sàng nhận bài/)
+    const first = await job({ clientRequestId: 'request-0001' })
+    expect(await job({ clientRequestId: 'request-0001' })).toEqual({ ...first, replayed: true })
+    await expect(job({ clientRequestId: 'request-0001', keyword: 'khác' })).rejects.toMatchObject({ code: 'conflict' })
+    // Khách không tạo bài trên website của khách khác.
+    const other = await customer({ kind: 'unlimited', ...terms })
+    await expect(job({}, { mode: 'company', role: 'customer', customerId: other })).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('lên lịch: khách viết sớm 15 phút; hủy thì hoàn lượt', async () => {
+    const now = new Date()
+    const at = new Date(now.getTime() + 60 * 60_000)
+    const customerActor: Actor = { mode: 'company', role: 'customer', customerId }
+    const { jobId, status } = await job({ scheduleAt: at, autoDeliver: true }, customerActor, now)
+    expect(status).toBe('scheduled')
+    expect((await row(jobId)).available_at.getTime()).toBe(at.getTime() - customerLeadMs)
+    expect((await row(jobId)).publish_at?.getTime()).toBe(at.getTime())
+    expect(await claimJob(writer, now)).toBeNull()
+    expect(await runNext(new Date(at.getTime() - customerLeadMs))).toBe('ready')
+    // Lệnh gửi chờ tới đúng giờ hẹn.
+    const delivery = await db.selectFrom('deliveries').selectAll().where('job_id', '=', jobId).executeTakeFirstOrThrow()
+    expect(delivery.next_attempt_at?.getTime()).toBe(at.getTime())
+
+    const other = await job({ scheduleAt: at }, admin, now)
+    expect((await row(other.jobId)).available_at.getTime()).toBe(at.getTime())
+    await cancelJob(db, admin, other.jobId)
+    expect(await reservations(other.jobId)).toMatchObject([{ status: 'released' }])
+    await expect(cancelJob(db, admin, other.jobId)).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('lỗi tạm thời: thử lại, dùng lại dàn ý; hết 3 lần thì lỗi, hoàn lượt và báo website', async () => {
+    failStage = { stage: 'article', status: 503, times: 10 }
+    const { jobId } = await job({ autoDeliver: true })
+    expect(await runNext()).toBe('queued')
+    const first = await row(jobId)
+    expect(first).toMatchObject({ status: 'queued', attempt_count: 1, error_code: 'ai_provider_error' })
+    expect(first.available_at.getTime()).toBeGreaterThan(Date.now() + 20_000)
+    expect(await claimJob(writer)).toBeNull()
+    const later = new Date(Date.now() + 60 * 60_000)
+    expect(await runNext(later)).toBe('queued')
+    expect(await runNext(later)).toBe('failed')
+    expect(calls.filter(stage => stage === 'outline')).toHaveLength(1)
+    expect(calls.filter(stage => stage === 'article')).toHaveLength(3)
+    expect(await row(jobId)).toMatchObject({ status: 'failed', attempt_count: 3, lease_token: null })
+    expect(await reservations(jobId)).toMatchObject([{ status: 'released' }])
+    expect(await db.selectFrom('deliveries').select('event').where('job_id', '=', jobId).execute()).toEqual([{ event: 'article.failed' }])
+    expect(await db.selectFrom('articles').select('job_id').where('job_id', '=', jobId).execute()).toEqual([])
+  })
+
+  it('key bị từ chối thì lỗi ngay, không thử lại', async () => {
+    const { jobId } = await job()
+    fake.apiKey = 'sk-doi-key'
+    expect(await runNext()).toBe('failed')
+    expect(await row(jobId)).toMatchObject({ attempt_count: 1, error_code: 'ai_unauthorized' })
+    expect((await row(jobId)).error_message).not.toContain('sk-test-key-123')
+  })
+
+  it('AI trả JSON hỏng hoặc bị cắt: thử lại; dàn ý hỏng thì dùng dàn ý dự phòng', async () => {
+    let article = 0
+    fake.chat = body => {
+      const stage = stageOf(body)
+      if (stage === 'outline') return { content: 'không phải JSON' }
+      if (stage === 'article') {
+        article += 1
+        if (article === 1) return { content: '{"Title": "dở', finishReason: 'length' }
+        if (article === 2) return { content: 'xin lỗi' }
+        return { content: JSON.stringify(articleReply()) }
+      }
+      return { content: '{}' }
+    }
+    const { jobId } = await job()
+    const later = new Date(Date.now() + 60 * 60_000)
+    expect(await runNext()).toBe('queued')
+    expect((await row(jobId)).error_code).toBe('ai_truncated')
+    expect(await runNext(later)).toBe('queued')
+    expect((await row(jobId)).error_code).toBe('ai_invalid_json')
+    expect(await runNext(later)).toBe('ready')
+    const progress = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirstOrThrow()
+    expect((progress.outline as { outline: { sections: unknown[] } }).outline.sections).toHaveLength(4)
+  })
+
+  it('gói Credit: giữ trước theo trần, chốt theo chi phí thật', async () => {
+    const day = new Date(Date.now() - 86_400_000)
+    await addPrice(db, 'company', { modelCode: textModel, effectiveAt: day, mode: 'split', currency: 'USD', inputPrice: '0.15', outputPrice: '0.6', usdToVnd: '26000' })
+    await addPrice(db, 'company', { modelCode: imageModel, effectiveAt: day, mode: 'image', currency: 'USD', imagePrice: '0.04', usdToVnd: '26000' })
+    const credits = await customer({ kind: 'credits', dailyLimit: 1000, monthlyLimit: 10000, creditValueVnd: 100, ...terms })
+    const site = await createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId: credits, name: 'C', domain: 'c.vn' })
+    const { jobId } = await job({ siteId: site, generateImages: true })
+    const [hold] = await reservations(jobId)
+    expect(hold).toMatchObject({ quota_mode: 'credits', status: 'reserved' })
+    expect(await runNext()).toBe('ready')
+    const actual = (await jobCostVnd(db, jobId))!
+    // 2 lần gọi chữ × (1000 × 0,15 + 2000 × 0,6) / 1 triệu USD, cộng 3 ảnh × 0,04 USD; tỷ giá 26.000.
+    const textCalls = (await db.selectFrom('ai_calls').select('id').where('job_id', '=', jobId).where('stage', '<>', 'image').execute()).length
+    expect(Number(actual)).toBeCloseTo(textCalls * 0.00135 * 26000 + 3 * 0.04 * 26000, 6)
+    const [settled] = await reservations(jobId)
+    expect(settled).toMatchObject({ status: 'used', held_amount: hold!.amount })
+    expect(Number(settled!.amount)).toBe(creditsForVnd(actual, 100) / 100)
+    const priced = await db.selectFrom('ai_calls').select(['cost_source', 'price_id']).where('job_id', '=', jobId).execute()
+    expect(priced.every(call => call.cost_source === 'provider' && call.price_id)).toBe(true)
+  })
+
+  it('ảnh bị từ chối không làm hỏng bài; ảnh lỗi mạng thử lại tối đa 3 lần', async () => {
+    let tries = 0
+    fake.image = body => {
+      if (body.prompt.includes('changing steel strings')) return { status: 400, error: 'content policy' }
+      if (body.prompt.includes('padded case')) { tries += 1; return tries < 3 ? { status: 503 } : undefined }
+      return undefined
+    }
+    const { jobId } = await job({ generateImages: true })
+    expect(await runNext()).toBe('ready')
+    const images = await db.selectFrom('article_images').select(['slot', 'status', 'attempt_count', 'error_code']).where('job_id', '=', jobId).orderBy('slot').execute()
+    expect(images).toMatchObject([
+      { slot: 0, status: 'ready', attempt_count: 1 },
+      { slot: 1, status: 'failed', attempt_count: 1, error_code: 'ai_rejected' },
+      { slot: 2, status: 'ready', attempt_count: 3 },
+    ])
+    const detail = await getJob(db, admin, jobId, publicUrl)
+    expect(detail.missingImages).toBe(1)
+    expect(detail.article?.Content.match(/<figure>/g)).toHaveLength(1)
+  })
+
+  it('bài bị treo: hết lease thì bỏ dở lần gọi AI và đưa về hàng đợi; worker cũ không ghi đè được', async () => {
+    const { jobId } = await job()
+    const claim = (await claimJob(writer))!
+    await db.insertInto('ai_calls').values({
+      id: 'call-1', job_id: jobId, customer_id: customerId, stage: 'outline', key_mode: 'service', provider_code: 'x', model_code: textModel,
+      lease_token: claim.leaseToken, requested_at: new Date(),
+    }).execute()
+    expect(await recoverExpiredJobs(writer)).toBe(0)
+    expect(await recoverExpiredJobs(writer, new Date(Date.now() + defaultLeaseMs + 1000))).toBe(1)
+    expect(await row(jobId)).toMatchObject({ status: 'queued', error_code: 'worker_lost', lease_token: null })
+    expect(await db.selectFrom('ai_calls').select(['status', 'cost_source']).where('id', '=', 'call-1').executeTakeFirst()).toEqual({ status: 'abandoned', cost_source: 'pending' })
+    expect(await runJob(writer, claim)).toEqual({ outcome: 'lost' })
+    expect(await runNext(new Date(Date.now() + 60 * 60_000))).toBe('ready')
+  })
+
+  it('key riêng: không giữ hạn mức, không tính giá, xóa key khỏi bài khi xong', async () => {
+    const own = await customer({ kind: 'own' })
+    await saveConnection({ db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }, 'company', own, 'u1',
+      { name: 'Key', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'text', model: 'gpt-4o-mini' })
+    const site = await createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId: own, name: 'O', domain: 'o.vn' })
+    const actor: Actor = { mode: 'company', role: 'customer', customerId: own }
+    await expect(job({ siteId: site }, actor)).rejects.toMatchObject({ code: 'not_allowed' })
+    await expect(job({ siteId: site, key: { source: 'own' }, generateImages: true }, actor)).rejects.toThrow(/key tạo ảnh riêng/)
+    const { jobId } = await job({ siteId: site, key: { source: 'own' } }, actor)
+    expect(await row(jobId)).toMatchObject({ key_mode: 'own', quota_mode: null, provider_code: 'own' })
+    expect((await row(jobId)).connection_encrypted).not.toContain(fake.apiKey)
+    expect(await runNext()).toBe('ready')
+    expect(await reservations(jobId)).toEqual([])
+    expect((await row(jobId)).connection_encrypted).toBeNull()
+    const aiCalls = await db.selectFrom('ai_calls').select(['key_mode', 'cost_source', 'cost_usd']).where('job_id', '=', jobId).execute()
+    expect(aiCalls.every(call => call.key_mode === 'own' && call.cost_source === null && call.cost_usd === null)).toBe(true)
+  })
+
+  it('viết lại: bài mới chung nhóm, dùng bài cũ làm tư liệu; xóa bài không hoàn lượt', async () => {
+    const { jobId } = await job()
+    expect(await runNext()).toBe('ready')
+    await expect(rewriteJob(db, admin, 'khong-co', { autoDeliver: false })).rejects.toMatchObject({ code: 'not_found' })
+    const rewrite = await rewriteJob(db, admin, jobId, { autoDeliver: false, instructions: 'Ngắn gọn hơn' })
+    const source = await row(jobId)
+    expect(await row(rewrite.jobId)).toMatchObject({ mode: 'rewrite', source_job_id: jobId, group_id: source.group_id })
+    fake.requests.length = 0
+    expect(await runNext()).toBe('ready')
+    const prompt = JSON.parse((fake.requests.find(request => request.path === '/chat/completions' && stageOf(request.body as ChatBody) === 'article')!.body as ChatBody).messages[1]!.content)
+    expect(prompt.tác_vụ).toBe('Viết lại bài bằng văn phong và cấu trúc mới')
+    expect(prompt.bài_tham_chiếu.Title).toBe('Cách chọn đàn guitar cho người mới bắt đầu học')
+    expect(prompt.yêu_cầu_bổ_sung).toBe('Ngắn gọn hơn')
+
+    await deleteJob(db, admin, jobId)
+    expect(await reservations(jobId)).toMatchObject([{ status: 'used' }])
+    expect(await db.selectFrom('article_groups').select('id').where('id', '=', source.group_id).execute()).toHaveLength(1)
+    await deleteJob(db, admin, rewrite.jobId)
+    expect(await db.selectFrom('article_groups').select('id').where('id', '=', source.group_id).execute()).toHaveLength(0)
+  })
+
+  it('giới hạn số bài viết cùng lúc của nhà cung cấp', async () => {
+    await db.updateTable('ai_providers').set({ max_concurrency: 1 }).execute()
+    await job()
+    await job()
+    expect(await claimJob(writer)).not.toBeNull()
+    expect(await claimJob(writer)).toBeNull()
+  })
+})

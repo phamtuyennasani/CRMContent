@@ -1,0 +1,203 @@
+import { withTransaction, type Database } from '@crm/db'
+import { notFound, UserError } from '../errors.ts'
+import { mediaUrl } from '../media/media.ts'
+import { insertImages } from '../writing/compose.ts'
+import type { Outline } from '../writing/prompts.ts'
+import { createJob, type Actor, type CreatedJob, type CreateJobInput } from './create.ts'
+
+/** Xem, liệt kê, viết lại và xóa bài. */
+
+export type JobStatus = 'scheduled' | 'queued' | 'writing' | 'ready' | 'failed' | 'canceled'
+
+export interface JobSummary {
+  id: string
+  siteId: string
+  customerId: string
+  keyword: string
+  status: JobStatus
+  stage: string | null
+  mode: 'scheduled' | 'preview' | 'rewrite'
+  keyMode: 'own' | 'service'
+  modelCode: string
+  targetWords: number
+  autoDeliver: boolean
+  generateImages: boolean
+  scheduledAt: Date | null
+  attemptCount: number
+  errorCode: string | null
+  errorMessage: string | null
+  createdAt: Date
+  completedAt: Date | null
+}
+
+export interface ArticleImage {
+  id: string
+  slot: number
+  sectionIndex: number | null
+  prompt: string
+  alt: string
+  status: 'pending' | 'queued' | 'generating' | 'ready' | 'failed' | 'removed'
+  url: string | null
+  width: number | null
+  height: number | null
+  errorMessage: string | null
+}
+
+/** Bài đúng như website nhận: Content đã chèn 2 ảnh trong bài, Image là ảnh đại diện. */
+export interface ComposedArticle {
+  Title: string
+  SeoTitle: string
+  Content: string
+  Slug: string
+  Desc: string
+  Description: string
+  Keywords: string[]
+  FocusKeyword: string | null
+  Image?: { Url: string, Alt: string }
+}
+
+export interface JobDetail extends JobSummary {
+  instructions: string | null
+  tone: string
+  style: string
+  locale: string
+  article: (ComposedArticle & { seoScore: number | null, seoRepairStatus: string | null }) | null
+  images: ArticleImage[]
+  /** Số ảnh chưa tạo được, để hiện nhãn "Thiếu 1 ảnh". */
+  missingImages: number
+}
+
+const summaryColumns = ['id', 'site_id', 'customer_id', 'keyword', 'status', 'writing_stage', 'mode', 'key_mode', 'model_code', 'target_words',
+  'auto_deliver', 'generate_images', 'scheduled_at', 'attempt_count', 'error_code', 'error_message', 'created_at', 'completed_at'] as const
+
+type SummaryRow = { [K in typeof summaryColumns[number]]: unknown }
+function toSummary(row: SummaryRow): JobSummary {
+  return {
+    id: row.id as string, siteId: row.site_id as string, customerId: row.customer_id as string, keyword: row.keyword as string,
+    status: row.status as JobStatus, stage: row.writing_stage as string | null, mode: row.mode as JobSummary['mode'],
+    keyMode: row.key_mode as JobSummary['keyMode'], modelCode: row.model_code as string, targetWords: row.target_words as number,
+    autoDeliver: Boolean(row.auto_deliver), generateImages: Boolean(row.generate_images), scheduledAt: row.scheduled_at as Date | null,
+    attemptCount: row.attempt_count as number, errorCode: row.error_code as string | null, errorMessage: row.error_message as string | null,
+    createdAt: row.created_at as Date, completedAt: row.completed_at as Date | null,
+  }
+}
+
+async function images(db: Database, jobId: string, publicUrl: string): Promise<ArticleImage[]> {
+  const rows = await db.selectFrom('article_images as i').leftJoin('media_files as m', 'm.id', 'i.media_id')
+    .select(['i.id', 'i.slot', 'i.section_index', 'i.prompt', 'i.alt', 'i.status', 'i.media_id', 'i.error_message', 'm.width', 'm.height'])
+    .where('i.job_id', '=', jobId).orderBy('i.slot').execute()
+  return rows.map(row => ({
+    id: row.id, slot: row.slot, sectionIndex: row.section_index, prompt: row.prompt, alt: row.alt, status: row.status,
+    url: row.media_id ? mediaUrl(publicUrl, row.media_id) : null, width: row.width, height: row.height, errorMessage: row.error_message,
+  }))
+}
+
+/** Ghép bài với ảnh: ảnh đại diện vào trường Image, ảnh trong bài chèn sau đoạn đầu của phần đã chọn. */
+export async function composeArticle(db: Database, jobId: string, publicUrl: string): Promise<{ article: ComposedArticle, images: ArticleImage[] } | null> {
+  const row = await db.selectFrom('articles').selectAll().where('job_id', '=', jobId).executeTakeFirst()
+  if (!row) return null
+  const list = await images(db, jobId, publicUrl)
+  const progress = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirst()
+  const headings = ((progress?.outline as { outline?: Outline } | null)?.outline?.sections ?? []).map(section => section.heading)
+  const ready = list.filter(image => image.status === 'ready' && image.url)
+  const inline = ready.filter(image => image.slot > 0).map(image => ({
+    sectionIndex: image.sectionIndex ?? 1, url: image.url!, alt: image.alt, width: image.width ?? 0, height: image.height ?? 0,
+  }))
+  const cover = ready.find(image => image.slot === 0)
+  return {
+    images: list,
+    article: {
+      Title: row.title, SeoTitle: row.seo_title ?? row.title, Content: insertImages(row.content, inline, headings), Slug: row.slug,
+      Desc: row.summary, Description: row.description, Keywords: row.keywords as string[], FocusKeyword: row.focus_keyword,
+      ...(cover ? { Image: { Url: cover.url!, Alt: cover.alt } } : {}),
+    },
+  }
+}
+
+export async function getJob(db: Database, actor: Actor, jobId: string, publicUrl: string): Promise<JobDetail> {
+  let query = db.selectFrom('jobs').select([...summaryColumns, 'tone', 'style', 'locale']).where('id', '=', jobId)
+  if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
+  const row = await query.executeTakeFirst()
+  if (!row) throw notFound('bài viết')
+  const inputs = await db.selectFrom('job_inputs').select('instructions').where('job_id', '=', jobId).executeTakeFirst()
+  const composed = row.status === 'ready' ? await composeArticle(db, jobId, publicUrl) : null
+  const list = composed?.images ?? await images(db, jobId, publicUrl)
+  const seo = composed ? await db.selectFrom('articles').select(['seo_score', 'seo_repair_status']).where('job_id', '=', jobId).executeTakeFirst() : undefined
+  return {
+    ...toSummary(row), instructions: inputs?.instructions ?? null, tone: row.tone, style: row.style, locale: row.locale,
+    article: composed ? { ...composed.article, seoScore: seo?.seo_score ?? null, seoRepairStatus: seo?.seo_repair_status ?? null } : null,
+    images: list, missingImages: row.status === 'ready' ? list.filter(image => image.status === 'failed').length : 0,
+  }
+}
+
+export interface JobFilter {
+  siteId?: string
+  customerId?: string
+  status?: JobStatus
+  /** Trang tiếp theo: id của bài cuối trang trước. */
+  cursor?: string
+  limit?: number
+}
+
+export async function listJobs(db: Database, actor: Actor, filter: JobFilter = {}): Promise<{ items: JobSummary[], nextCursor: string | null }> {
+  const limit = Math.min(100, Math.max(1, filter.limit ?? 30))
+  let query = db.selectFrom('jobs').select(summaryColumns)
+  const customerId = actor.customerId ?? filter.customerId
+  if (customerId) query = query.where('customer_id', '=', customerId)
+  if (filter.siteId) query = query.where('site_id', '=', filter.siteId)
+  if (filter.status) query = query.where('status', '=', filter.status)
+  if (filter.cursor) {
+    const at = await db.selectFrom('jobs').select(['created_at', 'id']).where('id', '=', filter.cursor).executeTakeFirst()
+    if (at) query = query.where(eb => eb.or([eb('created_at', '<', at.created_at), eb.and([eb('created_at', '=', at.created_at), eb('id', '<', at.id)])]))
+  }
+  const rows = await query.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
+  const items = rows.slice(0, limit).map(toSummary)
+  return { items, nextCursor: rows.length > limit ? items[items.length - 1]!.id : null }
+}
+
+export interface RewriteInput {
+  autoDeliver: boolean
+  key?: CreateJobInput['key']
+  generateImages?: boolean
+  imageModel?: string
+  instructions?: string | null
+  scheduleAt?: Date | null
+}
+
+/**
+ * Bài đã viết xong: viết lại với văn phong và cấu trúc mới, dùng bài cũ làm tư liệu.
+ * Bài lỗi hoặc đã hủy: viết lại từ đầu với cùng yêu cầu. Bài mới nằm chung nhóm với bài gốc và giữ hạn mức riêng.
+ */
+export async function rewriteJob(db: Database, actor: Actor, jobId: string, input: RewriteInput, now = new Date()): Promise<CreatedJob> {
+  let query = db.selectFrom('jobs').select(['id', 'site_id', 'group_id', 'status', 'keyword', 'tone', 'style', 'target_words', 'locale', 'key_mode', 'model_code', 'generate_images'])
+    .where('id', '=', jobId)
+  if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
+  const job = await query.executeTakeFirst()
+  if (!job) throw notFound('bài viết')
+  if (!['ready', 'failed', 'canceled'].includes(job.status)) throw new UserError('conflict', 'Chỉ viết lại được bài đã xong, bị lỗi hoặc đã hủy.')
+  const inputs = await db.selectFrom('job_inputs').select('instructions').where('job_id', '=', jobId).executeTakeFirst()
+  return createJob(db, actor, {
+    siteId: job.site_id, keyword: job.keyword, tone: job.tone, style: job.style, length: job.target_words, locale: job.locale,
+    instructions: input.instructions === undefined ? inputs?.instructions ?? null : input.instructions,
+    scheduleAt: input.scheduleAt ?? null, autoDeliver: input.autoDeliver,
+    key: input.key ?? (job.key_mode === 'own' ? { source: 'own' } : { source: 'service', model: job.model_code }),
+    generateImages: input.generateImages ?? Boolean(job.generate_images), ...(input.imageModel ? { imageModel: input.imageModel } : {}),
+  }, now, job.status === 'ready' ? { groupId: job.group_id, sourceJobId: job.id } : { groupId: job.group_id, retryOfJobId: job.id })
+}
+
+/** Xóa bài đã kết thúc. Lượt hoặc Credit đã trừ không được hoàn. File ảnh đã gửi đi không bị xóa. */
+export async function deleteJob(db: Database, actor: Actor, jobId: string): Promise<void> {
+  await withTransaction(db, async tx => {
+    let query = tx.selectFrom('jobs').select(['id', 'status', 'group_id', 'customer_id']).where('id', '=', jobId)
+    if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
+    const job = await query.forUpdate().executeTakeFirst()
+    if (!job) throw notFound('bài viết')
+    if (!['ready', 'failed', 'canceled'].includes(job.status)) throw new UserError('conflict', 'Bài đang chờ hoặc đang viết. Hủy bài trước khi xóa.')
+    const translations = await tx.selectFrom('jobs').select('id').where('translation_of_job_id', '=', jobId).executeTakeFirst()
+    if (translations) throw new UserError('in_use', 'Bài này còn bản dịch. Xóa các bản dịch trước.')
+    await tx.deleteFrom('jobs').where('id', '=', jobId).execute()
+    const left = await tx.selectFrom('jobs').select('id').where('group_id', '=', job.group_id).executeTakeFirst()
+    if (!left) await tx.deleteFrom('article_groups').where('id', '=', job.group_id).execute()
+    await tx.insertInto('realtime_events').values({ customer_id: job.customer_id, topic: 'job', entity_id: jobId }).execute()
+  })
+}

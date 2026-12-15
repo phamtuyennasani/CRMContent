@@ -1,13 +1,21 @@
-// Worker chạy liên tục. Bản nền tảng mới có kiểm tra cấu hình và dọn dữ liệu hết hạn;
-// viết bài, giao webhook và tạo ảnh sẽ thêm vào vòng lặp này.
+// Worker chạy liên tục: viết bài (kể cả tạo ảnh), phục hồi bài bị treo, dọn dữ liệu hết hạn.
+// Giao webhook sẽ thêm vào vòng lặp này.
+import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { acquireLease, assertMode, deleteExpired, ensureEncryptionContext, EnvError, loadEnvFile, parseEnv, releaseLease, SystemError } from '@crm/core'
+import {
+  acquireLease, assertMode, claimJob, deleteExpired, ensureEncryptionContext, EnvError, loadEnvFile, parseEnv, recoverExpiredJobs,
+  releaseLease, runJob, SystemError, WriteError, type WriterContext,
+} from '@crm/core'
 import { createDatabase } from '@crm/db'
 import { pendingMigrations } from '@crm/db/migrate'
 
 const cleanupEveryMs = 5 * 60_000
 const modeCheckEveryMs = 30_000
+const recoverEveryMs = 60_000
+const pollMs = 2_000
+/** Chờ bài đang viết tối đa chừng này khi dừng; bài chưa xong sẽ được worker sau viết tiếp khi hết lease. */
+const shutdownWaitMs = 30_000
 
 const log = (message: string, data?: Record<string, unknown>) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), message, ...data }))
@@ -18,7 +26,12 @@ async function main() {
   const pending = await pendingMigrations(env.databaseUrl)
   if (pending.length) throw new SystemError('mode_missing', `Database còn thiếu migration ${pending.join(', ')}. Chạy "pnpm crm setup" trước.`)
 
-  const db = createDatabase(env.databaseUrl, { connectionLimit: 4 })
+  const concurrency = Number(process.env.WRITER_CONCURRENCY?.trim() || '4')
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 50) throw new EnvError(['WRITER_CONCURRENCY phải là số nguyên từ 1 đến 50.'])
+  const db = createDatabase(env.databaseUrl, { connectionLimit: concurrency + 4 })
+  const ctx: WriterContext = { db, encryptionKey: env.encryptionKey, mediaDir: env.mediaDir, policy: { allowPrivate: env.aiAllowPrivateNetwork } }
+  const workerId = randomUUID()
+  const active = new Set<Promise<void>>()
   const controller = new AbortController()
   const stop = (signal: string) => { log('Đang dừng worker', { signal }); controller.abort() }
   process.once('SIGTERM', () => stop('SIGTERM'))
@@ -30,9 +43,35 @@ async function main() {
     log('Worker đã sẵn sàng', { mode: env.mode })
 
     let nextCleanup = 0
+    let nextModeCheck = 0
+    let nextRecover = 0
     while (!controller.signal.aborted) {
       // CRM đổi chế độ khi khởi động lại. Worker dừng thay vì chạy với cấu hình cũ.
-      await assertMode(db, env.mode)
+      if (Date.now() >= nextModeCheck) {
+        nextModeCheck = Date.now() + modeCheckEveryMs
+        await assertMode(db, env.mode)
+      }
+      if (Date.now() >= nextRecover) {
+        nextRecover = Date.now() + recoverEveryMs
+        const recovered = await recoverExpiredJobs(ctx)
+        if (recovered) log('Đã phục hồi bài bị treo', { recovered })
+      }
+      while (active.size < concurrency && !controller.signal.aborted) {
+        const claim = await claimJob(ctx)
+        if (!claim) break
+        log('Bắt đầu viết bài', { jobId: claim.jobId })
+        const task: Promise<void> = runJob(ctx, claim).then(({ outcome, error }) => {
+          const detail = error instanceof WriteError ? error.code : error instanceof Error ? `${error.name}: ${error.message}` : undefined
+          log('Kết thúc lượt viết', { jobId: claim.jobId, outcome, ...(detail ? { error: detail } : {}) })
+          if (error && !(error instanceof WriteError) && !(error instanceof Error && error.name === 'ProviderError')) console.error(error)
+        }, (error: unknown) => { console.error('Lỗi khi viết bài', claim.jobId, error) }).finally(() => { active.delete(task) })
+        active.add(task)
+      }
+      const now = new Date()
+      await db.insertInto('worker_heartbeats').values({
+        id: workerId, worker_role: 'writer', concurrency, active_tasks: active.size, accepting_work: 1,
+        last_claim_at: now, heartbeat_at: now, expires_at: new Date(now.getTime() + 2 * 60_000),
+      }).onDuplicateKeyUpdate({ active_tasks: active.size, last_claim_at: now, heartbeat_at: now, expires_at: new Date(now.getTime() + 2 * 60_000) }).execute()
       if (Date.now() >= nextCleanup) {
         nextCleanup = Date.now() + cleanupEveryMs
         const lease = await acquireLease(db, 'cleanup-expired', 10 * 60_000)
@@ -44,8 +83,13 @@ async function main() {
           } finally { await releaseLease(db, 'cleanup-expired', lease) }
         }
       }
-      await sleep(modeCheckEveryMs, undefined, { signal: controller.signal }).catch(() => undefined)
+      await sleep(pollMs, undefined, { signal: controller.signal }).catch(() => undefined)
     }
+    if (active.size) {
+      log('Đợi bài đang viết', { active: active.size })
+      await Promise.race([Promise.allSettled(active), sleep(shutdownWaitMs)])
+    }
+    await db.deleteFrom('worker_heartbeats').where('id', '=', workerId).execute()
   } finally {
     await db.destroy()
     log('Worker đã dừng')

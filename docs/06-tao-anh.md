@@ -28,7 +28,7 @@ Gửi yêu cầu chỉ gồm `model`, `prompt`, `n: 1` và `size` nếu có. K�
 | Dàn ý | Cùng lần gọi AI đó, sinh thêm 3 mô tả ảnh (prompt), chữ thay thế (alt) và vị trí. Không thêm lần gọi AI |
 | Viết bài, sửa SEO | Như cũ. AI viết bài không được tự chèn ảnh |
 | **Tạo ảnh** (`images`, mới) | Gọi API ảnh 3 lần, lưu file |
-| Hoàn tất | Hệ thống chèn 2 ảnh vào bài, gắn ảnh đại diện, lưu bài |
+| Hoàn tất | Lưu bài. Mỗi lần xuất bài (webhook, API, xem trước), hệ thống chèn 2 ảnh trong bài và gắn ảnh đại diện từ các ảnh đang có, nên sửa alt, bỏ hay tạo lại ảnh không phải sửa nội dung bài |
 
 **Tạo ảnh sau khi bài đã viết xong**, để bài lỗi không tốn tiền ảnh.
 

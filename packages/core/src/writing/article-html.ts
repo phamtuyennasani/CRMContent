@@ -1,0 +1,48 @@
+import sanitizeHtml from 'sanitize-html'
+import { articleStyleRules, sanitizeArticleStyle } from './article-styles.ts'
+
+export interface SanitizeOptions {
+  /**
+   * Chỉ giữ ảnh có địa chỉ bắt đầu bằng tiền tố này (`{PUBLIC_URL}/media/`). Ảnh do AI tự viết vào bài bị loại.
+   * Bỏ trống: không giữ ảnh nào.
+   */
+  mediaPrefix?: string
+  /** Chỉ giữ liên kết tới các URL này; liên kết khác bị gỡ, giữ lại chữ. Bỏ trống: giữ mọi liên kết http(s). */
+  allowedLinks?: ReadonlySet<string>
+}
+
+/** Bài đã lưu và bản xuất dùng chung một danh sách thẻ, thuộc tính và CSS inline an toàn. */
+export function sanitizeArticleContent(content: string, options: SanitizeOptions = {}): string {
+  const media = options.mediaPrefix
+  return sanitizeHtml(content, {
+    allowedTags: ['p', 'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'strong', 'em', 'b', 'i', 'a', 'span', 'blockquote', 'table', 'thead', 'tbody',
+      'tr', 'th', 'td', 'br', 'hr', 'code', 'pre', ...(media ? ['figure', 'img', 'figcaption'] : [])],
+    allowedAttributes: {
+      '*': ['style'], a: ['href'], th: ['scope', 'colspan', 'rowspan'], td: ['colspan', 'rowspan'],
+      ...(media ? { img: ['src', 'alt', 'width', 'height', 'loading'] } : {}),
+    },
+    allowedStyles: { '*': articleStyleRules },
+    exclusiveFilter: frame => frame.tag === 'img' && !(media && typeof frame.attribs.src === 'string' && frame.attribs.src.startsWith(media)
+      && /^[\w./:-]+\.webp$/.test(frame.attribs.src)),
+    transformTags: {
+      '*': (tagName, attribs) => {
+        if (attribs.style) {
+          const style = sanitizeArticleStyle(attribs.style)
+          if (style) attribs.style = style
+          else delete attribs.style
+        }
+        if (tagName === 'a' && options.allowedLinks && !options.allowedLinks.has(attribs.href ?? '')) {
+          return { tagName: 'span', attribs: {} }
+        }
+        return { tagName, attribs }
+      },
+    },
+    allowedSchemes: ['https', 'http', 'mailto'],
+    allowProtocolRelative: false,
+  })
+}
+
+/** Chữ hiển thị, không thẻ. */
+export function plainText(html: string): string {
+  return sanitizeHtml(html, { allowedTags: [], allowedAttributes: {} }).replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()
+}
