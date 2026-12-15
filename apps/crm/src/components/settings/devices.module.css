@@ -1,0 +1,76 @@
+.summary.summary :global(.stat-tile):nth-child(3) { background: #fbf4e6; color: #6b4709; }
+.summary.summary :global(.stat-tile):nth-child(3) strong { color: var(--status-wait-ink); }
+.summary.summary :global(.stat-tile):last-child strong { font: var(--type-label); }
+.card.personal, .card.admin:global(.card) { overflow: hidden; padding: 0; }
+.card.personal :global(.card-header) { padding: 20px 24px; margin: 0; }
+.card :global(.table-scroll) { border-radius: 0; border: none; }
+.card table { table-layout: fixed; min-width: 570px; }
+.card th { height: 39px; padding: 10px 12px; }
+.card td { padding: 13px 12px; vertical-align: middle; overflow-wrap: anywhere; }
+.card td:last-child { text-align: right; }
+.personal th:nth-child(1) { width: 40%; }
+.personal th:nth-child(2) { width: 22%; }
+.personal th:nth-child(3) { width: 22%; }
+.personal td { height: 60px; }
+.admin table { min-width: 720px; }
+.admin th, .admin td { padding-inline: 14px; }
+.admin th:nth-child(1) { width: 32%; }
+.admin th:nth-child(2) { width: 26%; }
+.admin th:nth-child(3) { width: 16%; }
+.admin th:nth-child(4) { width: 14%; }
+.admin td button, .footer button { min-height: 34px; padding-inline: 12px; border-radius: 10px; }
+.footer :global(.btn):disabled:not([aria-busy=true]) { background: #f3f4f1; border-color: var(--line-strong); color: #7a837e; }
+.tools :global(.btn-d):not(:disabled), .personal :global(.card-header) :global(.btn-d):not(:disabled) { color: var(--status-error-ink); }
+.name { font-weight: 500; }
+.card small { display: block; color: var(--ink-3); font: var(--type-caption); }
+.device { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.device .current { margin-left: 4px; }
+.personal .device { display: grid; justify-items: start; gap: 4px; }
+.personal .device .current { margin-left: 0; }
+.label { display: grid; min-width: 0; }
+.icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--bg-app);
+  color: var(--ink-2);
+}
+.card :global(.badge) { padding: 3px 9px 3px 7px; gap: 3px; }
+.card .current { color: #1f4c40; background: var(--accent-soft); }
+.expiring { margin-top: 4px; }
+.tools, .footer { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.tools { --field-height: 40px; padding: 18px 20px; }
+.tools > :first-child { width: min(360px, 100%); padding-left: 12px; gap: 9px; }
+.tools > :nth-child(2) { width: 165px; }
+.tools > :nth-child(2) svg { width: 16px; height: 16px; right: 16px; }
+.tools > :nth-child(2) select { padding-left: 16px; font-weight: 500; }
+.tools :global(.control) input::placeholder { color: #757575; }
+.tools.tools :global(.control) :is(input, select) { font-size: 14px; }
+.tools button { margin-left: auto; }
+.footer {
+  border-top: 1px solid var(--line-subtle);
+  padding: 14px 20px;
+  justify-content: space-between;
+  font: var(--type-small);
+  color: var(--ink-2);
+}
+.footer > span { flex: 1 1 300px; }
+.footer > div { gap: 8px; }
+.empty { padding: 0 20px 20px; }
+@media (width < 1200px) {
+  .tools > :first-child { flex: 1 1 210px; }
+  .admin table { min-width: 640px; }
+  .admin th, .admin td { padding-inline: 8px; white-space: normal; }
+  .admin th:nth-child(1) { width: 28%; }
+  .admin th:nth-child(2) { width: 22%; }
+  .admin th:nth-child(3) { width: 18%; }
+  .admin th:nth-child(4) { width: 18%; }
+}
+@media (width < 600px) {
+  .tools { --field-height: 44px; }
+  .tools button { margin-left: 0; }
+  .card button { min-height: 44px; }
+}

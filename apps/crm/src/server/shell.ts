@@ -1,0 +1,87 @@
+'use server'
+
+import { redirect } from 'next/navigation'
+import { customerBalance, periodsOf } from '@crm/core'
+import { canUse } from '@crm/core/mode'
+import type { Database } from '@crm/db'
+import { runtime } from './runtime'
+import { getSession } from './session'
+
+export interface ShellData {
+  workspace: string
+  articleErrors: number
+  deliveryErrors: number
+  status?: { title: string, detail: string, live?: boolean }
+}
+
+async function failedJobs(db: Database, customerId?: string) {
+  // Viết lại tạo bản ghi mới. Chỉ đếm lỗi chưa được thử lại.
+  let query = db.selectFrom('jobs as j')
+    .select(eb => eb.fn.countAll().as('n'))
+    .where('j.status', '=', 'failed')
+    .where(eb => eb.not(eb.exists(
+      eb.selectFrom('jobs as retry').select('retry.id')
+        .whereRef('retry.retry_of_job_id', '=', 'j.id')
+        .whereRef('retry.customer_id', '=', 'j.customer_id')
+        .where('retry.status', '!=', 'canceled')
+    )))
+  if (customerId) query = query.where('j.customer_id', '=', customerId)
+  return Number((await query.executeTakeFirstOrThrow()).n)
+}
+
+async function customerStatus(db: Database, customerId: string, now: Date) {
+  const { plan, month, unit, active } = await customerBalance(db, customerId, now)
+  if (!active) return { title: 'Gói chưa có hiệu lực hoặc đã hết hạn', detail: 'Xem Gói & API key' }
+  if (!month) return {
+    title: plan.kind === 'own' ? 'Dùng API key riêng' : 'Không giới hạn',
+    detail: 'Không trừ hạn mức',
+  }
+  const period = periodsOf(now)
+  return {
+    title: `Còn ${month.remaining.toLocaleString('vi-VN')} ${unit === 'credits' ? 'Credit' : 'bài'}`,
+    detail: `Tháng ${Number(period.monthStart.slice(5, 7))} · cấp lại 01/${period.nextMonthStart.slice(5, 7)}`,
+  }
+}
+
+export async function readShell(): Promise<ShellData> {
+  const { db, env } = await runtime()
+  const session = await getSession()
+  if (!session) redirect('/login')
+  const now = new Date()
+  if (session.role === 'customer') {
+    const id = session.customerId
+    if (!id) return { workspace: session.displayName, articleErrors: 0, deliveryErrors: 0 }
+    const [customer, articleErrors, status] = await Promise.all([
+      db.selectFrom('customers').select('name').where('id', '=', id).executeTakeFirstOrThrow(),
+      failedJobs(db, id),
+      customerStatus(db, id, now),
+    ])
+    return { workspace: customer.name, articleErrors, deliveryErrors: 0, status }
+  }
+
+  const workspace = env.publicUrl.host
+  if (!canUse(env.mode, session.role, 'workers')) {
+    return { workspace, articleErrors: await failedJobs(db), deliveryErrors: 0 }
+  }
+  // Việc quá hạn thuê đang chờ phục hồi, không còn chạy.
+  const [articleErrors, failed, writers, senders] = await Promise.all([
+    failedJobs(db),
+    db.selectFrom('deliveries as d').innerJoin('jobs as j', 'j.id', 'd.job_id')
+      .select(eb => eb.fn.countAll().as('n'))
+      .where('d.status', '=', 'failed').where('d.event', '=', 'article.ready')
+      .where('j.status', '=', 'ready').where('j.publication_canceled_at', 'is', null)
+      .executeTakeFirstOrThrow(),
+    db.selectFrom('jobs').select(eb => eb.fn.countAll().as('n'))
+      .where('status', '=', 'writing').where('lease_expires_at', '>', now).executeTakeFirstOrThrow(),
+    db.selectFrom('deliveries').select(eb => eb.fn.countAll().as('n'))
+      .where('status', '=', 'sending').where('lease_expires_at', '>', now).executeTakeFirstOrThrow(),
+  ])
+  return {
+    workspace, articleErrors, deliveryErrors: Number(failed.n),
+    status: {
+      live: true,
+      title: 'Trực tiếp',
+      detail: `Worker: ${Number(writers.n).toLocaleString('vi-VN')} viết · ${Number(senders.n).toLocaleString('vi-VN')} giao đang chạy`,
+    },
+  }
+}

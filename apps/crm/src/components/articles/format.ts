@@ -1,0 +1,75 @@
+import type { DeliveryStatus, JobStatus } from '@crm/core'
+import type { Status } from '@/components/ui'
+
+export type Params = Record<string, string | string[] | undefined>
+export const value = (input: Params[string]) => (Array.isArray(input) ? input[0] : input)?.trim() ?? ''
+export const number = (n: number) => n.toLocaleString('vi-VN')
+// Credit có thể lẻ: từ 10 trở lên chỉ hiện số nguyên. Phần còn lại làm tròn xuống, đã dùng/đang giữ làm tròn lên để không báo thừa hạn mức.
+export function credit(n: number, round: 'down' | 'up' | 'nearest' = 'nearest') {
+  if (Math.abs(n) < 10) return number(n)
+  return number(round === 'down' ? Math.floor(n + 1e-9) : round === 'up' ? Math.ceil(n - 1e-9) : Math.round(n))
+}
+export const shortId = (id: string) => '#' + id.slice(0, 6).toUpperCase()
+export const dayMs = 86_400_000
+export const weekdays = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật']
+
+export function isDay(day: string) {
+  return /^(19|20)\d\d-\d\d-\d\d$/.test(day) && Number.isFinite(Date.parse(day))
+    && new Date(day).toISOString().slice(0, 10) === day
+}
+export const shiftDay = (day: string, days: number) => new Date(Date.parse(day) + days * dayMs).toISOString().slice(0, 10)
+export const dateLabel = (day: string) => day.split('-').reverse().join('/')
+export const fullDay = (day: string) => weekdays[(new Date(day).getUTCDay() + 6) % 7] + ', ' + dateLabel(day)
+export const date = (at: Date) => dateLabel(new Date(at.getTime() + 25_200_000).toISOString().slice(0, 10))
+export const time = (at: Date) => new Date(at.getTime() + 25_200_000).toISOString().slice(11, 16)
+export const stamp = (at: Date | null) => at ? date(at) + ' ' + time(at) : '—'
+
+export function elapsed(start: Date | null, now: Date) {
+  if (!start) return '—'
+  const seconds = Math.max(0, Math.floor((now.getTime() - start.getTime()) / 1000))
+  return `${number(Math.floor(seconds / 60))} phút ${String(seconds % 60).padStart(2, '0')} giây`
+}
+
+export function href(path: string, params: Params, updates: Params = {}) {
+  const query = new URLSearchParams()
+  for (const [key, val] of Object.entries({ ...params, ...updates })) {
+    for (const part of Array.isArray(val) ? val : [val]) if (part) query.append(key, part)
+  }
+  return query.size ? path + '?' + query : path
+}
+
+const names: Record<string, string> = { vi: 'Tiếng Việt', en: 'English', ja: '日本語', zh: '中文', ko: '한국어', fr: 'Français', de: 'Deutsch', es: 'Español', th: 'ไทย' }
+export const language = (code: string) => names[code] ?? code
+export function source(job: { mode: string, is_translation: number, retry_of_job_id: string | null }) {
+  if (job.retry_of_job_id || job.mode === 'rewrite') return 'Viết lại'
+  if (job.is_translation) return 'Bản dịch'
+  return job.mode === 'scheduled' ? 'Lên lịch' : 'Viết ngay'
+}
+
+export const stages: Record<string, [number, string]> = {
+  research: [1, 'Đang nghiên cứu'], outline: [2, 'Đang lập dàn ý'], draft: [3, 'Đang viết nội dung'],
+  seo_check: [4, 'Đang chấm SEO'], seo_repair: [4, 'Đang sửa SEO'], images: [5, 'Đang tạo ảnh'],
+}
+type State = [Status, string]
+export const writing: Record<JobStatus, State> = {
+  scheduled: ['wait', 'Chờ đến lịch'], queued: ['wait', 'Chờ viết'], writing: ['running', 'Đang viết'],
+  ready: ['success', 'Đã viết'], failed: ['error', 'Lỗi viết'], canceled: ['neutral', 'Đã hủy'],
+}
+export const delivery: Record<DeliveryStatus, State> = {
+  pending: ['wait', 'Chờ giao'], sending: ['running', 'Đang giao'],
+  delivered: ['success', 'Đã giao'], failed: ['error', 'Lỗi giao'],
+}
+
+// Bài đang viết nhưng hết lease: worker đã dừng, chờ cơ chế phục hồi (cùng điều kiện với `recovery` ở server/articles.ts).
+export const stalled = (job: { status: JobStatus, lease_expires_at: Date | null }, now: Date) =>
+  job.status === 'writing' && job.lease_expires_at != null && job.lease_expires_at.getTime() <= now.getTime()
+
+export function writeState(job: { status: JobStatus, writing_stage: string | null, lease_expires_at: Date | null }, now: Date): State {
+  if (stalled(job, now)) return ['attention', 'Chờ phục hồi']
+  const stage = stages[job.writing_stage ?? '']
+  return job.status === 'writing' && stage ? ['running', stage[1]] : writing[job.status]
+}
+export function sendState(job: { delivery: DeliveryStatus | null, publication_canceled_at: Date | null }): State {
+  if (job.publication_canceled_at) return ['neutral', 'Đã hủy đăng']
+  return job.delivery ? delivery[job.delivery] : ['neutral', 'Chưa gửi']
+}

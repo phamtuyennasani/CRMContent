@@ -1,0 +1,166 @@
+import Link from 'next/link'
+import { Check13, ChevronDown14, Exclamation, ScoreTrack, SendBold, Alert16 } from '@/components/icons'
+import { Badge, ButtonLink, Card, EmptyState, Notice, StatusBadge, Topbar } from '@/components/ui'
+import { ArticleAction, CopyText, MainAction, PrintArticle } from '@/components/articles/actions'
+import { LiveUpdates } from '@/components/articles/live'
+import { language, number, sendState, shortId, source, stamp, time, value, writeState, type Params } from '@/components/articles/format'
+import { activeJob, articleContext, readArticle, type ArticleDetail } from '@/server/articles'
+import { DeliveryLog, Editorial, Technical } from './panels'
+import styles from './detail.module.css'
+
+export const metadata = { title: 'Chi tiết bài viết' }
+
+function SeoPanel({ data }: { data: ArticleDetail }) {
+  const { job, seo } = data
+  const article = job.article
+  if (!article || !seo) return null
+  const fields = [
+    ['Tiêu đề SEO', article.SeoTitle], ['Mô tả SEO', article.Description], ['Slug', article.Slug],
+    ['Từ khóa chính', article.FocusKeyword || job.keyword], ['Từ khóa liên quan', article.Keywords.join(', ')],
+    ['Số từ', number(seo.metrics.words) + ' từ'],
+  ] as const
+  return <>
+    <Card className={styles.info} title="Thông tin SEO">
+      {fields.map(([label, text], i) => <div key={label}>
+        <div className={styles.label}>{label}{i < 2 && <span>{number(text.length)} ký tự</span>}</div>
+        <div className={styles.copy}>
+          {i === 2 ? <code>{text}</code> : i === 4 ? <div className={styles.tags}>
+            {article.Keywords.map((word, index) => <span key={index}>{word}</span>)}
+          </div> : <span>{text || '—'}</span>}
+          {text && <CopyText text={text} label={label} />}
+        </div>
+      </div>)}
+    </Card>
+    <div className={styles.reminder}><Alert16 />Bài được tạo với hỗ trợ AI. Hãy đối chiếu dữ kiện, tiêu đề và liên kết trước khi xuất bản.</div>
+  </>
+}
+
+function Timeline({ data, now }: { data: ArticleDetail, now: Date }) {
+  const { job, row, calls, deliveries } = data
+  const text = calls.filter(c => c.stage !== 'image')
+  const images = calls.filter(c => c.stage === 'image')
+  const entries: [string, string, string][] = [['Tạo yêu cầu', stamp(job.createdAt) + ' · ' + source(row), 'success']]
+  function phase(title: string, parts: typeof calls) {
+    const first = parts[0]
+    const last = parts.at(-1)
+    if (first && last) entries.push([title, time(first.requested_at) + (last.finished_at ? ' – ' + time(last.finished_at) : ''),
+      !last.finished_at ? 'running' : last.status === 'succeeded' ? 'success' : 'error'])
+  }
+  phase(row.is_translation ? 'Dịch bài' : [data.research?.status && data.research.status !== 'disabled' && 'Nghiên cứu',
+    text.some(c => c.stage === 'outline') && 'Dàn ý', text.some(c => c.stage === 'draft') && 'Viết', data.seo && 'SEO'].filter(Boolean).join(' → '), text)
+  phase(`Tạo ảnh (${job.images.filter(i => i.status === 'ready').length}/${job.images.length})`, images)
+  const [tone, label] = writeState(row, now)
+  entries.push([label, stamp(job.completedAt ?? row.started_at ?? job.scheduledAt ?? job.createdAt), tone])
+  for (const d of deliveries) {
+    const [state, name] = sendState({ ...row, delivery: d.status })
+    entries.push([d.event === 'article.failed' ? 'Thông báo lỗi viết' : name,
+      [time(d.updatedAt), number(d.attemptCount) + ' lần', d.httpStatus && 'HTTP ' + d.httpStatus].filter(Boolean).join(' · '), state])
+  }
+  if (job.publicationCanceled) entries.push(['Đã hủy đăng', stamp(row.publication_canceled_at), 'neutral'])
+  return <Card title="Dòng thời gian" className={styles.timeline}>
+    {entries.map(([name, description, state], i) => <div key={i} data-state={state}>
+      <span>{state === 'error' || state === 'attention' ? <Exclamation /> : state === 'success' ? <Check13 /> : <span className="pulse-dot" />}</span>
+      <div><strong>{name}</strong>{description}</div>
+    </div>)}
+  </Card>
+}
+
+export default async function ArticlePage({ params, searchParams }: { params: Promise<{ id: string }>, searchParams: Promise<Params> }) {
+  const ctx = await articleContext()
+  const data = await readArticle(ctx, (await params).id)
+  const { job, row, versions, seo, html, deliveries } = data
+  const path = '/bai-viet/' + job.id
+  const article = job.article
+  const now = new Date()
+  const [writeTone, writeLabel] = writeState(row, now)
+  const [sendTone, sendLabel] = sendState(row)
+  const ready = deliveries.find(d => d.event === 'article.ready')
+  const failed = ready?.status === 'failed' ? ready : null
+  const attempts = deliveries.reduce((sum, d) => sum + Math.max(d.attemptCount, d.attempts.length), 0)
+  const tabs = [{ id: '', label: 'Bài viết' }, { id: 'edit', label: 'Biên tập' }, { id: 'delivery', label: 'Giao bài' }]
+  if (ctx.actor.role === 'admin') tabs.push({ id: 'tech', label: 'Kỹ thuật' })
+  const query = await searchParams
+  const tab = tabs.find(t => t.id === value(query.tab))?.id ?? ''
+  const action = { ids: [job.id], keyword: job.keyword, size: 32 as const, detail: true }
+  const blocked = row.unsettled ? 'Chờ đối soát Credit' : job.status === 'writing' ? 'Bài đang viết'
+    : row.delivery === 'sending' || row.delivery === 'pending' ? 'Bài đang chờ giao hoặc đang giao' : ''
+  const locales = [...new Set(versions.map(v => v.locale))]
+  const localized = versions.filter(v => v.locale === job.locale)
+  const live = activeJob(row)
+  return <>
+    <div className={styles.bar}>
+      <Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: job.keyword }]} actions={
+        (live || ctx.companyAdmin) && <span className="live-label"><span className="pulse-dot" />Trực tiếp</span>
+      } />
+    </div>
+    <LiveUpdates active={live} />
+    <div className={styles.head}>
+      <div>
+        <div className={styles.badges}>
+          <StatusBadge status={writeTone}>{writeLabel}</StatusBadge><StatusBadge status={sendTone}>{sendLabel}</StatusBadge>
+          <Badge>{row.domain}</Badge><Badge>{source(row)} · {stamp(job.scheduledAt ?? job.createdAt)}</Badge>
+          {job.missingImages > 0 && <Link href={path + '?tab=edit'}><Badge status="attention">Thiếu {job.missingImages} ảnh</Badge></Link>}
+        </div>
+        <h1>{article?.Title || job.keyword}</h1>
+        <div className={styles.languages}>
+          Ngôn ngữ
+          {locales.map(code => {
+            const v = versions.find(item => item.locale === code)!
+            const error = code === job.locale ? job.status === 'failed' : v.status === 'failed'
+            return <Link key={code} href={code === job.locale ? path : '/bai-viet/' + v.id}
+              data-error={error} aria-current={code === job.locale ? 'page' : undefined}>
+              {error && '! '}{language(code)}{error && ' · Lỗi viết'}
+            </Link>
+          })}
+          <details>
+            <summary>Lần viết {shortId(job.id)}{localized[0]?.id === job.id && ' · mới nhất'}<ChevronDown14 /></summary>
+            <div>{localized.map(v => <Link key={v.id} href={'/bai-viet/' + v.id} aria-current={job.id === v.id ? 'page' : undefined}>
+              {shortId(v.id)} · {stamp(v.created_at)}
+            </Link>)}</div>
+          </details>
+        </div>
+      </div>
+      <div className={styles.primary}>
+        {seo && <Link className={styles.score} href={path + '?tab=edit'}>
+          <span><ScoreTrack /><ScoreTrack style={{ strokeDasharray: `${Math.max(0, Math.min(100, seo.score)) * 1.445} 145` }} />{seo.score}</span>
+          <div><strong>Điểm SEO</strong>{seo.passed}/{seo.applicable} tiêu chí đạt</div>
+        </Link>}
+        <MainAction row={row} large admin={ctx.companyAdmin} />
+      </div>
+    </div>
+    {failed && <div className={styles.failure} role="alert">
+      <span><SendBold /></span><div>
+        <strong>{failed.httpStatus ? 'Website trả về HTTP ' + failed.httpStatus : 'Không giao được bài'} sau {number(failed.attemptCount)} lần gửi, lần cuối lúc {time(failed.updatedAt)}</strong>
+        {failed.errorMessage || `Máy chủ của ${row.domain} đang báo lỗi khi nhận bài.`} Kiểm tra website và cấu hình webhook, rồi bấm Gửi lại. Bài vẫn được giữ nguyên trong CRM.
+      </div><ButtonLink href={path + '?tab=delivery'} size={32} variant="secondary">Xem lỗi</ButtonLink>
+    </div>}
+    {job.status === 'failed' && <Notice tone="error">{job.errorMessage || 'Không viết được bài. Hãy kiểm tra cấu hình model và viết lại.'}</Notice>}
+    {row.delivery === 'pending' && ready?.nextAttemptAt && <Notice>Dự kiến gửi về {row.domain} lúc {stamp(ready.nextAttemptAt)}.</Notice>}
+    <nav className={styles.tabs} aria-label="Chi tiết bài">
+      {tabs.map(t => <Link key={t.id} scroll={false} aria-current={t.id === tab ? 'page' : undefined}
+        href={path + (t.id ? '?tab=' + t.id : '')}>{t.label}
+        {t.id === 'delivery' && attempts > 0 && <Badge status={failed ? 'error' : 'neutral'}>{number(attempts)} lần</Badge>}
+      </Link>)}
+    </nav>
+    {!tab && <div className={styles.layout}>
+      {article ? <Card className={styles.article}>
+        {article.Image && <img src={article.Image.Url} alt={article.Image.Alt} />}
+        {article.Desc && <p className={styles.lead}>{article.Desc}</p>}
+        <article lang={job.locale} dangerouslySetInnerHTML={{ __html: html }} />
+      </Card> : <EmptyState title={writeLabel} description={job.status === 'scheduled' ? 'Giờ hẹn ' + stamp(job.scheduledAt)
+        : live ? 'Tiến độ được cập nhật tự động.' : 'Chưa có nội dung bài viết.'} />}
+      <aside className="stack"><SeoPanel data={data} /><Timeline data={data} now={now} /></aside>
+    </div>}
+    {tab === 'edit' && <Editorial data={data} />}
+    {tab === 'delivery' && <DeliveryLog data={data} />}
+    {tab === 'tech' && <Technical data={data} pricing={ctx.companyAdmin && job.keyMode === 'service'} />}
+    <div className={styles.secondary}>
+      {article && <>
+        <ArticleAction {...action} operation="copy" /><PrintArticle />
+        {(!ctx.companyAdmin || job.keyMode === 'service') && <ArticleAction {...action} operation="rewrite" images={job.generateImages} own={job.keyMode === 'own'} />}
+      </>}
+      {!['scheduled', 'queued'].includes(job.status) && <ArticleAction {...action} operation="delete" disabled={!!blocked}>Xóa bài</ArticleAction>}
+      {blocked && <span>Chưa thể xóa · {blocked}</span>}
+    </div>
+  </>
+}

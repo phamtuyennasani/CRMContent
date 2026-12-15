@@ -1,0 +1,140 @@
+'use client'
+
+import { useState } from 'react'
+import type { CustomerDetail, Plan } from '@crm/core'
+import { Alert16, More18, Plus } from '@/components/icons'
+import { Button, ButtonLink, Checkbox, Dialog, Field, Notice, PasswordInput, Switch, TextInput, Textarea } from '@/components/ui'
+import { routes } from '@crm/core/mode'
+import { deleteCustomerAction, saveCustomerAction } from '@/app/(app)/khach-hang/actions'
+import type { CustomerOptions } from '@/server/customers'
+import { Confirm, DateInput, IntegerInput, OverlayForm, useFieldErrors } from './forms'
+import { lastDay, queryUrl } from './format'
+import { customerField, validateCustomer } from './validation'
+import styles from './forms.module.css'
+
+const plans = [
+  ['credits', 'Trừ theo chi phí AI thật của từng bài'],
+  ['articles', 'Mỗi bài trừ 1, không phụ thuộc model'],
+  ['own', 'Khách tự trả phí AI qua key của họ'],
+  ['unlimited', 'Dùng key hệ thống, vẫn ghi chi phí AI'],
+] as const
+
+type EditorProps = { customer?: CustomerDetail, options: CustomerOptions }
+
+export function CustomerMenu({ id, name, hasSites }: { id: string, name: string, hasSites: boolean }) {
+  const [open, setOpen] = useState(false)
+  return <>
+    <Button variant="ghost" icon={<More18 />} size={32} aria-haspopup="dialog" aria-label={`Thao tác với ${name}`} onClick={() => setOpen(true)} />
+    {open && <Dialog open title={name} onClose={() => setOpen(false)}>
+      <div className="stack" onClick={event => {
+        if ((event.target as Element).closest('a')) setOpen(false)
+      }}>
+        <ButtonLink variant="secondary" href={`${routes.customers}/${id}`}>Xem chi tiết và sửa</ButtonLink>
+        <ButtonLink variant="secondary" href={queryUrl(routes.websites, { customer: id })}>Quản lý website</ButtonLink>
+        {hasSites && <ButtonLink href={queryUrl(`${routes.articles}/moi`, { customer: id })}>Viết bài cho khách</ButtonLink>}
+        <Confirm title="Xóa khách hàng?" size={40} label="Xóa khách hàng" action={deleteCustomerAction.bind(null, id)}>
+          Chỉ xóa được {name} khi không còn website và bài viết. Tài khoản đăng nhập của khách cũng sẽ bị xóa.
+        </Confirm>
+      </div>
+    </Dialog>}
+  </>
+}
+
+function CustomerFields({ customer, options }: EditorProps) {
+  const plan = customer?.plan
+  const [kind, setKind] = useState<Plan['kind']>(plan?.kind ?? 'credits')
+  const [login, setLogin] = useState(customer ? !!customer.login?.enabled : true)
+  const limited = plan?.kind === 'credits' || plan?.kind === 'articles' ? plan : null
+  const terms = plan?.kind === 'own' ? null : plan
+  const selected = plan?.kind === 'articles' ? plan.models : []
+  const inactive = selected.filter(code => !options.models.some(model => model.code === code))
+  const errors = useFieldErrors()
+  const label = kind === 'credits' ? 'Credit' : 'Số bài'
+  return <>
+    <Field label="Tên khách hàng" required error={errors.name}>
+      <TextInput name="name" maxLength={160} defaultValue={customer?.name} />
+    </Field>
+    <div className={styles.pair}>
+      <Field label="Email" error={errors.email}>
+        <TextInput name="email" type="email" placeholder="ten@congty.vn" defaultValue={customer?.email ?? ''} />
+      </Field>
+      <Field label="Điện thoại" error={errors.phone}>
+        <TextInput name="phone" type="tel" maxLength={80} placeholder="09xx xxx xxx" defaultValue={customer?.phone ?? ''} />
+      </Field>
+    </div>
+    <Switch name="login" className={styles.toggle} checked={login} onChange={e => setLogin(e.target.checked)}
+      description={customer?.login && !login ? 'Tài khoản sẽ bị khóa và đăng xuất khỏi mọi thiết bị.' : 'Khách tự đăng nhập để viết bài và xem hạn mức'}>
+      {customer?.login ? 'Cho phép đăng nhập' : 'Tài khoản đăng nhập'}
+    </Switch>
+    {(login || customer?.login) && <div className={styles.pair}>
+      <Field label="Tên đăng nhập" hint="3–100 ký tự" error={errors.username}>
+        <TextInput name="username" autoComplete="off" required minLength={3} maxLength={100} defaultValue={customer?.login?.username} />
+      </Field>
+      <Field label={customer?.login ? 'Mật khẩu mới' : 'Mật khẩu'} error={errors.password}
+        hint={customer?.login ? '12–256 ký tự, để trống nếu giữ nguyên' : '12–256 ký tự'}>
+        <PasswordInput name="password" autoComplete="new-password" minLength={12} maxLength={256} required={!customer?.login} />
+      </Field>
+    </div>}
+    <fieldset className={styles.plans}>
+      <legend>Gói</legend>
+      <div className={styles.choices}>
+        {plans.map(([key, description]) => <label key={key}>
+          <input type="radio" name="plan" className="visually-hidden" value={key} checked={kind === key} onChange={() => setKind(key)} />
+          <strong>{options.labels[key]}</strong>{description}
+        </label>)}
+      </div>
+    </fieldset>
+    {(kind === 'credits' || kind === 'articles') && <div key={kind} className={kind === 'credits' ? styles.trio : styles.pair}>
+      <Field label={`${label}/tháng`} error={errors.month}>
+        <IntegerInput name="month" required value={limited?.kind === kind ? limited.monthlyLimit : null} />
+      </Field>
+      <Field label={`${label}/ngày`} error={errors.daily}>
+        <IntegerInput name="daily" required value={limited?.kind === kind ? limited.dailyLimit : null} />
+      </Field>
+      {kind === 'credits' && <Field label="1 Credit =" error={errors.value}>
+        <IntegerInput name="value" required value={plan?.kind === 'credits' ? plan.creditValueVnd : null} suffix="₫" />
+      </Field>}
+    </div>}
+    {kind === 'articles' && <fieldset className={styles.models}>
+      <legend>Model được phép</legend>
+      <div>
+        {options.models.map((model, index) => <Checkbox key={model.code} name="models" value={model.code}
+          defaultChecked={selected.includes(model.code)} aria-invalid={index === 0 && !!errors.models}>{model.name}</Checkbox>)}
+        {inactive.map(code => <Checkbox key={code} name="models" value={code} defaultChecked>{code} · Không hoạt động</Checkbox>)}
+        {!options.models.length && <Notice tone="warning">Thêm model viết bài ở Nhà cung cấp API để sử dụng gói này.</Notice>}
+      </div>
+      {errors.models && <span role="alert" className="field-error"><Alert16 />{errors.models}</span>}
+    </fieldset>}
+    {kind !== 'own' && <div className={styles.trio}>
+      <Field label="Độ dài tối đa" error={errors.maxLength}><IntegerInput name="maxLength" value={terms?.maxLength ?? null} suffix="từ" /></Field>
+      <Field label="Hiệu lực từ" error={errors.start}><DateInput name="start" value={terms?.startsAt ?? null} /></Field>
+      <Field label="Đến" error={errors.end}><DateInput name="end" value={terms?.endsAt ? lastDay(terms.endsAt) : null} /></Field>
+    </div>}
+    {options.images && kind !== 'own' && <>
+      <input type="hidden" name="imageOption" value="1" />
+      <Switch name="images" defaultChecked={customer?.allowImages ?? true} className={`${styles.toggle} ${styles.images}`}
+        description={kind === 'credits' ? 'Ảnh tính thêm Credit theo giá model ảnh.' : kind === 'articles' ? 'Không trừ thêm lượt viết khi tạo ảnh.' : 'Dùng model ảnh của công ty.'}>
+        Cho phép tạo ảnh
+      </Switch>
+    </>}
+    <Field label="Ghi chú"><Textarea name="notes" maxLength={4000} rows={2} placeholder="Ghi chú nội bộ" defaultValue={customer?.notes ?? ''} /></Field>
+  </>
+}
+
+export function CustomerEditor(props: EditorProps) {
+  const { customer } = props
+  const [open, setOpen] = useState(false)
+  return <>
+    <Button variant={customer ? 'secondary' : 'primary'} icon={!customer && <Plus />} onClick={() => setOpen(true)}>
+      {customer ? 'Sửa' : 'Thêm khách hàng'}
+    </Button>
+    {open && <OverlayForm title={customer ? 'Sửa khách hàng' : 'Thêm khách hàng'} save="Lưu khách hàng" drawer
+      onClose={() => setOpen(false)} action={saveCustomerAction.bind(null, customer?.id ?? null)}
+      prepare={data => validateCustomer(data, !!customer?.login)} fieldOf={customerField}
+      extra={customer && <Confirm size={40} title="Xóa khách hàng?" label="Xóa khách hàng" action={deleteCustomerAction.bind(null, customer.id)}>
+        Chỉ xóa được {customer.name} khi không còn website và bài viết. Tài khoản đăng nhập của khách cũng sẽ bị xóa.
+      </Confirm>}>
+      <CustomerFields {...props} />
+    </OverlayForm>}
+  </>
+}

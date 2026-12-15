@@ -1,43 +1,26 @@
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { canUse, navigation, roleLabel, routes } from '@crm/core/mode'
+import { canUse, featureLabel, homePath, navigation, roleLabel } from '@crm/core/mode'
+import { Sidebar } from '@/components/shell/sidebar'
+import styles from '@/components/shell/shell.module.css'
 import { runtime } from '@/server/runtime'
 import { getSession } from '@/server/session'
-import { logoutAction } from '../login/actions'
-import { Nav } from './nav'
+import { readShell } from '@/server/shell'
+import { LegacyTopbar } from './nav'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { env } = await runtime()
   const session = await getSession()
   if (!session) redirect('/login')
-  const initial = (session.displayName.trim()[0] ?? '?').toUpperCase()
+  const { mode } = env
+  const { role, displayName } = session
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">Bàn biên tập</div>
-        <Nav groups={navigation(env.mode, session.role)} />
-      </aside>
-      <div className="main">
-        <header className="topbar">
-          <span />
-          <div className="topbar-actions">
-            {canUse(env.mode, session.role, 'articles') && <Link className="button button-primary" href={`${routes.articles}?tao=1`}>Viết bài</Link>}
-            <details className="user-menu">
-              <summary>
-                <span className="avatar" aria-hidden="true">{initial}</span>
-                <span>{session.displayName}<span className="visually-hidden">, mở menu tài khoản</span></span>
-              </summary>
-              <div className="user-menu-panel">
-                <div className="muted" style={{ padding: '0.25rem 0.6rem', fontSize: '0.87rem' }}>{roleLabel(env.mode, session.role)} · {session.username}</div>
-                <Link href={routes.account}>Tài khoản</Link>
-                <Link href={`${routes.account}#mat-khau`}>Đổi mật khẩu</Link>
-                <form action={logoutAction}><button type="submit">Đăng xuất</button></form>
-              </div>
-            </details>
-          </div>
-        </header>
-        <main className="content">{children}</main>
-      </div>
+    <div className={styles.shell}>
+      <Sidebar initial={await readShell()} name={displayName} role={roleLabel(mode, role)}
+        groups={navigation(mode, role)} home={homePath(mode, role)} />
+      <main className={styles.panel}>
+        <LegacyTopbar overview={featureLabel(mode, 'overview')} canWrite={canUse(mode, role, 'articles')} />
+        {children}
+      </main>
     </div>
   )
 }

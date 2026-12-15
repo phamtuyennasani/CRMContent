@@ -1,9 +1,7 @@
-import { Pending } from '@/components/pending'
-import { featureMetadata, requirePage } from '@/server/session'
-
-export const generateMetadata = featureMetadata('settings')
+import { redirect } from 'next/navigation'
+import { requirePage } from '@/server/session'
 
 export default async function Page() {
-  await requirePage('settings')
-  return <Pending title="Cài đặt" />
+  const { env } = await requirePage('settings')
+  redirect(env.mode === 'single' ? '/cai-dat/email' : '/cai-dat/van-hanh')
 }

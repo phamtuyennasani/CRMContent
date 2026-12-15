@@ -1,0 +1,118 @@
+'use client'
+
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import type { PriceListItem } from '@crm/core'
+import { routes } from '@crm/core/mode'
+import { Plus, Search17, Tag } from '@/components/icons'
+import { Button, Checkbox, Dialog, EmptyState, Notice, PageHeader, Select, StatusBadge, Table, TextInput } from '@/components/ui'
+import { money, number, priceDate } from '@/components/providers/format'
+import { useOperation } from '@/components/providers/use-operation'
+import type { PricingData } from '@/server/providers'
+import { removePrices } from './actions'
+import { PriceDrawer } from './price-drawer'
+import styles from './pricing.module.css'
+
+const methods = { split: 'In / Out', total: 'Một giá', image: 'Mỗi ảnh' }
+const status = {
+  current: <StatusBadge status="success">Đang áp dụng</StatusBadge>,
+  upcoming: <StatusBadge status="wait">Sắp áp dụng</StatusBadge>,
+  old: <StatusBadge status="neutral">Giá cũ</StatusBadge>,
+}
+
+function Source({ url }: { url: string | null }) {
+  if (!url || !/^https?:\/\//i.test(url)) return '—'
+  try {
+    return <a href={url} target="_blank" rel="noreferrer" title={url}>{new URL(url).hostname}</a>
+  } catch {
+    return '—'
+  }
+}
+
+export function PriceList({ data, initial }: { data: PricingData, initial: string | null }) {
+  const router = useRouter()
+  const [query, setQuery] = useState('')
+  const [provider, setProvider] = useState('')
+  const [selected, setSelected] = useState<string[]>([])
+  const [drawer, setDrawer] = useState<PriceListItem | 'new' | null>(initial !== null ? 'new' : null)
+  const [confirm, setConfirm] = useState(false)
+  const [message, setMessage] = useState('')
+  const { pending, error, run, clear } = useOperation()
+  const models = new Map(data.models.map(model => [model.code, model]))
+  const codeOf = (row: PriceListItem) => {
+    const model = models.get(row.modelCode)
+    return model?.providerCode === row.providerCode ? model.upstreamModel : row.modelCode
+  }
+  const rows = data.prices.filter(item => (!provider || item.providerCode === provider)
+    && [item.modelCode, codeOf(item)].some(code => code.toLowerCase().includes(query.trim().toLowerCase())))
+  const copy = selected.length === 1 ? rows.find(row => row.id === selected[0]) : null
+  const close = () => {
+    setDrawer(null)
+    if (initial !== null) router.replace(routes.pricing, { scroll: false })
+  }
+  const toggle = (id: string) => setSelected(old => old.includes(id) ? old.filter(item => item !== id) : [...old, id])
+  return (
+    <div className={styles.page}>
+      <PageHeader title="Bảng giá" description="Dùng để tính Credit và chi phí AI. Giá không sửa, chỉ thêm phiên bản mới có ngày hiệu lực."
+        actions={<Button icon={<Plus />} onClick={() => setDrawer('new')}>Thêm phiên bản giá</Button>} />
+      <div className={styles.filters}>
+        <TextInput icon={<Search17 />} type="search" aria-label="Lọc theo mã model" placeholder="Lọc theo mã model" value={query}
+          onChange={event => { setQuery(event.target.value); setSelected([]) }} />
+        <Select aria-label="Lọc nhà cung cấp" value={provider} onChange={event => { setProvider(event.target.value); setSelected([]) }}>
+          <option value="">Tất cả nhà cung cấp</option>
+          {data.providers.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
+        </Select>
+        {selected.length > 0 && <div className="ui-actions">
+          {copy && <Button variant="secondary" disabled={models.get(copy.modelCode)?.providerCode !== copy.providerCode}
+            onClick={() => setDrawer(copy)}>Tạo bản mới từ bản có sẵn</Button>}
+          <Button variant="danger" onClick={() => { clear(); setConfirm(true) }}>Xóa ({number(selected.length)})</Button>
+        </div>}
+      </div>
+      {message && <Notice>{message}</Notice>}
+      <Table aria-label="Phiên bản giá" className={styles.table}>
+        <thead><tr>
+          <th><Checkbox aria-label="Chọn tất cả phiên bản giá" checked={!!rows.length && selected.length === rows.length}
+            disabled={!rows.length} indeterminate={selected.length > 0 && selected.length < rows.length}
+            onChange={event => setSelected(event.target.checked ? rows.map(row => row.id) : [])} /></th>
+          <th>Model</th><th>Nhà cung cấp</th><th>Hiệu lực từ</th><th>Cách tính</th>
+          <th className="num">Giá In</th><th className="num">Giá Out / chung</th><th>Nguồn</th><th>Trạng thái</th>
+        </tr></thead>
+        <tbody>
+          {rows.map(row => (
+            <tr key={row.id} data-state={row.state} aria-selected={selected.includes(row.id)}>
+              <td><Checkbox checked={selected.includes(row.id)} onChange={() => toggle(row.id)}
+                aria-label={'Chọn ' + codeOf(row) + ' hiệu lực ' + priceDate(row.effectiveAt)} /></td>
+              <td title={codeOf(row)}><code>{codeOf(row)}</code></td>
+              <td title={row.providerName ?? 'Đã xóa'}>{row.providerName ?? 'Đã xóa'}</td>
+              <td title={priceDate(row.effectiveAt)}>{priceDate(row.effectiveAt)}</td>
+              <td>{methods[row.mode]}</td>
+              <td className="num">{money(row, row.inputPrice)}</td>
+              <td className="num">{money(row, row.outputPrice ?? row.totalPrice ?? row.imagePrice)}{row.mode === 'image' && '/ảnh'}</td>
+              <td><Source url={row.sourceUrl} /></td>
+              <td>{status[row.state]}</td>
+            </tr>
+          ))}
+          {!rows.length && <tr><td colSpan={9}>
+            {query || provider ? <EmptyState variant="filtered" title="Không tìm thấy phiên bản giá phù hợp" />
+              : <EmptyState icon={<Tag />} title="Chưa có phiên bản giá" description="Thêm phiên bản giá cho model viết bài hoặc tạo ảnh." />}
+          </td></tr>}
+        </tbody>
+      </Table>
+      <p className={styles.note}>Giá trên 1 triệu token. Giá USD được đổi theo tỷ giá lúc nhập. Chọn một dòng để Tạo bản mới từ bản có sẵn.</p>
+      {data.prices.length === 2000 && <Notice>Danh sách hiển thị tối đa 2.000 phiên bản giá.</Notice>}
+      {drawer && <PriceDrawer data={data} copy={drawer === 'new' ? null : drawer} initial={initial} provider={provider}
+        close={close} saved={() => { setSelected([]); setMessage('Đã lưu phiên bản giá.'); close() }} />}
+      {confirm && <Dialog open title="Xóa phiên bản giá" onClose={() => setConfirm(false)} dismissible={!pending} width={420} actions={<>
+        <Button variant="secondary" disabled={pending} onClick={() => setConfirm(false)}>Hủy</Button>
+        <Button variant="danger" loading={pending} onClick={() => run(() => removePrices(selected), count => {
+          setMessage('Đã xóa ' + number(count) + ' phiên bản giá.')
+          setSelected([])
+          setConfirm(false)
+        })}>Xóa</Button>
+      </>}>
+        Xóa {number(selected.length)} phiên bản giá đã chọn? Thao tác này có thể thay đổi giá đang áp dụng và không thể hoàn tác.
+        {error && <Notice tone="error">{error}</Notice>}
+      </Dialog>}
+    </div>
+  )
+}

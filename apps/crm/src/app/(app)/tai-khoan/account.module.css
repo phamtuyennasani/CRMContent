@@ -1,0 +1,65 @@
+/* Khung cũ vẫn chèn một thanh mặc định trước trang Tài khoản. */
+:global(main) > :global(.topbar):has(~ .account) { display: none; }
+.content {
+  max-width: 1016px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.identity { display: flex; align-items: center; gap: 16px; overflow-wrap: anywhere; }
+.identity :global(.avatar) { font: 700 22px/28px var(--font-title); }
+.identity :global(.page-header) { margin: 0; }
+.identity :global(.page-description) { margin-top: 4px; }
+.identity h1 { letter-spacing: 0; }
+.columns, .passwords { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.passwords { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.columns > :global(.card), .content > :global(.card[id]) { padding: 24px; }
+.account :global(.card-header) { margin-bottom: 19px; }
+.account :global(.card-header) h2 { font: 600 17px/22px var(--font-title); }
+.account :global(.card-description) { color: var(--ink-2); font: 400 13px/19px var(--font-ui); }
+.profile { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.profile :global(.control):has(:disabled), .profile :global(.control) input:disabled {
+  color: var(--ink-3);
+  -webkit-text-fill-color: var(--ink-3);
+}
+.save { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.email {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-14);
+  background: var(--bg-subtle);
+}
+.mailIcon {
+  width: 38px;
+  height: 38px;
+  background: var(--bg-card);
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+.email > div { flex: 1 1 148px; display: grid; justify-items: start; gap: 4px; min-width: 0; }
+.email strong { font: var(--type-label-bold); overflow-wrap: anywhere; }
+.email :global(.badge) { padding-block: 3px; gap: 2px; }
+.email button { margin-left: auto; }
+.match { display: inline-flex; align-items: center; gap: 4px; color: var(--status-success-ink); font: var(--type-small); }
+.passwords :global(.hint) > span { width: 100%; }
+@media (hover: hover) {
+  .passwords :global(.control):not(:hover, :focus-within) :global(.reveal) { opacity: 0; }
+}
+.strength { display: grid; gap: 6px; }
+.strength > span { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.strength i { height: 4px; background: var(--line); border-radius: var(--radius-full); }
+.strength [data-filled=true] { background: var(--accent); }
+.strength [data-score='1'] [data-filled=true] { background: var(--line-error); }
+.strength [data-score='2'] [data-filled=true] { background: var(--amber); }
+@media (width < 1080px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (width < 720px) {
+  .passwords { grid-template-columns: minmax(0, 1fr); }
+  .columns > :global(.card), .content > :global(.card[id]) { padding: 16px; }
+}

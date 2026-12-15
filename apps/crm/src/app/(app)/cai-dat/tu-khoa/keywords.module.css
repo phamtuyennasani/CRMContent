@@ -1,0 +1,20 @@
+.toggle { font: var(--type-label); color: var(--ink); }
+.sources { padding: 0; margin: 0; border: none; min-width: 0; }
+.sources legend { font: var(--type-caption-bold); color: var(--ink-body); padding: 0 0 8px; }
+.sources > div { align-items: stretch; }
+.sources label {
+  min-height: 76px;
+  cursor: not-allowed;
+  border: 1px solid var(--line-strong);
+  padding: 15px 16px;
+  border-radius: var(--radius-14);
+  background: var(--bg-card);
+  color: var(--ink-2);
+  font: 400 13px/19px var(--font-ui);
+}
+.sources label:has(:checked) {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px #2f6b5c1f;
+}
+.sources strong { display: block; font: 600 15px/19px var(--font-ui); color: var(--ink); margin-bottom: 3.5px; }

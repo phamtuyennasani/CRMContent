@@ -1,82 +1,207 @@
 'use client'
 
-import { useActionState, useEffect, useState } from 'react'
+import { Fragment, useActionState, useEffect, useRef, useState } from 'react'
+import { ChevronLeft16, Clock14, Logo22, Mail26, Monitor } from '@/components/icons'
+import { Button, Checkbox, Field, Notice, PasswordInput, StatusBadge, TextInput } from '@/components/ui'
+import styles from '@/styles/login.module.css'
 import { loginAction, type LoginState } from './actions'
 
-/** Số giây còn lại tới mốc, đếm từ lúc máy chủ trả bước nhập mã. */
-function useCountdown(seconds: number | undefined, issued: number | undefined) {
-  const [deadline, setDeadline] = useState<number | null>(null)
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (seconds === undefined) { setDeadline(null); return }
-    setDeadline(Date.now() + seconds * 1000)
-    setNow(Date.now())
-  }, [seconds, issued])
-  useEffect(() => {
-    if (deadline === null) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [deadline])
-  return deadline === null ? 0 : Math.max(0, Math.ceil((deadline - now) / 1000))
+type StepProps = {
+  state: LoginState
+  action: (data: FormData) => void
+  pending: boolean
 }
 
-const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+function Device({ name }: { name: string }) {
+  const [time] = useState(() => {
+    const now = new Date()
+    const timeZone = 'Asia/Ho_Chi_Minh'
+    const date = now.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone })
+    return `${date} ${now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone })}`
+  })
+  return (
+    <div className={`${styles.glass} ${styles.device}`}>
+      <span className={styles.tile}><Monitor /></span>
+      <div><strong>{name}</strong><small>Thiết bị mới · {time}</small></div>
+    </div>
+  )
+}
 
-export function LoginForm() {
-  const [state, action, pending] = useActionState<LoginState, FormData>(loginAction, {})
-  const expiresIn = useCountdown(state.otp?.expiresInSeconds, state.issued)
-  const resendIn = useCountdown(state.otp?.resendAfterSeconds, state.issued)
+function Illustration() {
+  return (
+    <div className={styles.glass} aria-hidden="true">
+      <div className={styles.sample}>
+        <div><strong>cách chọn bàn ăn gỗ sồi</strong><small>mocan.example · SEO 86/100</small></div>
+        <StatusBadge status="success">Đã giao</StatusBadge>
+      </div>
+      <div className={styles.sample}>
+        <div><strong>tủ bếp gỗ óc chó có bền không</strong><small>mocan.example · bước 3/5</small></div>
+        <StatusBadge status="running">Đang viết nội dung</StatusBadge>
+      </div>
+    </div>
+  )
+}
 
-  if (state.otp) {
-    return (
-      <form action={action} className="stack" noValidate>
-        {state.error && <div className="alert alert-error" role="alert">{state.error}</div>}
-        <p style={{ margin: 0 }}>Nhập mã 8 chữ số đã gửi tới <strong>{state.otp.emailHint}</strong>.</p>
-        <div className="field">
-          <label htmlFor="code">Mã xác thực</label>
-          <input id="code" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" maxLength={8}
-            required autoFocus key={state.issued} />
-          <span className="hint" aria-live="polite">
-            {expiresIn > 0 ? `Mã còn hiệu lực ${clock(expiresIn)}.` : 'Mã đã hết hạn. Bấm "Đổi tài khoản" để đăng nhập lại.'}
-          </span>
-        </div>
-        <label className="check">
-          <input type="checkbox" name="trust" />
-          <span>Không hỏi lại OTP trên thiết bị này trong 30 ngày</span>
-        </label>
-        <button className="button button-primary" type="submit" name="intent" value="otp" disabled={pending || expiresIn === 0}>
-          {pending ? 'Đang kiểm tra…' : 'Xác nhận'}
-        </button>
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'space-between' }}>
-          <button className="button button-quiet" type="submit" name="intent" value="resend" formNoValidate disabled={pending || resendIn > 0 || expiresIn === 0}>
-            {resendIn > 0 ? `Gửi lại mã sau ${resendIn}s` : 'Gửi lại mã'}
-          </button>
-          <button className="button button-quiet" type="submit" name="intent" value="restart" formNoValidate disabled={pending}>Đổi tài khoản</button>
-        </div>
+function PasswordStep({ state, action, pending }: StepProps) {
+  const [forgot, setForgot] = useState(false)
+  const [remember, setRemember] = useState(true)
+  return (
+    <div className={styles.password}>
+      <h1>Đăng nhập</h1>
+      <p>Chào mừng trở lại bàn biên tập.</p>
+      <form action={action} noValidate>
+        {state.error && <Notice tone="error">{state.error}</Notice>}
+        <input type="hidden" name="intent" value="password" />
+        <Field label="Tên đăng nhập">
+          <TextInput id="username" name="username" autoComplete="username" autoCapitalize="none"
+            spellCheck={false} required defaultValue={state.username} />
+        </Field>
+        <Field label="Mật khẩu" hint={forgot && 'Liên hệ quản trị viên để đặt lại mật khẩu.'}
+          action={<button className={styles.textButton} type="button" aria-expanded={forgot}
+            onClick={() => setForgot(!forgot)}>Quên mật khẩu?</button>}>
+          <PasswordInput id="password" name="password" autoComplete="current-password" required />
+        </Field>
+        <Checkbox name="remember" checked={remember} onChange={event => setRemember(event.target.checked)}>
+          Ghi nhớ đăng nhập<span className={styles.duration}>· tối đa 30 ngày</span>
+        </Checkbox>
+        <Button type="submit" size={48} loading={pending}>{pending ? 'Đang đăng nhập…' : 'Đăng nhập'}</Button>
+        <p>Đăng nhập trên thiết bị mới sẽ cần thêm mã OTP gửi qua email.</p>
       </form>
-    )
+      <footer>Giờ Việt Nam · Phiên đăng nhập được bảo vệ bằng OTP</footer>
+    </div>
+  )
+}
+
+function useElapsed() {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const start = Date.now()
+    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return seconds
+}
+
+const twoDigits = (n: number) => String(n).padStart(2, '0')
+const clock = (seconds: number) => `${twoDigits(Math.floor(seconds / 60))}:${twoDigits(seconds % 60)}`
+
+function Digits({ digits, onChange }: { digits: string[], onChange: (next: string[]) => void }) {
+  const inputs = useRef<Array<HTMLInputElement | null>>([])
+  function focus(index: number) {
+    inputs.current[index]?.focus()
+    inputs.current[index]?.select()
+  }
+
+  function insert(index: number, text: string) {
+    const incoming = text.replace(/\D/g, '').slice(0, 8)
+    if (text && !incoming) return
+    const start = incoming.length === 8 ? 0 : index
+    const next = [...digits]
+    if (!incoming) next[start] = ''
+    else next.splice(start, incoming.length, ...incoming)
+    onChange(next.slice(0, 8))
+    if (incoming) focus(Math.min(start + incoming.length, 7))
   }
 
   return (
-    <form action={action} className="stack" noValidate>
-      {state.error && <div className="alert alert-error" role="alert">{state.error}</div>}
-      <input type="hidden" name="intent" value="password" />
-      <div className="field">
-        <label htmlFor="username">Tên đăng nhập</label>
-        <input id="username" name="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
-          required defaultValue={state.username} autoFocus />
-      </div>
-      <div className="field">
-        <label htmlFor="password">Mật khẩu</label>
-        <input id="password" name="password" type="password" autoComplete="current-password" required />
-      </div>
-      <label className="check">
-        <input type="checkbox" name="remember" />
-        <span>Ghi nhớ đăng nhập (tối đa 30 ngày)</span>
-      </label>
-      <button className="button button-primary" type="submit" disabled={pending}>
-        {pending ? 'Đang đăng nhập…' : 'Đăng nhập'}
-      </button>
-    </form>
+    <div className={styles.digits} role="group" aria-label="Mã OTP 8 chữ số">
+      <input type="hidden" name="code" value={digits.join('')} />
+      {digits.map((value, index) => (
+        <Fragment key={index}>
+          {index === 4 && <span aria-hidden="true" />}
+          <input ref={input => { inputs.current[index] = input }} aria-label={`Chữ số ${index + 1}`}
+            type="text" inputMode="numeric" autoComplete={index === 0 ? 'one-time-code' : 'off'}
+            autoFocus={index === 0} value={value} data-filled={!!value}
+            onFocus={event => event.currentTarget.select()}
+            onClick={event => event.currentTarget.select()}
+            onPaste={event => {
+              event.preventDefault()
+              insert(index, event.clipboardData.getData('text'))
+            }}
+            onChange={event => insert(index, event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === 'ArrowLeft') focus(index - 1)
+              if (event.key === 'ArrowRight') focus(index + 1)
+              if (event.key === 'Backspace') {
+                event.preventDefault()
+                const previous = Math.max(0, index - 1)
+                insert(value ? index : previous, '')
+                focus(previous)
+              }
+            }} />
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
+type OtpProps = StepProps & {
+  otp: NonNullable<LoginState['otp']>
+  trust: boolean
+  onTrustChange: (trust: boolean) => void
+}
+
+function OtpStep({ state, action, pending, otp, trust, onTrustChange }: OtpProps) {
+  const elapsed = useElapsed()
+  const expiresIn = Math.max(0, otp.expiresInSeconds - elapsed)
+  const resendIn = Math.max(0, otp.resendAfterSeconds - elapsed)
+  const [digits, setDigits] = useState<string[]>(() => Array(8).fill(''))
+  return (
+    <div className={styles.otp}>
+      <form action={action}>
+        <Button type="submit" name="intent" value="restart" variant="ghost" icon={<ChevronLeft16 />}
+          disabled={pending}>Đổi tài khoản</Button>
+      </form>
+      <span className={styles.mail}><Mail26 /></span>
+      <h1>Xác minh thiết bị mới</h1>
+      <p>Nhập mã 8 chữ số đã gửi tới <strong>{otp.emailHint}</strong></p>
+      {state.error && <Notice tone="error">{state.error}</Notice>}
+      <form id="resend" action={action}><input type="hidden" name="intent" value="resend" /></form>
+      <form action={action} noValidate>
+        <input type="hidden" name="intent" value="otp" />
+        <Digits digits={digits} onChange={setDigits} />
+        <div className={styles.time}>
+          {expiresIn > 0 ? (
+            <span><Clock14 /> Mã còn hiệu lực <strong>{clock(expiresIn)}</strong></span>
+          ) : <span role="alert">Mã đã hết hạn. Bấm "Đổi tài khoản" để đăng nhập lại.</span>}
+          {expiresIn > 0 && (resendIn > 0 ? <span>Gửi lại mã sau {resendIn}s</span> : (
+            <button type="submit" form="resend" className={styles.textButton} disabled={pending}>Gửi lại mã</button>
+          ))}
+        </div>
+        <Checkbox name="trust" checked={trust} onChange={event => onTrustChange(event.target.checked)}>
+          Không hỏi lại OTP trên thiết bị này trong 30 ngày
+        </Checkbox>
+        <Button type="submit" size={48} disabled={pending || expiresIn === 0 || digits.includes('')}>
+          {pending ? 'Đang kiểm tra…' : 'Xác minh'}
+        </Button>
+      </form>
+      <footer>Không thấy email? Kiểm tra thư mục Spam hoặc Quảng cáo. Có thể dán cả 8 chữ số vào ô đầu tiên.</footer>
+    </div>
+  )
+}
+
+export function LoginForm({ device }: { device: string }) {
+  const [state, action, pending] = useActionState<LoginState, FormData>(loginAction, {})
+  // Gửi lại mã chỉ đặt lại các ô số và đồng hồ, giữ lựa chọn về thiết bị.
+  // Mặc định không tin thiết bị: người dùng tự chọn, tránh máy dùng chung bỏ qua OTP.
+  const [trust, setTrust] = useState(false)
+  const step = { state, action, pending }
+  return (
+    <main className={styles.login}>
+      <section className={styles.marketing}>
+        <div className={styles.brand}><span className={styles.tile}><Logo22 /></span>Bàn biên tập</div>
+        <div className={styles.pitch}>
+          <p>{state.otp ? 'Một bước nữa để giữ tài khoản an toàn' : 'Bài chuẩn SEO cho mọi website, gọn trên một bàn làm việc'}</p>
+          <p>{state.otp ? 'Đây là lần đầu bạn đăng nhập trên thiết bị này. Mã OTP giúp chắc chắn đúng là bạn.'
+            : 'Nhập từ khóa. AI tìm tư liệu, lập dàn ý, viết, chấm SEO và gửi bài về website của bạn đúng giờ hẹn.'}</p>
+        </div>
+        {state.otp ? <Device name={device} /> : <Illustration />}
+      </section>
+      <section className={styles.formPanel}>
+        {state.otp
+          ? <OtpStep {...step} otp={state.otp} key={state.issued} trust={trust} onTrustChange={setTrust} />
+          : <PasswordStep {...step} />}
+      </section>
+    </main>
   )
 }

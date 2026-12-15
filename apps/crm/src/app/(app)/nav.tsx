@@ -2,23 +2,54 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import type { NavGroup } from '@crm/core/mode'
+import { routes, type Feature, type NavGroup } from '@crm/core/mode'
+import { Activity, Article, Calendar, Cpu, Globe, Hash, Home, Plan, Send, Settings, Tag, Users } from '@/components/icons'
+import { PageTopbar } from '@/components/shell/page-topbar'
+import styles from '@/components/shell/shell.module.css'
 
-export function Nav({ groups }: { groups: NavGroup[] }) {
+const icons: Partial<Record<Feature, typeof Home>> = {
+  overview: Home,
+  calendar: Calendar,
+  articles: Article,
+  deliveries: Send,
+  keywords: Hash,
+  customers: Users,
+  websites: Globe,
+  providers: Cpu,
+  pricing: Tag,
+  workers: Activity,
+  settings: Settings,
+  plan: Plan,
+}
+
+export function Nav({ groups, errors }: { groups: NavGroup[], errors: Partial<Record<Feature, number>> }) {
   const pathname = usePathname()
-  const active = (href: string) => href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`)
   return (
-    <nav aria-label="Menu chính" className="stack">
+    <nav aria-label="Menu chính" className={styles.nav}>
       {groups.map((group, index) => (
-        <div className="nav-group" key={group.label ?? index}>
-          {group.label && <div className="nav-group-label">{group.label}</div>}
-          {group.items.map(item => (
-            <Link key={item.href} href={item.href} className="nav-link" aria-current={active(item.href) ? 'page' : undefined}>
-              {item.label}
-            </Link>
-          ))}
+        <div className={styles.group} key={group.label ?? index}>
+          {group.label && <div className={styles.groupLabel}>{group.label}</div>}
+          {group.items.map(({ href, feature, label }) => {
+            const active = pathname === href || (href !== '/' && pathname.startsWith(`${href}/`))
+            const Icon = icons[feature]
+            const count = errors[feature] ?? 0
+            return (
+              <Link key={href} href={href} aria-current={active ? 'page' : undefined}>
+                {Icon && <Icon />}
+                {label}
+                {count > 0 && <span className={styles.errors}>{count.toLocaleString('vi-VN')} lỗi</span>}
+              </Link>
+            )
+          })}
         </div>
       ))}
     </nav>
   )
+}
+
+// Hai trang cũ chưa tự dựng thanh điều hướng.
+export function LegacyTopbar({ overview, canWrite }: { overview: string, canWrite: boolean }) {
+  const path = usePathname()
+  if (path !== routes.overview && path !== routes.account) return null
+  return <PageTopbar title={path === routes.account ? 'Tài khoản' : overview} canWrite={canWrite} />
 }

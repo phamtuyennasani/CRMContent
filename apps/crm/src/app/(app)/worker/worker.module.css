@@ -1,0 +1,40 @@
+.bar :global(.topbar) { min-height: 61px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.grid > section { padding: 21px 22px; }
+.grid :global(.card-header) { margin-bottom: 12px; }
+.grid :global(.badge) { padding-block: 3px; }
+.full, .grid .queue { grid-column: 1/-1; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(88px, 1fr)) minmax(0, 1.35fr); gap: 10px; }
+.tiles :global(.stat-tile) { padding: 14px; border-radius: var(--radius-14); }
+.tiles strong { font: 700 24px/32px var(--font-title); margin-top: 4px; overflow-wrap: break-word; }
+.processes { display: grid; gap: 8px; margin-top: 14px; }
+.processes > div, .task { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.processes > div { padding: 10px 12px; background: var(--bg-subtle); border-radius: 10px; color: var(--ink-2); font: var(--type-caption); }
+.processes strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); }
+.processes span { flex: none; }
+.hint, .task p, .task > span { font: var(--type-small); color: var(--ink-2); }
+.hint { margin-top: 10px; }
+.grid .queue { padding: 0; overflow: hidden; }
+.queue :global(.card-header) { margin: 0; padding: 16px 20px; }
+.queue :global(.table-scroll) { border: 0; border-radius: 0; }
+.queue th { height: 38px; padding: 10px 12px; width: 16%; }
+.queue th:first-child { width: 34%; }
+.queue td { padding: 12px; vertical-align: middle; height: 49px; overflow-wrap: anywhere; }
+.task { font: var(--type-label); overflow-wrap: anywhere; padding-bottom: 12px; }
+.task > div { min-width: 0; }
+.task > :global(.btn) { flex: none; }
+.task > span { flex: none; }
+.task + .task { padding-top: 12px; border-top: 1px solid var(--line-subtle); }
+@media (width < 1350px) {
+  .grid > section { padding: 18px; }
+  .tiles { grid-template-columns: repeat(3, minmax(88px, 1fr)) minmax(0, 1.6fr); gap: 8px; }
+  .tiles :global(.stat-tile) { padding: 12px 10px; }
+  .processes > div { flex-wrap: wrap; gap: 6px; }
+  .processes span { flex: auto; text-align: right; }
+}
+@media (width < 1260px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (width < 1000px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}

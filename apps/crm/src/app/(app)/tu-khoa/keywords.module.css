@@ -1,0 +1,26 @@
+.layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 20px; align-items: start; padding-top: 2px; }
+.layout :global(.card) { padding: 21px 22px; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pair select { text-overflow: ellipsis; }
+.suggestions { display: grid; gap: 10px; padding: 0; border: none; margin: 0; }
+.suggestions legend { font: var(--type-caption-bold); color: var(--ink-body); padding: 0 0 8px; }
+.layout textarea { min-height: 80px; }
+.ai { display: grid; gap: 12px; padding: 14px; border-radius: var(--radius-14); border: 1px solid var(--line-strong); }
+.ai label { flex-direction: row-reverse; justify-content: space-between; font-weight: 600; }
+.muted { font: var(--type-small); color: var(--ink-3); }
+.heading { display: flex; align-items: center; gap: 8px; }
+.heading svg { color: var(--accent); }
+.layout .results { padding: 0; overflow: hidden; }
+.results :global(.card-header) { padding: 16px 18px; margin: 0; }
+.results :global(.table-scroll) { border: 0; border-radius: 0; }
+.results th { padding: 11px 12px; }
+.results th:first-child { width: 33%; }
+.results th:last-child { text-align: right; }
+.results td { text-align: center; padding: 32px 12px; }
+@media (width < 1200px) {
+  .layout { grid-template-columns: 310px minmax(0, 1fr); gap: 14px; }
+}
+@media (width < 800px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .layout > div:last-child { grid-row: 1; }
+}

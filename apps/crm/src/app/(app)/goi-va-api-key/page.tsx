@@ -1,9 +1,77 @@
-import { Pending } from '@/components/pending'
-import { featureMetadata, requirePage } from '@/server/session'
+import Link from 'next/link'
+import { dayOf, routes, vietnamDay } from '@crm/core'
+import { Alert16, KeyLight, Plus } from '@/components/icons'
+import { Badge, ButtonLink, Card, EmptyState, Notice, PageHeader, StatusBadge, Table, Topbar } from '@/components/ui'
+import { day, number, pageNumber, unit, type Query } from '@/components/customers/format'
+import { KeyActions, KeyEditor } from '@/components/customers/connections'
+import { Pages, writePath } from '@/components/customers/records'
+import { PlanSummary } from '@/components/customers/summary'
+import { ownPlan } from '@/server/customers'
+import { featureMetadata } from '@/server/session'
+import styles from './plan.module.css'
 
 export const generateMetadata = featureMetadata('plan')
 
-export default async function Page() {
-  await requirePage('plan')
-  return <Pending title="Gói & API key" />
+type History = Awaited<ReturnType<typeof ownPlan>>['history']
+
+function Usage({ item }: { item: History[number] }) {
+  if (item.key_mode === 'own') return <span className={styles.own}>Key riêng</span>
+  if (!item.quota_mode || item.amount == null) return 'Không trừ'
+  if (item.status === 'released') return <span className="muted">Đã hoàn</span>
+  if (item.status === 'reserved') return <span className={styles.held}>
+    {item.pending_reason ? 'Chờ đối soát' : 'Đang giữ'}<br />{number(item.amount)}
+  </span>
+  return <>{number(item.amount)} {unit(item.quota_mode)}</>
+}
+
+export default async function Page({ searchParams }: { searchParams: Promise<Query> }) {
+  const page = pageNumber(await searchParams)
+  const { customer, balance, connections, history, allowed } = await ownPlan(page)
+  return <>
+    <Topbar items={[{ label: customer.name, href: routes.articles }, { label: 'Gói & API key' }]}
+      actions={<ButtonLink href={writePath} icon={<Plus />}>Viết bài</ButtonLink>} />
+    <PageHeader title="Gói & API key" description="Xem hạn mức còn lại và quản lý key AI riêng của bạn." />
+    <PlanSummary balance={balance} allowed={allowed} />
+    <div className={styles.columns}>
+      <section className={styles.keys}>
+        <header>
+          <div><h2>API key riêng</h2><p>Dùng key riêng không trừ hạn mức.</p></div>
+          <KeyEditor />
+        </header>
+        {connections.map(connection => <Card key={connection.id} className={styles.key}>
+          <header>
+            <div>
+              <h3>{connection.name}</h3>
+              <p>{connection.baseUrl} · <code aria-label="API key đã ẩn">••••••••</code></p>
+            </div>
+            <StatusBadge status="success">Đã lưu</StatusBadge>
+          </header>
+          <div className={styles.chips}>
+            {connection.isDefault && <Badge className={styles.star ?? ''}>★ Mặc định {connection.purpose === 'text' ? 'viết bài' : 'tạo ảnh'}</Badge>}
+            <Badge>{connection.model}</Badge>
+            {connection.imageSize && <Badge>{connection.imageSize}</Badge>}
+          </div>
+          <KeyActions connection={connection} />
+        </Card>)}
+        {!connections.length && <EmptyState title="Chưa có API key riêng" icon={<KeyLight />}
+          description="Thêm key và chọn model viết bài hoặc tạo ảnh." />}
+        <Notice tone="warning" icon={<Alert16 />}>Key không hiện lại sau khi lưu. Thay hoặc xóa key thì phải cấp quyền lại cho widget trên website.</Notice>
+      </section>
+      <Card className={styles.history} title="Lịch sử sử dụng">
+        {history.length ? <Table>
+          <thead><tr><th>Bài</th><th>Ngày</th><th>Đã trừ</th></tr></thead>
+          <tbody>{history.slice(0, 10).map(item => {
+            const iso = item.quota_day ? dayOf(item.quota_day) : vietnamDay(item.scheduled_at ?? item.created_at)
+            return <tr key={`${item.id}-${item.charge_key}`}>
+              <td>{item.keyword ? <Link href={`${routes.articles}/${item.id}`}>{item.keyword}</Link> : 'Bài đã xóa'}
+                {item.charge_key?.startsWith('image:') && ' · Tạo lại ảnh'}</td>
+              <td><time dateTime={iso} title={day(iso)}>{day(iso).slice(0, 5)}</time></td>
+              <td><Usage item={item} /></td>
+            </tr>
+          })}</tbody>
+        </Table> : <p className={styles.empty}>Chưa có lịch sử sử dụng.</p>}
+        <Pages page={page} more={history.length > 10} href={trang => `${routes.plan}?trang=${trang}`} />
+      </Card>
+    </div>
+  </>
 }

@@ -5,7 +5,7 @@ import { listTrustedDevices, removeTrustedDevices, startEmailChange, verifyEmail
 import { createAdmin } from '../src/accounts.ts'
 import {
   changePassword, confirmPassword, login, logout, readSession, rememberedMaxAgeSeconds, resendLoginOtp, sessionIdleSeconds, verifyLoginOtp,
-  type AuthContext, type LoginInput, type SessionUser,
+  updateDisplayName, type AuthContext, type LoginInput, type SessionUser,
 } from '../src/auth.ts'
 import { hashPassword } from '../src/crypto.ts'
 import { MailError, renderOtpEmail, type Mailer, type OtpMessage, type SmtpConfig } from '../src/mail.ts'
@@ -29,6 +29,10 @@ test('mẫu thư OTP: có mã, không có liên kết hay ảnh ngoài, chống 
   expect(maskEmail('quantri@example.test')).toBe('q***@example.test')
   expect(deviceLabel('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36')).toBe('Chrome trên Windows')
   expect(deviceLabel(undefined)).toBe('Thiết bị không rõ')
+})
+
+test.each([' \t\n\u0000\u007f\u009f ', 'a'.repeat(81)])('từ chối tên hiển thị trống hoặc quá dài', async name => {
+  await expect(updateDisplayName({} as Database, {} as SessionUser, name)).rejects.toMatchObject({ code: 'invalid_input' })
 })
 
 describeDb('đăng nhập và phiên', () => {
@@ -114,6 +118,19 @@ describeDb('đăng nhập và phiên', () => {
     expect(await readSession(db, 'single', session.token, half)).not.toBeNull()
     const after = new Date(start.getTime() + (sessionIdleSeconds + 60) * 1000)
     expect(await readSession(db, 'single', session.token, after)).not.toBeNull()
+  })
+
+  it('đổi tên trong phiên hiện tại, loại ký tự điều khiển và giữ nguyên tên tài khoản khác', async () => {
+    await createAdmin(db, { username: 'admin2', email: 'admin2@example.test', password })
+    const { token } = await signIn()
+    const user = (await readSession(db, 'single', token))!
+    await updateDisplayName(db, user, '  Hà\u0000 \nAn\u0080  ')
+    expect(await readSession(db, 'single', token)).toMatchObject({ displayName: 'Hà An', username: 'admin' })
+    await updateDisplayName(db, user, 'A')
+    await updateDisplayName(db, user, 'B'.repeat(80))
+    expect((await readSession(db, 'single', token))?.displayName).toBe('B'.repeat(80))
+    expect(await db.selectFrom('users').select('display_name').where('username', '=', 'admin2').executeTakeFirst())
+      .toEqual({ display_name: 'admin2' })
   })
 
   it('đổi mật khẩu đăng xuất mọi phiên cũ', async () => {

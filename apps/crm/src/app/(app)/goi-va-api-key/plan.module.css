@@ -1,0 +1,38 @@
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
+.keys { display: grid; gap: 12px; min-width: 0; }
+.keys header { display: flex; justify-content: space-between; align-items: start; gap: 8px; flex-wrap: wrap; }
+.keys > header { align-items: center; }
+.keys > header h2, .history header h2 { font: 600 17px/22px var(--font-title); }
+.keys p { font: var(--type-caption); color: var(--ink-3); }
+.keys > header p { margin-top: 3px; color: var(--ink-2); }
+.key { padding: 22px; overflow-wrap: anywhere; }
+.key h3 { line-height: 20px; margin-bottom: 2px; }
+.key code { font: var(--type-code); font-weight: 400; }
+.chips, .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips { margin-block: 12px; }
+.key :global(.badge) { padding: 3px 9px; gap: 3px; }
+.chips :global(.badge) { color: var(--ink-body); background: var(--bg-app); white-space: normal; font-weight: 500; }
+.chips .star { color: #1f4c40; background: var(--accent-soft); font-weight: 600; } /* accent/ink trong thiết kế */
+.actions { border-top: 1px solid var(--line-subtle); padding-top: 12px; gap: 8px; }
+.actions :global(.btn-d) { color: var(--status-error-ink); }
+.test { margin-left: auto; }
+.keys > :global(.notice) { background: #fbf4e6; color: #5e420c; }
+.keys > :global(.notice) svg { color: var(--status-wait-ink); }
+.history { padding: 0; overflow: hidden; }
+.history > header { margin: 0; padding: 18px 20px; }
+.history :global(.table-scroll) { border: 0; border-radius: 0; }
+.history td, .history th { vertical-align: middle; padding: 13px 12px; }
+.history th { height: 39px; padding-block: 11px; }
+.history th:first-child { width: 50%; }
+.history th:last-child, .history td:last-child { text-align: right; }
+.history td:first-child { overflow-wrap: anywhere; }
+.history a:not(:global(.btn)) { font: var(--type-label-bold); color: var(--ink); text-decoration: none; }
+.history a:hover { text-decoration: underline; }
+.held { color: var(--status-wait-ink); }
+.own { color: var(--ink-2); }
+.empty, .history :global(.pagination) { margin: 0; padding: 12px 20px 20px; font: var(--type-small); color: var(--ink-3); }
+@media (width < 1240px) {
+  .columns { grid-template-columns: minmax(0, 1fr) 320px; }
+  .key { padding: 18px; }
+}
+@media (width < 1080px) { .columns { grid-template-columns: minmax(0, 1fr); } }

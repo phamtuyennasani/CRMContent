@@ -91,26 +91,56 @@ const escapeHtml = (value: string) =>
 /** Thư tự đứng được: không ảnh, font hay liên kết bên ngoài, không theo dõi lượt mở. */
 export function renderOtpEmail(message: Pick<OtpMessage, 'code' | 'purpose'>): { subject: string, text: string, html: string } {
   if (!/^\d{8}$/.test(message.code) || !Object.hasOwn(copy, message.purpose)) throw new TypeError('Mã OTP hoặc loại thư không hợp lệ')
-  const { subject, title, intro } = copy[message.purpose]
-  const notes = [
-    'Mã có hiệu lực 10 phút và chỉ dùng được một lần.',
-    'Không chia sẻ mã với bất kỳ ai, kể cả người tự nhận là nhân viên hỗ trợ.',
-    'Nếu bạn không yêu cầu, hãy bỏ qua thư này và đổi mật khẩu tài khoản.',
-  ]
-  const text = [senderName, title, intro, `Mã: ${message.code}`, ...notes].join('\n\n')
+  const purpose = copy[message.purpose]
+  const { subject } = purpose
+  const login = message.purpose === 'login'
+  const title = login ? 'Mã đăng nhập của bạn' : purpose.title
+  const intro = login
+    ? 'Có yêu cầu đăng nhập vào tài khoản của bạn trên một thiết bị mới. Nhập mã dưới đây để tiếp tục.'
+    : purpose.intro
+  const label = login ? 'Mã đăng nhập' : 'Mã xác thực'
+  const code = `${message.code.slice(0, 4)} ${message.code.slice(4)}`
+  const warning = 'Không chia sẻ mã này với bất kỳ ai, kể cả người tự xưng là quản trị viên hay nhân viên hỗ trợ. Bàn biên tập không bao giờ hỏi mã qua điện thoại hay tin nhắn.'
+  const footer = 'Bạn nhận thư này vì địa chỉ này được dùng để nhận mã OTP. Vui lòng không trả lời thư.'
+  const text = [
+    senderName, title, intro, `${label}: ${message.code}`,
+    'Mã có hiệu lực 10 phút và chỉ dùng được một lần.', warning,
+    'Không phải bạn? Đổi mật khẩu ngay và báo cho quản trị viên.', footer,
+  ].join('\n\n')
+
   const html = `<!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(subject)}</title></head>
-<body style="margin:0;padding:24px 12px;background:#f3f5f8;font-family:Arial,Helvetica,sans-serif;color:#1b2533">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #dde3ea;border-radius:8px">
-<tr><td style="padding:32px 28px">
-<p style="margin:0 0 8px;font-size:13px;color:#5b6b80">${senderName}</p>
-<h1 style="margin:0 0 16px;font-size:22px;line-height:30px">${escapeHtml(title)}</h1>
-<p style="margin:0 0 20px;font-size:15px;line-height:23px">${escapeHtml(intro)}</p>
-<p style="margin:0 0 20px;padding:14px 0;text-align:center;font-size:32px;line-height:40px;letter-spacing:6px;font-weight:bold;background:#f3f5f8;border-radius:6px">${message.code}</p>
-${notes.map(note => `<p style="margin:0 0 8px;font-size:13px;line-height:20px;color:#5b6b80">${escapeHtml(note)}</p>`).join('\n')}
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(subject)}</title>
+<style>
+@media (max-width:520px) {
+  .wrap { padding:20px 12px !important }
+  .card { padding:24px 18px !important }
+  .code { font-size:28px !important;letter-spacing:3px !important }
+}
+</style></head>
+<body style="margin:0;background:#f1f3ef;color:#18201c;font-family:Inter,Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f3ef"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px"><tr><td class="wrap" style="padding:32px 28px 36px">
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 4px 16px"><tr>
+<td width="32" height="32" align="center" style="background:#2f6b5c;border-radius:9px;line-height:0">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M6 5.25H10.5M6 8.25H12M3 14.625V3.75C3 3.35218 3.15804 2.97064 3.43934 2.68934C3.72064 2.40804 4.10218 2.25 4.5 2.25H13.5V15.75H4.5C4.15936 15.7608 3.82521 15.6552 3.55256 15.4507C3.27992 15.2463 3.08503 14.955 3 14.625Z" stroke-width="1.425" stroke-linecap="round" stroke-linejoin="round" stroke="#ffffff"/></svg>
+</td>
+<td style="padding-left:10px;font:600 16px/20px 'Be Vietnam Pro',Arial,sans-serif">${senderName}</td>
+</tr></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff;border:1px solid #e4e8e1;border-radius:16px"><tr>
+<td class="card" style="padding:32px 36px;color:#2e3833;font-size:15px;line-height:24px">
+<h1 style="margin:0 0 12px;color:#18201c;font:700 26px/34px 'Be Vietnam Pro',Arial,sans-serif;letter-spacing:-.26px">${escapeHtml(title)}</h1>
+<p style="margin:0 0 8px">Chào bạn,</p>
+<p style="margin:0 0 22px">${escapeHtml(intro)}</p>
+<div style="padding:20px 8px;text-align:center;background:#f2f7f4;border:1px solid #d6e6de;border-radius:14px;color:#4a544f;font-size:13px;line-height:19px">
+<div style="font-weight:500;line-height:16px;letter-spacing:.26px">${label}</div>
+<div class="code" aria-label="${message.code}" dir="ltr" style="margin:8px 0 10px;font:500 40px/44px 'DM Mono',Consolas,monospace;letter-spacing:5.6px;color:#18201c;white-space:nowrap">${code}</div>
+Hết hạn sau <strong style="color:#18201c">10 phút</strong>, chỉ dùng được một lần.
+</div>
+<p style="margin:22px 0 16px;padding:14px 16px;background:#fbf4e6;color:#5e420c;border-radius:12px;font-size:14px;line-height:21px">${warning}</p>
+<p style="margin:0;font-size:14px;line-height:22px;color:#4a544f">Không phải bạn? <strong style="color:#2f6b5c">Đổi mật khẩu ngay</strong> và báo cho quản trị viên.</p>
 </td></tr></table>
-</td></tr></table>
+<p style="margin:18px 4px 0;font-size:13px;line-height:20px;color:#5f6964">Thư tự động từ ${senderName}.<br>${footer}</p>
+</td></tr></table></td></tr></table>
 </body></html>`
   return { subject, text, html }
 }

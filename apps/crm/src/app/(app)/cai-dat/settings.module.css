@@ -1,0 +1,120 @@
+.settings > :global(.topbar) { min-height: 50px; }
+.stamp { color: var(--ink-3); font: var(--type-caption); }
+.note { padding: 8px 12px; border-radius: 10px; color: var(--accent); background: var(--accent-soft); font: 500 13px/19px var(--font-ui); }
+.tabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+  overflow-x: auto;
+}
+.tabs :global(.tabs) {
+  display: flex;
+  flex: none;
+  background: none;
+  padding: 0;
+  gap: 24px;
+  border-radius: 0;
+  overflow: visible;
+}
+.tabs a, .tabs summary {
+  display: block;
+  padding: 13px 5px 12px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-3);
+  font: 500 15px/19px var(--font-ui);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.tabs summary { display: list-item; }
+.tabs details { display: flex; gap: 24px; }
+.tabs a[aria-current] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+  box-shadow: none;
+  background: transparent;
+  font-weight: 600;
+}
+.tabs :focus-visible { outline-offset: -2px; }
+.settings :global(.card) { padding: 22px; }
+.settings :global(.card-header) { align-items: flex-start; margin-bottom: 19px; }
+.settings :global(.card-header) h2 { font: 600 17px/22px var(--font-title); }
+.settings :global(.card-description) { color: var(--ink-2); font: 400 13px/19px var(--font-ui); }
+.settings :global(.card-description) a { text-decoration: none; font-weight: 600; }
+.settings :global(.card-description) a:hover { text-decoration: underline; }
+.settings :global(.card-description) a:focus-visible { outline-offset: 1px; }
+.settings :global(.control) { color: var(--ink-3); font-size: 14px; white-space: nowrap; }
+.settings :global(.control) :is(input, select) { color: var(--ink); font-size: 15px; }
+.settings :global(.control) :disabled { color: var(--ink-muted); }
+.form :global(.select-control) svg { width: 12px; height: 12px; color: var(--ink); right: 9px; }
+.form :global(.select-control) path { stroke-width: 1.8; stroke-linejoin: round; }
+.three, .four, .two {
+  display: grid;
+  align-items: start;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tiles { align-items: stretch; }
+.tiles :global(.stat-tile) {
+  padding: 14px 16px;
+  border-radius: var(--radius-14);
+  border: 0;
+  background: var(--bg-subtle);
+}
+.tiles :global(.stat-tile) strong { font: 600 16px/20px var(--font-ui); margin-top: 4px; }
+.tiles :global(.stat-tile) small { color: inherit; margin-top: 2px; font: var(--type-caption); }
+.tiles :global(.stat-tile):has(.danger) { background: #fcefed; color: #8e2d23; }
+.tiles :global(.stat-tile):has(.danger) small { color: #5b2a24; }
+.danger, .warning { color: var(--status-error-ink); }
+/* Ô đã sửa giữ viền hổ phách cả khi đang nhập. */
+.changed :global(.control) { background: #fffcf5; border-color: var(--amber); }
+.changed :global(.control):focus-within { border-color: var(--amber); box-shadow: 0 0 0 4px #e0a93a2e; }
+.previous { color: var(--status-wait-ink); }
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: calc(100dvh - 278px);
+}
+.sticky {
+  position: sticky;
+  bottom: 32px;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  margin: auto -8px -12px;
+}
+.form > :has(+ .sticky) { margin-bottom: 56px; }
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 18px;
+  border-radius: 16px;
+  color: var(--ink-on-accent);
+  background: var(--ink);
+  box-shadow: 0 12px 15px #18201c33;
+  font: 500 14px/18px var(--font-ui);
+}
+.bar > span { display: flex; align-items: center; gap: 12px; }
+.bar > span::before { content: ''; width: 8px; height: 8px; flex: none; background: var(--amber); border-radius: 50%; }
+.bar :global(.ui-actions) { flex: none; gap: 12px; }
+.bar button { min-height: 34px; padding-inline: 12px; border-radius: 10px; }
+.bar :global(.btn-g) { color: #dde3df; }
+.bar :global(.btn-g):hover { background: var(--ink-strong); }
+.bar button:focus-visible { outline-color: var(--ink-on-accent); }
+@media (width < 1120px) {
+  .four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (width < 720px) {
+  .three, .four, .two { grid-template-columns: 1fr; }
+  .settings :global(.card) { padding: 16px; }
+  .tabs, .tabs :global(.tabs) { gap: 14px; }
+  .bar { flex-wrap: wrap; }
+  .bar button { min-height: 44px; }
+  .sticky { bottom: 12px; margin: auto -4px 0; }
+}

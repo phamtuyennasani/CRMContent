@@ -1,0 +1,69 @@
+.banner :global(.notice) {
+  align-items: center;
+  border-radius: 16px;
+  border: 1px solid #cfe3da;
+  background: #f0f7f3;
+  color: #1f4c40;
+  min-height: 51px;
+  padding-inline: 16px;
+  gap: 12px;
+  font: 400 14px/21px var(--font-ui);
+}
+.banner strong { font-weight: 700; }
+.banner svg { color: var(--status-success-ink); }
+.server {
+  display: grid;
+  grid-template-columns: 4fr 2fr 3fr;
+  gap: 16px;
+  align-items: end;
+}
+.security { border: 0; margin: 0; padding: 0; min-width: 0; }
+.security legend { font: var(--type-caption-bold); color: var(--ink-body); padding: 0 0 8px; }
+.security > div {
+  display: inline-flex;
+  background: var(--bg-segment);
+  border-radius: var(--radius-12);
+  padding: 4px;
+  gap: 2px;
+}
+.security label {
+  padding: 7px 14px;
+  border-radius: 9px;
+  font: var(--type-label);
+  color: var(--ink-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.security label:has(:checked) { background: var(--bg-card); color: var(--ink); box-shadow: 0 1px 1px #18201c1a; }
+.security label:has(:focus-visible) { outline: 2px solid var(--accent); }
+.security label:has(:disabled) { opacity: .55; cursor: not-allowed; }
+.test {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-subtle);
+}
+.test [role=status] { display: flex; align-items: center; gap: 4px; color: var(--status-success-ink); font: var(--type-label); }
+.reference :global(.table-scroll) { border: 0; border-radius: 0; }
+.reference table { min-width: 630px; }
+.reference th { height: 37px; padding: 10px 10px 10px 0; border-color: var(--line-neutral); background: none; }
+.reference th:nth-child(1) { width: 22.2%; }
+.reference th:nth-child(2) { width: 20.5%; }
+.reference th:nth-child(3) { width: 10.8%; }
+.reference th:nth-child(4) { width: 14.1%; }
+.reference td { padding: 12px 10px 12px 0; }
+.reference td:first-child { font-weight: 600; }
+.reference td:last-child { color: var(--ink-2); padding-right: 0; }
+@media (width < 1280px) {
+  .server { grid-template-columns: minmax(0, 2fr) minmax(76px, 1fr) max-content; }
+}
+@media (width < 1000px) {
+  .server { grid-template-columns: 2fr 1fr; }
+  .security { grid-column: 1 / -1; }
+}
+@media (width < 540px) {
+  .security label { padding: 12px 8px; font-size: 13px; }
+}

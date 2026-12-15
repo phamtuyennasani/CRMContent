@@ -1,6 +1,7 @@
 import { withTransaction, type Database, type Tx } from '@crm/db'
 import { digest, hashPassword, issueToken, tokenPattern, verifyPassword } from './crypto.ts'
 import { passwordSchema } from './accounts.ts'
+import { UserError } from './errors.ts'
 import { MailError, smtpMailer, type Mailer, type SmtpConfig } from './mail.ts'
 import { roleAllowed, type CrmMode, type Role } from './mode.ts'
 import {
@@ -324,6 +325,14 @@ export async function readSession(db: Database, mode: CrmMode, token: string | u
 
 export async function logout(db: Database, token: string | undefined) {
   if (token && tokenPattern.test(token)) await db.deleteFrom('sessions').where('id', '=', digest(token)).execute()
+}
+
+/** Chỉ đổi tên hiển thị của chính tài khoản đang đăng nhập. */
+export async function updateDisplayName(db: Database, session: SessionUser, displayName: string): Promise<string> {
+  const name = displayName.replace(/\p{Cc}/gu, '').trim()
+  if (!name || name.length > 80) throw new UserError('invalid_input', 'Tên hiển thị phải dài từ 1 đến 80 ký tự.')
+  await db.updateTable('users').set({ display_name: name }).where('id', '=', session.userId).execute()
+  return name
 }
 
 /**
