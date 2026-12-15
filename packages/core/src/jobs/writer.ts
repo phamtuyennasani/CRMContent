@@ -360,7 +360,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
     })
 
     // 5. Tạo ảnh sau khi bài đã viết xong, để bài lỗi không tốn tiền ảnh. Ảnh lỗi không làm hỏng bài.
-    if (job.generate_images) await generateImages(ctx, job, renew, recordCall, controller.signal)
+    if (job.generate_images) await generateImages(ctx, job, article.Slug, progress.images, renew, recordCall, controller.signal)
 
     return await finish()
   } catch (error) {
@@ -453,9 +453,9 @@ type Renew = (stage?: 'images') => Promise<void>
 type RecordCall = <T extends { usage: TokenUsage | null, responseId?: string | null }>(stage: 'image', target: Target, outputLimit: number | null,
   send: () => Promise<T>) => Promise<T>
 
-async function generateImages(ctx: WriterContext, job: Job, renew: Renew, recordCall: RecordCall, signal: AbortSignal) {
+async function generateImages(ctx: WriterContext, job: Job, articleSlug: string, plans: ImagePlan[], renew: Renew, recordCall: RecordCall, signal: AbortSignal) {
   const { db } = ctx
-  const rows = await db.selectFrom('article_images').select(['id', 'slot', 'prompt', 'attempt_count'])
+  const rows = await db.selectFrom('article_images').select(['id', 'slot', 'prompt', 'alt', 'attempt_count'])
     .where('job_id', '=', job.id).where('status', '=', 'pending').orderBy('slot').execute()
   if (!rows.length) return
   await renew('images')
@@ -479,7 +479,11 @@ async function generateImages(ctx: WriterContext, job: Job, renew: Renew, record
       try {
         const result = await recordCall('image', target, null, () => generateImage(target.connection, target.model, row.prompt, target.imageSize,
           { policy: target.policy, ...(ctx.resolve ? { resolve: ctx.resolve } : {}), signal }))
-        const stored = await storeImage(db, ctx.mediaDir, result.image, { policy: ctx.downloadPolicy ?? strict, ...(ctx.resolve ? { resolve: ctx.resolve } : {}) })
+        const subject = plans?.find(plan => plan.slot === row.slot)?.subject
+        const stored = await storeImage(db, ctx.mediaDir, result.image, {
+          policy: ctx.downloadPolicy ?? strict, ...(ctx.resolve ? { resolve: ctx.resolve } : {}),
+          description: { slot: row.slot, articleSlug, alt: row.alt, subject },
+        })
         await db.updateTable('article_images').set({ status: 'ready', media_id: stored.id, attempt_count: row.attempt_count + attempts, error_code: null, error_message: null })
           .where('id', '=', row.id).execute()
         failure = null

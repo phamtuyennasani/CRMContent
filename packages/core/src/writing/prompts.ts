@@ -73,7 +73,7 @@ export const translationPrompt = [
 
 export const outlineImagePrompt = [
   'Trả thêm trường images gồm đúng 3 ảnh cho bài viết, gồm cover (ảnh đại diện) và inline (mảng 2 ảnh trong bài).',
-  'Mỗi ảnh có prompt và alt. Mỗi ảnh inline có thêm caption và sectionIndex là số thứ tự của phần trong sections, bắt đầu từ 1.',
+  'Mỗi ảnh có prompt và alt. Mỗi ảnh inline có thêm subject, caption và sectionIndex là số thứ tự của phần trong sections, bắt đầu từ 1.',
   'Chọn cảnh sau khi đã lập xong dàn ý. Đối chiếu từ khóa chính, tiêu đề, ý định tìm kiếm, góc viết và đối tượng đọc. Mỗi ảnh phải giúp người đọc hiểu một điều cụ thể trong bài.',
   '- Với cover, chọn một cảnh thể hiện ngay chủ đề chính và nhu cầu của người đọc. Chủ thể phải dễ nhận ra cả khi thu nhỏ.',
   '- Với mỗi ảnh inline, đọc heading và purpose của đúng sectionIndex. Chọn một thao tác, đặc điểm hoặc tình huống được giải thích trong phần đó. Chọn hai phần khác nhau, cách xa nhau. Tránh mở bài, kết luận, hỏi đáp và phần chỉ có số liệu.',
@@ -88,7 +88,8 @@ export const outlineImagePrompt = [
   'Kiểm tra cả ba cảnh với dàn ý. Nếu đổi sang một chủ đề khác mà cảnh vẫn dùng được, hoặc chỉ thay người trong cùng một bối cảnh, hãy chọn lại chi tiết riêng của phần đó. Không thêm dữ kiện thiếu căn cứ.',
   'Viết alt bằng ngôn ngữ của bài, dưới 125 ký tự, mô tả đúng cảnh trong ảnh. Chỉ dùng từ khóa chính nếu thật sự tự nhiên. Không bắt đầu bằng "Ảnh" hoặc "Hình ảnh".',
   'Viết caption riêng cho từng ảnh inline bằng ngôn ngữ của bài. Dùng một câu ngắn tối đa 160 ký tự, giải thích chi tiết đáng chú ý trong ảnh giúp người đọc hiểu phần đang minh họa. Bám sát heading và purpose, không thêm nhận định thiếu căn cứ, không lặp alt hay tiêu đề. Chỉ viết văn bản thuần, bỏ số thứ tự, tiền tố, HTML và Markdown.',
-  '{"images": {"cover": {"prompt": "...", "alt": "..."}, "inline": [{"sectionIndex": 2, "prompt": "...", "alt": "...", "caption": "..."}, {"sectionIndex": 4, "prompt": "...", "alt": "...", "caption": "..."}]}}',
+  'Với mỗi ảnh inline, viết subject gồm 3–7 từ để đặt tên tệp, nêu cụ thể đối tượng và hành động trong ảnh theo ngữ cảnh bài. Ví dụ "kiểm tra tên miền còn trống". Dùng ngôn ngữ của bài, phiên âm Latin nếu cần. Hai cảnh phải có tên riêng, tránh nhồi từ khóa, số thứ tự, đường dẫn và đuôi tệp.',
+  '{"images": {"cover": {"prompt": "...", "alt": "..."}, "inline": [{"sectionIndex": 2, "prompt": "...", "subject": "...", "alt": "...", "caption": "..."}, {"sectionIndex": 4, "prompt": "...", "subject": "...", "alt": "...", "caption": "..."}]}}',
 ].join('\n')
 
 export const articleImagePrompt = [
@@ -145,6 +146,7 @@ export interface ImagePlan {
   /** Phần trong dàn ý (tính từ 1); null với ảnh đại diện. */
   sectionIndex: number | null
   prompt: string
+  subject?: string
   alt: string
   caption: string | null
 }
@@ -256,9 +258,9 @@ export function normalizeImagePlans(value: unknown, outline: Outline): ImagePlan
     const prompt = textValue(item.prompt, 1200)?.replace(/\s+/g, ' ')
     const usable = prompt && prompt.split(' ').length >= 8 && !used.has(prompt.toLowerCase())
     if (usable) used.add(prompt.toLowerCase())
-    const subject = section ? `${outline.title}: ${section.heading}` : outline.title
+    const topic = section ? `${outline.title}: ${section.heading}` : outline.title
     const focus = section?.purpose ?? outline.searchIntent
-    const scene = usable ? prompt : `Photograph a real-world scene about ${JSON.stringify(subject)}. Use ${JSON.stringify(focus)} as context only. ${fallbackShots[slot]}`
+    const scene = usable ? prompt : `Photograph a real-world scene about ${JSON.stringify(topic)}. Use ${JSON.stringify(focus)} as context only. ${fallbackShots[slot]}`
     const description = usable && textValue(item.alt, 300)?.replace(/^(ảnh|hình ảnh)\s*:?\s*/i, '').trim()
     const alt = Array.from(description || section?.heading || outline.title).slice(0, 125).join('')
     // Khi phải thay cảnh, không lấy chú thích của cảnh cũ.
@@ -267,7 +269,8 @@ export function normalizeImagePlans(value: unknown, outline: Outline): ImagePlan
       const text = usable && typeof item.caption === 'string' ? visibleText(item.caption) : ''
       caption = text && Array.from(text).length <= 300 ? text : alt
     }
-    return { slot, sectionIndex, prompt: `${scene} ${imagePromptSuffix}`, alt, caption }
+    const subject = slot > 0 && usable && typeof item.subject === 'string' && textValue(item.subject, 120)
+    return { slot, sectionIndex, prompt: `${scene} ${imagePromptSuffix}`, alt, caption, ...(subject && { subject }) }
   }
 
   // Phần nên có ảnh: bỏ phần đầu và phần cuối khi bài đủ dài, chọn hai phần cách xa nhau.

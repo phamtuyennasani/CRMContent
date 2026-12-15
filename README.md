@@ -58,7 +58,7 @@ Máy chủ email hỏng nên không ai nhận được mã đăng nhập: chạy
 
 ## Ảnh bài viết
 
-CRM và worker cần dùng chung thư mục `MEDIA_DIR` và cùng database. Worker ghi file WebP, CRM phục vụ ảnh công khai ở `{PUBLIC_URL}/media/<id>.webp`. Nếu chạy trên hai máy, hãy gắn cùng ổ lưu trữ. Khi chuyển máy cần sao chép cả thư mục ảnh. Chỉ khôi phục MySQL sẽ thiếu file gốc.
+CRM và worker cần dùng chung thư mục `MEDIA_DIR` và cùng database. Worker ghi file WebP, CRM phục vụ ảnh công khai ở `{PUBLIC_URL}/media/<tên-ảnh>.webp`. [Tên ảnh](docs/06-tao-anh.md#6-lưu-và-gửi-ảnh) mô tả nội dung bài hoặc cảnh minh họa. Liên kết UUID cũ vẫn hoạt động. Nếu chạy trên hai máy, hãy gắn cùng ổ lưu trữ. Khi chuyển máy cần sao chép cả thư mục ảnh. Chỉ khôi phục MySQL sẽ thiếu file gốc.
 
 ## Phân tích từ khóa
 

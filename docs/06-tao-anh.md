@@ -45,7 +45,7 @@ Mỗi ảnh chèn trong nội dung có một chú thích ngay dưới ảnh.
 
 ```html
 <figure>
-  <img src="https://crm.example.com/media/<id>.webp" alt="Người chơi thay dây đàn guitar" width="1024" height="576" loading="lazy">
+  <img src="https://crm.example.com/media/thay-day-dan-guitar-0ac149d9234b.webp" alt="Người chơi thay dây đàn guitar" width="1024" height="576" loading="lazy">
   <figcaption>Kiểm tra chốt giữ dây trước khi lên dây đàn.</figcaption>
 </figure>
 ```
@@ -64,6 +64,7 @@ Khi bật tạo ảnh, CRM thêm `outlineImagePrompt` trong [prompts.ts](../pack
 - Bố cục ngang 16:9 với chủ thể và thao tác chính ở dải giữa ảnh. Chừa khoảng phía trên và dưới để hạn chế mất chi tiết nếu nhà cung cấp trả về ảnh vuông.
 - Tránh chữ, logo, hình mờ, hoạt hình, đồ họa 3D và hiệu ứng làm mịn quá mức. Không dựng cảnh có thể bị hiểu là bằng chứng về khách hàng, cơ sở hay kết quả điều trị thực tế.
 - Viết `alt` dưới 125 ký tự bằng ngôn ngữ của bài, mô tả đúng cảnh, tránh nhồi từ khóa.
+- Với mỗi ảnh trong bài, `subject` là cụm 3–7 từ mô tả cảnh để CRM đặt tên tệp. AI trả trường này ngay trong lần lập dàn ý.
 - Mỗi ảnh trong bài có thêm `caption`. AI viết một câu ngắn bằng ngôn ngữ của bài, tối đa 160 ký tự, giải thích chi tiết đáng chú ý trong ảnh và liên hệ với phần đang đọc. Tránh lặp lại tiêu đề hay văn bản thay thế.
 
 AI trả về trường `images` trong dàn ý.
@@ -73,8 +74,8 @@ AI trả về trường `images` trong dàn ý.
   "images": {
     "cover": { "prompt": "...", "alt": "..." },
     "inline": [
-      { "sectionIndex": 2, "prompt": "...", "alt": "...", "caption": "..." },
-      { "sectionIndex": 4, "prompt": "...", "alt": "...", "caption": "..." }
+      { "sectionIndex": 2, "prompt": "...", "subject": "Thay dây đàn guitar", "alt": "...", "caption": "..." },
+      { "sectionIndex": 4, "prompt": "...", "subject": "Đàn guitar trong hộp có đệm", "alt": "...", "caption": "..." }
     ]
   }
 }
@@ -115,18 +116,45 @@ Trong chi tiết bài, với từng ảnh: xem prompt, sửa prompt rồi tạo 
 - Ảnh mới được xoay theo EXIF rồi cắt theo vùng nổi bật để vừa khung 16:9, tối đa 1024 × 576 px. CRM giữ đúng tỷ lệ vật thể và không phóng to ảnh nhỏ. Ví dụ, ảnh 800 × 800 px cho ra ảnh 800 × 450 px.
 - CRM lưu WebP ở `MEDIA_DIR` với chất lượng 80, loại bỏ thông tin ẩn và ghi kích thước thực tế vào cơ sở dữ liệu. Các ảnh đã lưu vẫn giữ nguyên tệp và đường dẫn.
 - CRM và worker phải cùng đọc được thư mục này, tức là chạy cùng máy hoặc dùng chung ổ đĩa. Sao lưu phải gồm cả thư mục này.
-- Ảnh phát công khai tại `{PUBLIC_URL}/media/<id>.webp`.
+- Ảnh đại diện lấy tên theo `Slug` của bài. Hai ảnh trong bài lấy tên theo `subject` của từng cảnh, dùng `alt` khi thiếu mô tả. CRM chuyển thành chữ thường không dấu, nối các từ bằng dấu gạch ngang, giới hạn phần mô tả ở 60 ký tự và thêm 12 ký tự từ mã ảnh để tránh trùng.
+- Tên mới được cố định khi lưu tệp. CRM phát ảnh tại `{PUBLIC_URL}/media/<tên-ảnh>.webp` và dùng hai ký tự đầu của mã 12 ký tự để chia thư mục trong `MEDIA_DIR`. Ảnh cũ giữ nguyên URL và vị trí trên đĩa. Nút **Tải ảnh** và webhook vẫn đề xuất tên mô tả cho các ảnh cũ.
 - Ảnh tải về từ `url` của nhà cung cấp: chỉ nhận HTTPS công khai, tối đa 20 MB, phải mở được như ảnh thật trước khi lưu.
 
-**Webhook và API `/v1`:** bài có ảnh thì có thêm trường `Image`, và `Content` có 2 thẻ `figure`. Bài không tạo ảnh giữ nguyên như cũ.
+Ảnh đại diện nằm trong `Image`. Các ảnh trong `Content` nằm ở thẻ `figure`, kèm chú thích. API `/v1` và widget chỉ nhận URL. Riêng webhook `article.ready` còn có mảng `Images` chứa dữ liệu tệp để website lưu tại chỗ.
+
+### 6.1 Lưu ảnh từ webhook trên website
+
+Ví dụ rút gọn bên dưới lược bớt các trường văn bản và dữ liệu Base64. Trên thực tế, `Base64` là chuỗi đầy đủ, không có tiền tố `data:`.
 
 ```json
-{ "Title": "...", "Content": "...", "Image": { "Url": "https://crm.example.com/media/<id>.webp", "Alt": "..." } }
+[
+  {
+    "Title": "Cách chọn đàn guitar",
+    "Content": "<p>...</p><figure><img src=\"https://crm.example.com/media/thay-day-dan-guitar-0ac149d9234b.webp\" alt=\"Thay dây đàn\"><figcaption>Kiểm tra chốt giữ dây.</figcaption></figure><p>...</p><figure><img src=\"https://crm.example.com/media/dan-guitar-trong-hop-co-dem-d03f97a2c506.webp\" alt=\"Đàn trong hộp\"><figcaption>Chọn hộp có đệm.</figcaption></figure>",
+    "Image": { "Url": "https://crm.example.com/media/cach-chon-dan-guitar-11a02b97520d.webp", "Alt": "Đàn guitar" },
+    "Images": [
+      { "Slot": 0, "Role": "cover", "FileName": "cach-chon-dan-guitar-11a02b97520d.webp", "Url": "https://crm.example.com/media/cach-chon-dan-guitar-11a02b97520d.webp", "Alt": "Đàn guitar", "Caption": null, "Width": 1024, "Height": 576, "MimeType": "image/webp", "Base64": "UklGR..." },
+      { "Slot": 1, "Role": "inline", "FileName": "thay-day-dan-guitar-0ac149d9234b.webp", "Url": "https://crm.example.com/media/thay-day-dan-guitar-0ac149d9234b.webp", "Alt": "Thay dây đàn", "Caption": "Kiểm tra chốt giữ dây.", "Width": 1024, "Height": 576, "MimeType": "image/webp", "Base64": "UklGR..." },
+      { "Slot": 2, "Role": "inline", "FileName": "dan-guitar-trong-hop-co-dem-d03f97a2c506.webp", "Url": "https://crm.example.com/media/dan-guitar-trong-hop-co-dem-d03f97a2c506.webp", "Alt": "Đàn trong hộp", "Caption": "Chọn hộp có đệm.", "Width": 1024, "Height": 576, "MimeType": "image/webp", "Base64": "UklGR..." }
+    ]
+  }
+]
 ```
 
-- Website muốn nhận ảnh đại diện phải sửa mã nhận webhook để đọc `Image`. Nếu website lọc thẻ `img` khi lưu bài thì cũng phải cho phép.
-- Nên để website tải ảnh về máy chủ của mình. Nếu website dùng thẳng link CRM, tắt CRM là mất ảnh.
-- Vì vậy CRM **không tự xóa file ảnh đã gửi đi**, kể cả khi xóa bài.
+- CRM chỉ gửi ảnh đã sẵn sàng theo thứ tự `Slot`. Ảnh đại diện có `Role=cover`, ảnh trong bài có `Role=inline`. Ảnh lỗi hoặc đã gỡ sẽ vắng mặt. Có thể thiếu một số slot. Bài không có ảnh giữ nguyên JSON cũ. Nếu một ảnh đã sẵn sàng bị mất tệp, worker báo lỗi và thử lại theo lịch giao bài.
+- Kiểm tra chữ ký trên thân yêu cầu nguyên gốc và chống đăng trùng theo `X-Event-Id` trước khi xử lý. Mỗi ảnh chỉ cần lưu một lần. Dùng `Url` để đối chiếu với `Image.Url` hoặc `src` trong `Content`, kể cả khi các ảnh đã đổi thứ tự. Giữ nguyên `alt`, kích thước và `figcaption`.
+- Tải [hàm mẫu cho PHP và Laravel](../apps/crm/public/integrations/crm-images.txt) về website dưới tên `crm-images.php`. Trong CRM có thể tải tại **Website → Hướng dẫn → Lưu ảnh trên website**. Hàm giải mã WebP, kiểm tra `FileName`, lưu tệp, đổi URL và bỏ chuỗi Base64. Khi tên thiếu hoặc sai định dạng, hàm dùng SHA-256 của nội dung. Nếu tên đã thuộc về ảnh khác, hàm bổ sung mã phân biệt. Khi nhận lại cùng ảnh và tên, hàm dùng lại tệp đã lưu.
+
+```php
+// Laravel, sau khi xác thực article.ready
+require_once app_path('Support/crm-images.php');
+$payload = json_decode($request->getContent(), true, 512, JSON_THROW_ON_ERROR);
+$article = crmStoreArticleImages($payload[0], public_path('uploads/crm'), asset('uploads/crm'));
+// Lưu $article['Content'] và $article['Image']['Url'] nếu có vào các trường tương ứng.
+```
+
+- Đặt quyền ghi cho thư mục ảnh và kiểm tra giới hạn kích thước yêu cầu của máy chủ. Base64 làm dữ liệu ảnh tăng khoảng một phần ba. Chỉ xác nhận bằng HTTP 2xx kèm `{"success":true,"id_post":123}` sau khi lưu ảnh và bài thành công. Khi nhận lại cùng sự kiện đã lưu, trả cùng ID bài.
+- CRM **không tự xóa file ảnh đã gửi đi**, kể cả khi xóa bài.
 - `/v1` và widget nhận thêm hai trường tùy chọn: `generate_images` và `image_model`. Không gửi thì không tạo ảnh.
 
 ## 7. Key, hạn mức và giá

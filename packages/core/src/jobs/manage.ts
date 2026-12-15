@@ -1,5 +1,6 @@
 import { withTransaction, type Database } from '@crm/db'
 import { notFound, UserError } from '../errors.ts'
+import { imageFileName, storedImageName } from '../media/image-name.ts'
 import { mediaUrl } from '../media/media.ts'
 import { composeInlineImages } from '../writing/compose.ts'
 import type { Outline } from '../writing/prompts.ts'
@@ -32,6 +33,8 @@ export interface JobSummary {
 
 export interface ArticleImage {
   id: string
+  mediaId: string | null
+  fileName: string | null
   slot: number
   sectionIndex: number | null
   prompt: string
@@ -101,21 +104,29 @@ function toSummary(row: SummaryRow): JobSummary {
   }
 }
 
-async function images(db: Database, jobId: string, publicUrl: string): Promise<ArticleImage[]> {
+async function images(db: Database, jobId: string, publicUrl: string, articleSlug = ''): Promise<ArticleImage[]> {
   const rows = await db.selectFrom('article_images as i').leftJoin('media_files as m', 'm.id', 'i.media_id')
-    .select(['i.id', 'i.slot', 'i.section_index', 'i.prompt', 'i.alt', 'i.caption', 'i.status', 'i.media_id', 'i.error_message', 'm.width', 'm.height'])
+    .select(['i.id', 'i.slot', 'i.section_index', 'i.prompt', 'i.alt', 'i.caption', 'i.status', 'i.media_id', 'i.error_message', 'm.width', 'm.height', 'm.file_path'])
     .where('i.job_id', '=', jobId).orderBy('i.slot').execute()
-  return rows.map(row => ({
-    id: row.id, slot: row.slot, sectionIndex: row.section_index, prompt: row.prompt, alt: row.alt, caption: row.caption, status: row.status,
-    url: row.media_id ? mediaUrl(publicUrl, row.media_id) : null, width: row.width, height: row.height, errorMessage: row.error_message,
-  }))
+  return rows.map(row => {
+    const stored = row.media_id && row.file_path ? storedImageName(row.media_id, row.file_path) : null
+    // Giữ nguyên URL ảnh cũ, chỉ gợi ý tên mới cho bản tải xuống và webhook.
+    const fileName = row.media_id && stored === row.media_id + '.webp'
+      ? imageFileName(row.media_id, { slot: row.slot, articleSlug, alt: row.alt })
+      : stored
+    return {
+      id: row.id, mediaId: row.media_id, fileName, slot: row.slot, sectionIndex: row.section_index, prompt: row.prompt, alt: row.alt,
+      caption: row.slot > 0 ? row.caption?.trim() || row.alt.trim() || null : null, status: row.status,
+      url: stored ? mediaUrl(publicUrl, stored) : null, width: row.width, height: row.height, errorMessage: row.error_message,
+    }
+  })
 }
 
 /** Ảnh đại diện nằm trong Image. Ảnh trong bài được ghép theo nội dung HTML sau biên tập. */
 export async function composeArticle(db: Database, jobId: string, publicUrl: string): Promise<{ article: ComposedArticle, images: ArticleImage[] } | null> {
   const row = await db.selectFrom('articles').selectAll().where('job_id', '=', jobId).executeTakeFirst()
   if (!row) return null
-  const list = await images(db, jobId, publicUrl)
+  const list = await images(db, jobId, publicUrl, row.slug)
   const progress = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirst()
   const sections = (progress?.outline as { outline?: Outline } | null)?.outline?.sections ?? []
   const ready = list.filter(image => image.status === 'ready' && image.url)

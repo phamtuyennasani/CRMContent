@@ -115,7 +115,7 @@ Mã nguồn widget nằm ở `apps/widget` (giữ nguyên mã bản cũ). `pnpm 
 
 - Header: `X-Article-Event`, `X-Event-Id`, `X-Job-Id`, `X-Client-Request-Id`, `X-Timestamp`, `X-Signature`.
 - **`article.ready`**
-  - Nội dung là mảng một phần tử: `Title, SeoTitle, Content, Slug, Desc, Description, Keywords[], FocusKeyword?, PublishAt?`. Bài có tạo ảnh có thêm `Image: {Url, Alt}`, xem [06-tao-anh.md](06-tao-anh.md).
+  - Nội dung là mảng một bài gồm `Title, SeoTitle, Content, Slug, Desc, Description, Keywords[], FocusKeyword?, PublishAt?`. Ảnh đại diện vẫn ở `Image: {Url, Alt}`. Khi có ảnh sẵn sàng, `Images[]` chứa tên tệp `FileName`, địa chỉ gốc `Url` và dữ liệu WebP dạng Base64 của ảnh đại diện và các ảnh trong bài. Dùng `Url` để tìm ảnh trong bài và `FileName` để lưu tệp trên website. Xem [cách lưu ảnh trên website](06-tao-anh.md#61-lưu-ảnh-từ-webhook-trên-website).
   - Thành công khi HTTP 2xx **và** JSON `{"success": true, "id_post": ...}`, phản hồi tối đa 64 KB.
   - Gửi tối đa 4 lần, cách nhau 5 phút (Cài đặt → Vận hành, khóa `webhookRetryMinutes`, 1–1.440 phút). `X-Event-Id` giữ nguyên qua mọi lần gửi.
   - `PublishAt` có khi bài có giờ hẹn đăng, hoặc là thời điểm bấm **Gửi bài** lần đầu. Bài "Viết ngay" bật tự gửi không có `PublishAt`: website lưu bản nháp.

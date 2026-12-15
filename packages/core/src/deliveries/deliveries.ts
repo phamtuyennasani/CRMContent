@@ -3,7 +3,8 @@ import { withTransaction, type Database, type Tx } from '@crm/db'
 import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
 import { notFound, UserError } from '../errors.ts'
 import { cancelJob, type Actor } from '../jobs/create.ts'
-import { composeArticle } from '../jobs/manage.ts'
+import { composeArticle, type ArticleImage } from '../jobs/manage.ts'
+import { readStoredWebp } from '../media/media.ts'
 import { runtimeSettings } from '../settings/runtime.ts'
 import { webhookTarget } from '../sites/sites.ts'
 import { sendWebhook, WebhookError, type DeliveryEvent, type WebhookAcknowledgement, type WebhookResult } from './webhook.ts'
@@ -16,8 +17,9 @@ import { sendWebhook, WebhookError, type DeliveryEvent, type WebhookAcknowledgem
 export interface DeliveryContext {
   db: Database
   encryptionKey: Buffer
-  /** Địa chỉ CRM, để tạo link ảnh /media/<id>.webp. */
+  /** Địa chỉ CRM để tạo liên kết ảnh trong /media/. */
   publicUrl: string
+  mediaDir: string
   /** Theo WEBHOOK_ALLOW_PRIVATE_NETWORK. */
   sitePolicy: FetchPolicy
   resolve?: Resolver
@@ -116,7 +118,8 @@ async function complete(ctx: DeliveryContext, claim: DeliveryClaim, result: Comp
     }).where('id', '=', claim.attemptId).where('finished_at', 'is', null).execute()
     if (state === 'delivered' && delivery.event === 'article.ready') {
       // Website có thể đang dùng link ảnh: không tự xóa các file này nữa.
-      const media = await tx.selectFrom('article_images').select('media_id').where('job_id', '=', delivery.job_id).where('media_id', 'is not', null).execute()
+      const media = await tx.selectFrom('article_images').select('media_id').where('job_id', '=', delivery.job_id)
+        .where('status', '=', 'ready').where('media_id', 'is not', null).execute()
       const ids = media.map(row => row.media_id!)
       if (ids.length) await tx.updateTable('media_files').set({ delivered_at: now }).where('id', 'in', ids).where('delivered_at', 'is', null).execute()
     }
@@ -125,15 +128,38 @@ async function complete(ctx: DeliveryContext, claim: DeliveryClaim, result: Comp
   })
 }
 
+/** Chỉ đính kèm dữ liệu ảnh vào webhook, không đưa Base64 vào HTML, widget hay API đọc bài. */
+async function webhookImages(db: Database, mediaDir: string, images: readonly ArticleImage[]) {
+  const files = []
+  for (const image of images) {
+    if (image.status !== 'ready') continue
+    const bytes = image.mediaId ? await readStoredWebp(db, mediaDir, image.mediaId).catch(() => null) : null
+    if (!bytes || !image.url || !image.fileName || !image.width || !image.height) {
+      const label = image.slot === 0 ? 'ảnh đại diện' : `ảnh trong bài số ${image.slot}`
+      throw new WebhookError('webhook_image_unavailable', `Không đọc được ${label} để gửi. Kiểm tra tệp WebP và MEDIA_DIR của worker.`, true)
+    }
+    files.push({
+      Slot: image.slot, Role: image.slot === 0 ? 'cover' : 'inline',
+      FileName: image.fileName, Url: image.url, Alt: image.alt, Caption: image.caption,
+      Width: image.width, Height: image.height, MimeType: 'image/webp', Base64: bytes.toString('base64'),
+    })
+  }
+  return files
+}
+
 /** Nội dung gửi: article.ready là mảng một bài (kèm PublishAt nếu có), article.failed là mã và lời báo lỗi. */
-export async function deliveryBody(db: Database, publicUrl: string, event: DeliveryEvent, job: {
+export async function deliveryBody(ctx: Pick<DeliveryContext, 'db' | 'publicUrl' | 'mediaDir'>, event: DeliveryEvent, job: {
   id: string, publish_at: Date | null, error_code: string | null, error_message: string | null,
 }): Promise<string | null> {
   if (event === 'article.failed') return JSON.stringify({ error: { code: job.error_code, message: job.error_message } })
-  const composed = await composeArticle(db, job.id, publicUrl)
+  const composed = await composeArticle(ctx.db, job.id, ctx.publicUrl)
   if (!composed) return null
   const { FocusKeyword, ...article } = composed.article
-  return JSON.stringify([{ ...article, ...(FocusKeyword ? { FocusKeyword } : {}), ...(job.publish_at ? { PublishAt: job.publish_at.toISOString() } : {}) }])
+  const images = await webhookImages(ctx.db, ctx.mediaDir, composed.images)
+  return JSON.stringify([{
+    ...article, ...(images.length ? { Images: images } : {}),
+    ...(FocusKeyword ? { FocusKeyword } : {}), ...(job.publish_at ? { PublishAt: job.publish_at.toISOString() } : {}),
+  }])
 }
 
 export async function runDelivery(ctx: DeliveryContext, claim: DeliveryClaim): Promise<DeliveryOutcome> {
@@ -153,12 +179,11 @@ export async function runDelivery(ctx: DeliveryContext, claim: DeliveryClaim): P
   }
   if (!target) return fail('webhook_not_configured', 'Website chưa có URL webhook hoặc khóa webhook.', false)
   if (delivery.event === 'article.ready' && job.status !== 'ready') return fail('job_not_ready', 'Bài chưa viết xong.', false)
-  const body = await deliveryBody(db, ctx.publicUrl, delivery.event, job)
-  if (body === null) return fail('article_missing', 'Không còn nội dung bài để gửi.', false)
-
   const { timeoutMs } = await deliverySettings(db)
   let response: WebhookResult
   try {
+    const body = await deliveryBody(ctx, delivery.event, job)
+    if (body === null) return fail('article_missing', 'Không còn nội dung bài để gửi.', false)
     response = await (ctx.send ?? sendWebhook)({
       url: target.url, secret: target.secret, event: delivery.event, eventId: delivery.id, jobId: job.id,
       clientRequestId: job.client_request_id, body,

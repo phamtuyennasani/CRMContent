@@ -1,0 +1,77 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Dùng cho article.ready sau khi xác thực chữ ký webhook và kiểm tra X-Event-Id.
+ * $article là phần tử đầu tiên của mảng JSON. Thư mục và URL do website cấu hình.
+ * Khi có lỗi, để webhook trả lỗi và chờ lần gửi lại trước khi đăng bài.
+ */
+function crmStoreArticleImages(array $article, string $directory, string $publicUrl): array
+{
+    if (!isset($article['Images'])) {
+        return $article;
+    }
+    if (!is_array($article['Images']) || count($article['Images']) > 3 || !is_string($article['Content'] ?? null)) {
+        throw new InvalidArgumentException('Dữ liệu ảnh của bài viết không hợp lệ.');
+    }
+    if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+        throw new RuntimeException('Không tạo được thư mục ảnh.');
+    }
+
+    $sources = [];
+    foreach ($article['Images'] as $index => $image) {
+        $url = $image['Url'] ?? null;
+        $base64 = $image['Base64'] ?? null;
+        if (!is_string($url) || $url === '' || !is_string($base64) || ($image['MimeType'] ?? '') !== 'image/webp') {
+            throw new InvalidArgumentException('Thiếu dữ liệu WebP.');
+        }
+        $bytes = base64_decode($base64, true);
+        $info = $bytes === false ? false : @getimagesizefromstring($bytes);
+        if (!$info || $info[2] !== IMAGETYPE_WEBP || $info[0] !== $image['Width'] || $info[1] !== $image['Height']) {
+            throw new InvalidArgumentException('Dữ liệu hoặc kích thước ảnh không khớp.');
+        }
+
+        // Chỉ nhận tên WebP của CRM. Webhook cũ hoặc tên không hợp lệ dùng mã băm.
+        $digest = hash('sha256', $bytes);
+        $name = $image['FileName'] ?? null;
+        if (!is_string($name) || strlen($name) > 78 || !preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{12}\.webp\z/', $name)) {
+            $name = $digest . '.webp';
+        }
+        $path = $directory . DIRECTORY_SEPARATOR . $name;
+        // Lần gửi lại dùng cùng tệp. Nếu website có ảnh khác trùng tên thì giữ cả hai.
+        if (is_file($path) && hash_file('sha256', $path) !== $digest) {
+            $name = substr($name, 0, -5) . '-' . substr($digest, 0, 12) . '.webp';
+            $path = $directory . DIRECTORY_SEPARATOR . $name;
+        }
+        if (!is_file($path)) {
+            $tmp = $path . '.' . bin2hex(random_bytes(8)) . '.tmp';
+            try {
+                if (file_put_contents($tmp, $bytes) !== strlen($bytes) || (!rename($tmp, $path) && !is_file($path))) {
+                    throw new RuntimeException('Không lưu được ảnh vào website.');
+                }
+            } finally {
+                if (is_file($tmp)) {
+                    unlink($tmp);
+                }
+            }
+        }
+        if (hash_file('sha256', $path) !== $digest) {
+            throw new RuntimeException('Tệp trên website không khớp với ảnh nhận được.');
+        }
+        $local = rtrim($publicUrl, '/') . '/' . $name;
+        $article['Images'][$index]['FileName'] = $name;
+        $article['Images'][$index]['Url'] = $local;
+        unset($article['Images'][$index]['Base64']);
+        if ($image['Role'] === 'cover') {
+            $article['Image']['Url'] = $local;
+        } else {
+            // Chỉ thay đúng thuộc tính src của ảnh. Giữ alt, figcaption và vị trí trong bài.
+            $sources['src="' . htmlspecialchars($url, ENT_COMPAT, 'UTF-8') . '"'] =
+                'src="' . htmlspecialchars($local, ENT_COMPAT, 'UTF-8') . '"';
+        }
+    }
+    if ($sources) {
+        $article['Content'] = strtr($article['Content'], $sources);
+    }
+    return $article;
+}

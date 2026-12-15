@@ -24,7 +24,7 @@ export function Editorial({ data }: Props) {
         {image.errorMessage && <Notice tone="error">{image.errorMessage}</Notice>}
         <details><summary>Văn bản thay thế</summary>{image.alt}</details>
         <details><summary>Mô tả tạo ảnh</summary>{image.prompt}</details>
-        {image.url && <a href={image.url} download>Tải ảnh</a>}
+        {image.url && <a href={image.url} download={image.fileName ?? true}>Tải ảnh</a>}
       </section>)}</div>
       <Button disabled size={32}>Tạo lại ảnh</Button> Chưa hỗ trợ chỉnh sửa và tạo lại từng ảnh.
     </Card>}

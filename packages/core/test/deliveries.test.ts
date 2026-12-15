@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -105,7 +105,7 @@ describeDb('gửi bài về website', () => {
     siteId = await createSite(sites, { mode: 'company', customerId: null }, { customerId, name: 'Blog', domain: 'anphat.vn', webhookUrl: hookUrl })
     secret = await issueWebhookSecret(sites, { mode: 'company', customerId: null }, siteId)
     writer = { db, encryptionKey, mediaDir, policy: { allowPrivate: true }, imageRetryDelayMs: 0 }
-    ctx = { db, encryptionKey, publicUrl: 'https://crm.test', sitePolicy: { allowPrivate: true } }
+    ctx = { db, encryptionKey, publicUrl: 'https://crm.test', mediaDir, sitePolicy: { allowPrivate: true } }
   })
 
   const admin: Actor = { mode: 'company', role: 'admin', customerId: null }
@@ -133,10 +133,32 @@ describeDb('gửi bài về website', () => {
     expect(headers['x-signature']).toBe('sha256=' + createHmac('sha256', secret).update(signed).digest('hex'))
     const payload = JSON.parse(body)
     expect(payload).toHaveLength(1)
-    expect(Object.keys(payload[0]).sort()).toEqual(['Content', 'Desc', 'Description', 'FocusKeyword', 'Image', 'Keywords', 'SeoTitle', 'Slug', 'Title'])
+    expect(Object.keys(payload[0]).sort()).toEqual(['Content', 'Desc', 'Description', 'FocusKeyword', 'Image', 'Images', 'Keywords', 'SeoTitle', 'Slug', 'Title'])
     expect(payload[0].Image.Url).toMatch(/^https:\/\/crm\.test\/media\//)
     expect(payload[0].Content.match(/<figure>/g)).toHaveLength(2)
     expect(payload[0].Content.match(/<figcaption>[^<]+<\/figcaption><\/figure>/g)).toHaveLength(2)
+    const files = await db.selectFrom('article_images as i').innerJoin('media_files as m', 'i.media_id', 'm.id')
+      .select(['i.slot', 'i.alt', 'i.caption', 'm.id', 'm.file_path', 'm.width', 'm.height'])
+      .where('i.job_id', '=', jobId).orderBy('i.slot').execute()
+    expect(payload[0].Images).toHaveLength(3)
+    for (const file of files) {
+      const img = payload[0].Images[file.slot]
+      const name = file.file_path.split('/').at(-1)!
+      expect(name).toMatch(/^[a-z0-9-]+-[a-f0-9]{12}\.webp$/)
+      expect(img).toEqual({
+        Slot: file.slot, Role: file.slot === 0 ? 'cover' : 'inline', FileName: name, Url: `https://crm.test/media/${name}`,
+        Alt: file.alt, Caption: file.caption, Width: file.width, Height: file.height, MimeType: 'image/webp',
+        Base64: (await readFile(join(mediaDir, file.file_path))).toString('base64'),
+      })
+      if (!file.slot) {
+        expect(payload[0].Image).toEqual({ Url: img.Url, Alt: img.Alt })
+        expect(payload[0].Content).not.toContain(img.Url)
+      } else {
+        expect(payload[0].Content).toContain(`src="${img.Url}"`)
+        expect(payload[0].Content).toContain(`<figcaption>${img.Caption}</figcaption>`)
+      }
+      expect(payload[0].Content).not.toContain(img.Base64)
+    }
     expect(row).toMatchObject({ status: 'delivered', attempt_count: 1, http_status: 200, id_post: 101, lease_token: null })
     expect(await db.selectFrom('media_files').select('delivered_at').where('delivered_at', 'is', null).execute()).toEqual([])
     const detail = await getDelivery(db, admin, row.id)
@@ -147,11 +169,41 @@ describeDb('gửi bài về website', () => {
     expect(await sendArticle(db, admin, jobId, { retry: true })).toMatchObject({ changed: false, status: 'delivered' })
   })
 
+  it('gửi thủ công giữ nguyên ảnh khi thử lại, bỏ ảnh đã gỡ và ảnh lỗi, dùng alt khi bài cũ thiếu caption', async () => {
+    const jobId = await written({ generateImages: true })
+    await db.updateTable('article_images').set({ status: 'removed' }).where('job_id', '=', jobId).where('slot', '=', 0).execute()
+    await db.updateTable('article_images').set({ status: 'failed', media_id: null }).where('job_id', '=', jobId).where('slot', '=', 1).execute()
+    await db.updateTable('article_images').set({ caption: null, alt: 'Ảnh trong bài' }).where('job_id', '=', jobId).where('slot', '=', 2).execute()
+    await sendArticle(db, admin, jobId)
+    reply = () => ({ status: 503, body: '' })
+    expect(await deliverNext()).toBe('pending')
+    const [article] = JSON.parse(received[0]!.body)
+    expect(article).not.toHaveProperty('Image')
+    expect(article.Images).toMatchObject([{ Role: 'inline', Slot: 2, Caption: 'Ảnh trong bài' }])
+    expect(article.Content).toContain('<figcaption>Ảnh trong bài</figcaption>')
+    expect(article.PublishAt).toBeTruthy()
+    reply = () => ({ status: 200, body: '{"success":true,"id_post":123}' })
+    expect(await deliverNext(later(6))).toBe('delivered')
+    expect(received[1]!.body).toBe(received[0]!.body)
+    expect(await db.selectFrom('media_files').select('id').where('delivered_at', 'is not', null).execute()).toHaveLength(1)
+  })
+
+  it('worker thiếu file WebP thì chờ thử lại, không gửi JSON thiếu ảnh', async () => {
+    const jobId = await written({ generateImages: true, autoDeliver: true })
+    const claim = (await claimDelivery(ctx))!
+    expect(await runDelivery({ ...ctx, mediaDir: join(mediaDir, 'missing') }, claim)).toBe('pending')
+    expect(received).toHaveLength(0)
+    expect((await delivery(jobId)).error_message).toMatch(/ảnh đại diện.*MEDIA_DIR/)
+    expect(await deliverNext(later(6))).toBe('delivered')
+    expect(JSON.parse(received[0]!.body)[0].Images).toHaveLength(3)
+  })
+
   it('website chưa xác nhận: gửi lại sau 5 phút, tối đa 4 lần, rồi gửi lại thủ công', async () => {
     reply = () => ({ status: 200, body: '<html>OK</html>' })
     const jobId = await written({ autoDeliver: true })
     expect(await deliverNext()).toBe('pending')
     const first = await delivery(jobId)
+    expect(JSON.parse(received[0]!.body)[0]).not.toHaveProperty('Images')
     expect(first).toMatchObject({ status: 'pending', attempt_count: 1, http_status: 200 })
     expect(first.error_message).toMatch(/success/)
     expect(first.next_attempt_at!.getTime() - Date.now()).toBeGreaterThan(4.9 * 60_000)

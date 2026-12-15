@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, open, realpath, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import sharp, { type OutputInfo } from 'sharp'
 import type { Database } from '@crm/db'
 import type { GeneratedImage } from '../ai/openai.ts'
 import { NetworkError, publicFetch, type FetchPolicy, type Resolver } from '../ai/public-fetch.ts'
+import { imageFileName, legacyMediaId, namedMediaPath, storedImageName, type ImageDescription } from './image-name.ts'
 import { maxImageWidth } from './image-size.ts'
 
 export { maxImageWidth }
@@ -27,50 +28,84 @@ export class MediaError extends Error {
 }
 
 /** Địa chỉ công khai của ảnh. */
-export const mediaUrl = (publicUrl: string, id: string) => `${publicUrl.replace(/\/$/, '')}/media/${id}.webp`
 export const mediaPrefix = (publicUrl: string) => `${publicUrl.replace(/\/$/, '')}/media/`
+export const mediaUrl = (publicUrl: string, name: string) => mediaPrefix(publicUrl) + (name.endsWith('.webp') ? name : name + '.webp')
 
-/** URL bất biến, kể cả sau khi xóa bài. Chỉ phát file WebP đã đăng ký trong media_files. */
-export async function serveImage(db: Database, mediaDir: string, filename: string, request: Request): Promise<Response> {
-  const missing = () => new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } })
-  const id = /^([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.webp$/.exec(filename)?.[1]
-  if (!id) return missing()
-  const row = await db.selectFrom('media_files').select(['file_path', 'byte_size'])
-    .where('id', '=', id).where('mime_type', '=', 'image/webp').executeTakeFirst()
-  if (!row) return missing()
+/** Dùng chung cho /media và webhook. Bên gọi chịu trách nhiệm đóng file. */
+async function openStoredWebp(db: Database, mediaDir: string, key: { filename: string } | { id: string }) {
+  let query = db.selectFrom('media_files').select(['id', 'file_path', 'byte_size']).where('mime_type', '=', 'image/webp')
+  if ('id' in key) {
+    query = query.where('id', '=', key.id)
+  } else {
+    const legacyId = legacyMediaId(key.filename)
+    const path = namedMediaPath(key.filename)
+    if (legacyId) query = query.where('id', '=', legacyId)
+    else if (path) query = query.where('file_path', '=', path)
+    else return null
+  }
+  const row = await query.executeTakeFirst()
+  if (!row) return null
+  const filename = storedImageName(row.id, row.file_path)
+  if (!filename || ('filename' in key && key.filename !== filename)) return null
   // Chấp nhận cả hai kiểu dấu phân cách khi chuyển dữ liệu giữa Windows và Linux.
   const parts = row.file_path.split(/[\\/]/)
-  if (parts.at(-1) !== filename || parts.some(p => !p || p === '.' || p === '..' || p.includes(':'))) return missing()
+  if (parts.some(p => !p || p === '.' || p === '..' || p.includes(':'))) return null
   try {
     const root = await realpath(mediaDir)
     const path = await realpath(join(root, ...parts))
     const local = relative(root, path)
-    if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) return missing()
+    if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) return null
     const file = await open(path, 'r')
-    let streaming = false
     try {
       const stat = await file.stat()
-      if (!stat.isFile() || stat.size !== row.byte_size) return missing()
-      const etag = '"' + id + '"'
-      const headers = new Headers({
-        'Content-Type': 'image/webp', 'Content-Length': String(stat.size), ETag: etag,
-        'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff',
-        'Access-Control-Allow-Origin': '*',
-      })
-      if (request.headers.get('if-none-match')?.split(',').some(tag => [etag, '*'].includes(tag.trim().replace(/^W\//, '')))) {
-        return new Response(null, { status: 304, headers })
-      }
-      if (request.method === 'HEAD') return new Response(null, { headers })
-      // Node và DOM khai báo khác kiểu BYOBReader cho cùng Web Stream.
-      const body = file.readableWebStream({ autoClose: true }) as unknown as ReadableStream<Uint8Array>
-      const response = new Response(body, { headers })
-      streaming = true
-      return response
-    } finally { if (!streaming) await file.close() }
+      if (stat.isFile() && stat.size === row.byte_size) return { file, id: row.id, size: stat.size }
+    } catch (error) {
+      await file.close()
+      throw error
+    }
+    await file.close()
+    return null
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) return missing()
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) return null
     throw error
   }
+}
+
+/** Đọc bản WebP đã lưu, không cần gọi qua mạng hay tạo lại ảnh. */
+export async function readStoredWebp(db: Database, mediaDir: string, mediaId: string): Promise<Buffer | null> {
+  const stored = await openStoredWebp(db, mediaDir, { id: mediaId })
+  if (!stored) return null
+  try {
+    if (stored.size < 12 || stored.size > maxDownloadBytes) return null
+    const bytes = await stored.file.readFile()
+    if (bytes.length !== stored.size || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WEBP') return null
+    return bytes
+  } finally { await stored.file.close() }
+}
+
+/** URL bất biến, kể cả sau khi xóa bài. Chỉ phát file WebP đã đăng ký trong media_files. */
+export async function serveImage(db: Database, mediaDir: string, filename: string, request: Request): Promise<Response> {
+  const stored = await openStoredWebp(db, mediaDir, { filename })
+  if (!stored) return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } })
+  const { file, id, size } = stored
+  let streaming = false
+  try {
+    const etag = '"' + id + '"'
+    const headers = new Headers({
+      'Content-Type': 'image/webp', 'Content-Length': String(size), ETag: etag,
+      'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff',
+      'Access-Control-Allow-Origin': '*',
+    })
+    if (request.headers.get('if-none-match')?.split(',').some(tag => [etag, '*'].includes(tag.trim().replace(/^W\//, '')))) {
+      return new Response(null, { status: 304, headers })
+    }
+    if (request.method === 'HEAD') return new Response(null, { headers })
+    // Node và DOM khai báo khác kiểu BYOBReader cho cùng Web Stream.
+    const body = file.readableWebStream({ autoClose: true }) as unknown as ReadableStream<Uint8Array>
+    const response = new Response(body, { headers })
+    streaming = true
+    return response
+  } finally { if (!streaming) await file.close() }
 }
 
 /** Ảnh nhà cung cấp trả về bằng url: chỉ nhận HTTPS công khai (policy chặt), tối đa 20 MB. */
@@ -85,8 +120,10 @@ async function download(url: string, policy: FetchPolicy, resolve?: Resolver): P
   }
 }
 
-/** Chuyển sang WebP và lưu. Ghi file tạm rồi đổi tên, nên không bao giờ có file dở. */
-export async function storeImage(db: Database, mediaDir: string, image: GeneratedImage, options: { policy: FetchPolicy, resolve?: Resolver }): Promise<StoredMedia> {
+/** Tạo tệp độc quyền, chỉ công khai qua media_files sau khi ghi xong và đóng tệp. */
+export async function storeImage(db: Database, mediaDir: string, image: GeneratedImage, options: {
+  policy: FetchPolicy, resolve?: Resolver, description?: ImageDescription,
+}): Promise<StoredMedia> {
   const input = image.kind === 'base64' ? Buffer.from(image.data, 'base64') : await download(image.url, options.policy, options.resolve)
   if (!input.length || input.length > maxDownloadBytes) throw new MediaError('invalid_image', 'Ảnh trả về rỗng hoặc quá lớn.')
   let output: { data: Buffer, info: OutputInfo }
@@ -104,14 +141,13 @@ export async function storeImage(db: Database, mediaDir: string, image: Generate
     throw new MediaError('invalid_image', 'Dữ liệu nhà cung cấp trả về không phải ảnh hợp lệ.')
   }
   const id = randomUUID()
-  const now = new Date()
-  const relative = join(String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), `${id}.webp`)
+  const filename = imageFileName(id, options.description ?? { slot: 1, articleSlug: '', alt: '' })
+  const relative = namedMediaPath(filename)!
   const path = join(mediaDir, relative)
   await mkdir(dirname(path), { recursive: true })
-  const temporary = `${path}.${process.pid}.tmp`
-  await writeFile(temporary, output.data, { mode: 0o644 })
-  await rename(temporary, path)
+  const file = await open(path, 'wx', 0o644)
   try {
+    try { await file.writeFile(output.data) } finally { await file.close() }
     await db.insertInto('media_files').values({
       id, file_path: relative, width: output.info.width, height: output.info.height, byte_size: output.data.length,
     }).execute()

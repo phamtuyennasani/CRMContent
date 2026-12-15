@@ -149,6 +149,7 @@ describeDb('API /v1 tương thích bản cũ', () => {
     const result = await call('GET', `/v1/article-jobs/${jobId}/result`)
     expect(result.status).toBe(200)
     const [article] = result.body as [{ Content: string, Image: { Url: string } }]
+    expect(article).not.toHaveProperty('Images')
     expect(article.Content.match(/<figure><img [^>]+><figcaption>[^<]+<\/figcaption><\/figure>/g)).toHaveLength(2)
     expect(article.Content).not.toContain(article.Image.Url)
   })

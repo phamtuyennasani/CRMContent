@@ -39,7 +39,8 @@ async function main() {
     research: { endpoint: duckDuckGoEndpoint },
   }
   const deliveryCtx: DeliveryContext = {
-    db, encryptionKey: env.encryptionKey, publicUrl: env.publicUrl.origin, sitePolicy: { allowPrivate: env.siteAllowPrivateNetwork },
+    db, encryptionKey: env.encryptionKey, publicUrl: env.publicUrl.origin, mediaDir: env.mediaDir,
+    sitePolicy: { allowPrivate: env.siteAllowPrivateNetwork },
   }
   const workerId = randomUUID()
   const active = new Set<Promise<void>>()

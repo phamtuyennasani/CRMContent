@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -48,7 +48,7 @@ const outlineReply = {
     cover: { prompt: 'A wooden acoustic guitar resting on a stand in a bright, calm music room with soft daylight', alt: 'Cây đàn guitar gỗ trên giá' },
     inline: [
       { sectionIndex: 2, prompt: 'Close-up of hands changing steel strings on an acoustic guitar on a wooden table, soft daylight',
-        alt: 'Thay dây đàn', caption: 'Kiểm tra chốt giữ dây trước khi lên dây đàn.' },
+        subject: 'Thay dây đàn guitar tại nhà', alt: 'Thay dây đàn', caption: 'Kiểm tra chốt giữ dây trước khi lên dây đàn.' },
       { sectionIndex: 4, prompt: 'An acoustic guitar inside an open padded case next to a small humidity pack, soft daylight',
         alt: 'Đàn trong hộp', caption: 'Hộp có đệm giúp bảo vệ đàn khi di chuyển.' },
     ],
@@ -161,7 +161,12 @@ describeDb('viết bài', () => {
     const savedBody = await db.selectFrom('articles').select('content').where('job_id', '=', jobId).executeTakeFirstOrThrow()
     expect(savedBody.content).not.toContain('<figcaption>')
     expect(composed.article.Content).not.toContain('evil.example')
-    expect(composed.article.Image?.Url).toMatch(/^https:\/\/crm\.test\/media\/[\w-]+\.webp$/)
+    expect(composed.article.Image?.Url).toMatch(/^https:\/\/crm\.test\/media\/chon-dan-guitar-[a-f0-9]{12}\.webp$/)
+    expect(composed.images.map(image => image.fileName)).toEqual([
+      expect.stringMatching(/^chon-dan-guitar-[a-f0-9]{12}\.webp$/),
+      expect.stringMatching(/^thay-day-dan-guitar-tai-nha-[a-f0-9]{12}\.webp$/),
+      expect.stringMatching(/^dan-trong-hop-[a-f0-9]{12}\.webp$/),
+    ])
     const inline = composed.article.Content.indexOf('<figure>')
     expect(inline).toBeGreaterThan(composed.article.Content.indexOf('<h2>Chọn dây đàn</h2>'))
     expect(inline).toBeLessThan(composed.article.Content.indexOf('<h2>Thử đàn'))
@@ -169,8 +174,14 @@ describeDb('viết bài', () => {
     expect(media).toHaveLength(3)
     expect(media.every(m => m.width === 96 && m.height === 54 && m.mime_type === 'image/webp')).toBe(true)
     expect(composed.article.Content.match(/width="96" height="54"/g)).toHaveLength(2)
-    expect(existsSync(join(mediaDir, media[0]!.file_path))).toBe(true)
-    const filename = media[0]!.id + '.webp'
+    for (const image of composed.images) {
+      const stored = media.find(file => file.id === image.mediaId)!
+      expect(existsSync(join(mediaDir, stored.file_path))).toBe(true)
+      expect(stored.file_path.split('/').at(-1)).toBe(image.fileName)
+      expect(image.url).toBe(publicUrl + '/media/' + image.fileName)
+      if (image.slot) expect(composed.article.Content).toContain(`src="${image.url}"`)
+    }
+    const filename = media[0]!.file_path.split('/').at(-1)!
     const url = publicUrl + '/media/' + filename
     const image = await serveImage(db, mediaDir, filename, new Request(url))
     expect(image.headers.get('content-type')).toBe('image/webp')
@@ -178,6 +189,7 @@ describeDb('viết bài', () => {
     expect((await serveImage(db, mediaDir, filename, new Request(url, { method: 'HEAD' }))).status).toBe(200)
     expect((await serveImage(db, mediaDir, filename, new Request(url, { headers: { 'If-None-Match': image.headers.get('etag')! } }))).status).toBe(304)
     expect((await serveImage(db, mediaDir, '../' + filename, new Request(url))).status).toBe(404)
+    expect((await serveImage(db, mediaDir, 'khac-' + filename, new Request(url))).status).toBe(404)
     expect((await serveImage(db, mediaDir, randomUUID() + '.webp', new Request(url))).status).toBe(404)
 
     expect(await db.selectFrom('deliveries').select(['event', 'status']).where('job_id', '=', jobId).execute()).toEqual([{ event: 'article.ready', status: 'pending' }])
@@ -185,6 +197,24 @@ describeDb('viết bài', () => {
     expect(detail).toMatchObject({ status: 'ready', missingImages: 0, generateImages: true })
     expect(detail.article?.seoScore).toEqual(expect.any(Number))
     expect((await listJobs(db, admin)).items.map(item => item.id)).toEqual([jobId])
+  })
+
+  it('giữ URL và tệp UUID của bài cũ, đề xuất tên theo bài cho bản tải xuống', async () => {
+    const { jobId } = await job({ generateImages: true })
+    expect(await runNext()).toBe('ready')
+    const file = await db.selectFrom('article_images as i').innerJoin('media_files as m', 'm.id', 'i.media_id')
+      .select(['m.id', 'm.file_path', 'm.byte_size']).where('i.job_id', '=', jobId).where('i.slot', '=', 0).executeTakeFirstOrThrow()
+    const filename = file.id + '.webp'
+    await mkdir(join(mediaDir, '2026', '12'), { recursive: true })
+    await rename(join(mediaDir, file.file_path), join(mediaDir, '2026', '12', filename))
+    await db.updateTable('media_files').set({ file_path: '2026\\12\\' + filename }).where('id', '=', file.id).execute()
+    const composed = (await composeArticle(db, jobId, publicUrl))!
+    const url = publicUrl + '/media/' + filename
+    expect(composed.article.Image?.Url).toBe(url)
+    expect(composed.images[0]!.fileName).toBe('chon-dan-guitar-' + file.id.slice(-12) + '.webp')
+    const response = await serveImage(db, mediaDir, filename, new Request(url))
+    expect(response.status).toBe(200)
+    expect((await response.arrayBuffer()).byteLength).toBe(file.byte_size)
   })
 
   it('lưu WebP đúng 16:9 theo chiều EXIF, không phóng to hay vượt 1024x576', async () => {
