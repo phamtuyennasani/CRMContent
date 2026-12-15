@@ -1,5 +1,5 @@
 import 'server-only'
-import type { AiContext } from '@crm/core'
+import type { AiContext, SiteContext } from '@crm/core'
 import { runtime } from './runtime'
 
 /**
@@ -9,4 +9,10 @@ import { runtime } from './runtime'
 export async function aiContext(): Promise<AiContext> {
   const { env, db } = await runtime()
   return { db, encryptionKey: env.encryptionKey, policy: { allowPrivate: env.aiAllowPrivateNetwork } }
+}
+
+/** Ngữ cảnh cho website: webhook và danh mục liên kết theo WEBHOOK_ALLOW_PRIVATE_NETWORK. */
+export async function siteContext(): Promise<SiteContext> {
+  const { env, db } = await runtime()
+  return { db, encryptionKey: env.encryptionKey, sitePolicy: { allowPrivate: env.siteAllowPrivateNetwork } }
 }

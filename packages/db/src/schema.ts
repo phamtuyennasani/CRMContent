@@ -607,6 +607,10 @@ export interface Sites {
   id: string;
   last_used_at: Date | null;
   name: string;
+  /**
+   * Đăng ký khóa ký thì luôn bắt buộc
+   */
+  proof_required: Generated<number>;
   signing_public_key: string | null;
   token_hash: string | null;
   token_prefix: string | null;

@@ -13,6 +13,8 @@ export interface Env {
   trustedProxyHops: number
   /** Cho phép nhà cung cấp AI dùng http và địa chỉ nội bộ (máy chủ AI trong mạng LAN). Chỉ áp dụng cho quản trị. */
   aiAllowPrivateNetwork: boolean
+  /** Cho phép webhook và danh mục liên kết ở http:// hoặc địa chỉ nội bộ, ví dụ website thử trên máy. */
+  siteAllowPrivateNetwork: boolean
   production: boolean
 }
 
@@ -77,13 +79,18 @@ export function parseEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const hops = Number(source.TRUSTED_PROXY_HOPS?.trim() || '0')
   if (!Number.isInteger(hops) || hops < 0 || hops > 5) problems.push('TRUSTED_PROXY_HOPS phải là số nguyên từ 0 đến 5.')
 
-  const rawPrivate = source.AI_ALLOW_PRIVATE_NETWORK?.trim().toLowerCase() || 'false'
-  if (!['true', 'false', '1', '0'].includes(rawPrivate)) problems.push('AI_ALLOW_PRIVATE_NETWORK chỉ nhận true hoặc false.')
+  const flag = (name: string) => {
+    const raw = source[name]?.trim().toLowerCase() || 'false'
+    if (!['true', 'false', '1', '0'].includes(raw)) problems.push(`${name} chỉ nhận true hoặc false.`)
+    return raw === 'true' || raw === '1'
+  }
+  const aiAllowPrivateNetwork = flag('AI_ALLOW_PRIVATE_NETWORK')
+  const siteAllowPrivateNetwork = flag('WEBHOOK_ALLOW_PRIVATE_NETWORK')
 
   if (problems.length) throw new EnvError(problems)
   return {
     mode: mode as CrmMode, databaseUrl, encryptionKey, publicUrl, secureCookies: publicUrl.protocol === 'https:',
-    mediaDir, trustedProxyHops: hops, aiAllowPrivateNetwork: rawPrivate === 'true' || rawPrivate === '1', production,
+    mediaDir, trustedProxyHops: hops, aiAllowPrivateNetwork, siteAllowPrivateNetwork, production,
   }
 }
 

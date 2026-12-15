@@ -119,6 +119,8 @@ PUBLIC_URL=https://crm.example.com
 MEDIA_DIR=/var/lib/crm/media
 # Chỉ bật khi máy chủ AI nằm trong mạng nội bộ của khách (http://, 192.168...).
 AI_ALLOW_PRIVATE_NETWORK=false
+# Chỉ bật khi thử với website chạy trên máy (webhook, danh mục liên kết ở http:// hoặc mạng nội bộ).
+WEBHOOK_ALLOW_PRIVATE_NETWORK=false
 ```
 
 1. Tạo database trống và `ENCRYPTION_KEY` mới. Giao khách cất giữ khóa; mất khóa là mất toàn bộ key AI đã lưu.
