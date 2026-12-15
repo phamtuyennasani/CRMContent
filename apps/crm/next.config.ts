@@ -15,7 +15,7 @@ const securityHeaders = [
 const config: NextConfig = {
   poweredByHeader: false,
   transpilePackages: ['@crm/core', '@crm/db'],
-  serverExternalPackages: ['mysql2', 'sharp'],
+  serverExternalPackages: ['mysql2', 'sharp', 'nodemailer'],
   // /v1 và /widget không được chuyển hướng (kể cả thêm hoặc bớt dấu / cuối): widget và gói PHP từ chối mọi 3xx.
   skipTrailingSlashRedirect: true,
   turbopack: { root },

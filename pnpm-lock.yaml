@@ -88,6 +88,9 @@ importers:
       kysely:
         specifier: ^0.29.9
         version: 0.29.9
+      nodemailer:
+        specifier: ^10.6.7
+        version: 10.6.7
       sanitize-html:
         specifier: ^2.18.2
         version: 2.18.2
@@ -1100,6 +1103,10 @@ packages:
       sass:
         optional: true
 
+  nodemailer@10.6.7:
+    resolution: {integrity: sha512-oM3qCUHeOdWD7Y88IymeI/zl33dbg585hKl49e1inGhb5Z9fSOGSdrXXTCkbw6389t6Dhwf369nyF1z2tGnvLQ==}
+    engines: {node: '>=20.0.0'}
+
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
@@ -2018,6 +2025,8 @@ snapshots:
       - '@next/safe-image-optimization-wasm32'
       - '@types/node'
       - babel-plugin-macros
+
+  nodemailer@10.6.7: {}
 
   obug@3.0.0: {}
 

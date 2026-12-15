@@ -12,6 +12,10 @@ export function sessionCookieOptions(env: Env, maxAge?: number) {
   return { httpOnly: true, secure: env.secureCookies, sameSite: 'lax' as const, path: '/', ...(maxAge ? { maxAge } : {}) }
 }
 
+/** Cookie thiết bị tin cậy: còn hạn thì đăng nhập không hỏi mã qua email. */
+export const deviceCookieName = (env: Env) => env.secureCookies ? '__Host-crm_device' : 'crm_device'
+export const deviceCookieOptions = (env: Env, maxAge: number) => sessionCookieOptions(env, maxAge)
+
 /** Phiên của request hiện tại. Gọi nhiều lần trong một request chỉ đọc database một lần. */
 export const getSession = cache(async (): Promise<SessionUser | null> => {
   const { env, db } = await runtime()

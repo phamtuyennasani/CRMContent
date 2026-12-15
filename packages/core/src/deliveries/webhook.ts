@@ -86,8 +86,10 @@ export class WebhookError extends Error {
 }
 
 /** POST tới website. Không theo chuyển hướng, chặn mạng nội bộ trừ khi WEBHOOK_ALLOW_PRIVATE_NETWORK. */
-export async function sendWebhook(message: WebhookMessage, options: { policy: FetchPolicy, resolve?: Resolver, signal?: AbortSignal }): Promise<WebhookResult> {
-  const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(webhookTimeoutMs)]) : AbortSignal.timeout(webhookTimeoutMs)
+export async function sendWebhook(message: WebhookMessage,
+  options: { policy: FetchPolicy, resolve?: Resolver, signal?: AbortSignal, timeoutMs?: number }): Promise<WebhookResult> {
+  const timeoutMs = options.timeoutMs ?? webhookTimeoutMs
+  const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
   let response: Response
   try {
     response = await publicFetch(message.url, {
@@ -97,7 +99,7 @@ export async function sendWebhook(message: WebhookMessage, options: { policy: Fe
     if (error instanceof NetworkError) {
       if (['invalid_url', 'private_address'].includes(error.code)) throw new WebhookError(`webhook_${error.code}`, `URL webhook không được phép: ${error.message}`, false)
       if (error.code === 'redirect') throw new WebhookError('webhook_redirect', 'Webhook chuyển hướng sang địa chỉ khác. Nhập đúng URL cuối cùng.', true)
-      if (error.code === 'timeout') throw new WebhookError('webhook_timeout', `Website không phản hồi sau ${webhookTimeoutMs / 1000} giây.`, true)
+      if (error.code === 'timeout') throw new WebhookError('webhook_timeout', `Website không phản hồi sau ${Math.round(timeoutMs / 1000)} giây.`, true)
       if (error.code === 'too_large') throw new WebhookError('webhook_too_large', 'Website trả phản hồi quá 64 KB.', true)
       throw new WebhookError(`webhook_${error.code}`, `Không gửi được tới website: ${error.message}`, true)
     }

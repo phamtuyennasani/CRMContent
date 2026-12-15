@@ -25,6 +25,8 @@ pnpm worker          # worker
 
 Dùng MySQL có sẵn: chép `.env.example` thành `.env`, điền `DATABASE_URL`, `ENCRYPTION_KEY`, rồi chạy `pnpm crm setup`.
 
+Máy chủ email hỏng nên không ai nhận được mã đăng nhập: chạy `pnpm crm smtp-off` để tắt SMTP, đăng nhập bằng mật khẩu, rồi lưu lại SMTP ở Cài đặt → Email / SMTP.
+
 ## Kiểm tra
 
 ```bash

@@ -79,7 +79,7 @@ export interface CreateOptions {
   }
   /** Website yêu cầu từ chối nếu gói hoặc mức giữ Credit đã đổi so với lúc mở biểu mẫu. */
   expectedQuota?: { mode: 'articles' } | { mode: 'credits', creditValueVnd: number, creditHold: number }
-  /** Website yêu cầu nghiên cứu web (chưa hỗ trợ; chỉ lưu lại để trả đúng như yêu cầu). */
+  /** Tìm trên web trước khi lập dàn ý. Chỉ chạy khi Cài đặt → Vận hành bật nghiên cứu. */
   useResearch?: boolean
   /** Chạy trong transaction trước khi ghi: khóa website, nhận chữ ký dùng một lần. */
   guard?: (tx: Tx) => Promise<void>

@@ -13,7 +13,9 @@ import {
   articleTask, needsRomanizedSlug, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask, translationTask,
   type Article, type ImagePlan, type Outline, type Task, type WritingInput,
 } from '../writing/prompts.ts'
+import { researchTopic, type ResearchReview } from '../writing/research.ts'
 import { evaluateSeo, SEO_LIMITS, slugify, type SeoFinding, type SeoReport } from '../writing/seo.ts'
+import { runtimeSettings, type RuntimeSettings } from '../settings/runtime.ts'
 import { ownProviderCode } from './create.ts'
 import { jobCostVnd } from './cost.ts'
 
@@ -36,12 +38,18 @@ export interface WriterContext {
   leaseMs?: number
   /** Chờ giữa các lần thử lại một ảnh. */
   imageRetryDelayMs?: number
+  /**
+   * Nơi tìm nghiên cứu web (trang kết quả HTML của DuckDuckGo). Không đặt thì bỏ qua bước nghiên cứu,
+   * như khi tắt trong Cài đặt. Worker luôn đặt.
+   */
+  research?: { endpoint: string, policy?: FetchPolicy }
 }
 
+/** Mặc định của Cài đặt → Vận hành → Số lần thử viết. */
 export const maxAttempts = 3
 export const defaultLeaseMs = 10 * 60_000
-/** Chờ trước lần thử thứ 2 và thứ 3. */
-export const retryDelaysMs = [30_000, 120_000] as const
+/** Chờ trước lần thử thứ 2, thứ 3 và các lần sau. */
+export const retryDelaysMs = [30_000, 120_000, 300_000] as const
 export const imageAttempts = 3
 const strict: FetchPolicy = { allowPrivate: false }
 
@@ -184,6 +192,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
   const controller = new AbortController()
   let job = await loadJob(db, jobId)
   if (job.status !== 'writing' || job.lease_token !== leaseToken) return { outcome: 'lost' }
+  const settings = await runtimeSettings(db)
 
   const renew = async (stage?: NonNullable<Job['writing_stage']>) => {
     const result = await db.updateTable('jobs').set({ lease_expires_at: new Date(Date.now() + leaseMs), ...(stage ? { writing_stage: stage } : {}) })
@@ -230,12 +239,15 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
     }
   }
 
+  // Thời gian chờ mỗi lần gọi AI theo Cài đặt → Vận hành.
+  const timeoutSeconds = { outline: settings.outlineTimeoutSeconds, draft: settings.aiTimeoutSeconds, seo_repair: settings.seoRepairTimeoutSeconds }
   const chat = async (stage: 'outline' | 'draft' | 'seo_repair', target: Target, task: Task): Promise<ChatResult> =>
     recordCall(stage, target, task.maxTokens,
-      () => chatJson(target.connection, target.model, task, { policy: target.policy, ...(ctx.resolve ? { resolve: ctx.resolve } : {}), signal: controller.signal }),
+      () => chatJson(target.connection, target.model, { ...task, timeoutMs: timeoutSeconds[stage] * 1000 },
+        { policy: target.policy, ...(ctx.resolve ? { resolve: ctx.resolve } : {}), signal: controller.signal }),
       result => ({ finishReason: result.finishReason, outputCharacters: result.text.length, latencyMs: result.latencyMs }))
 
-  // 5. Hoàn tất: trừ hạn mức, tạo lệnh gửi webhook nếu bật tự gửi.
+  // 6. Hoàn tất: trừ hạn mức, tạo lệnh gửi webhook nếu bật tự gửi.
   const finish = async (): Promise<{ outcome: RunOutcome }> => {
     job = await loadJob(db, jobId)
     const actualVnd = job.quota_mode === 'credits' ? await jobCostVnd(db, jobId) : null
@@ -273,8 +285,17 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       return await finish()
     }
 
-    // 1. Dàn ý (dùng lại nếu lần thử trước đã có). AI trả sai thì dùng dàn ý dự phòng, không hủy bài.
-    const saved = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirst()
+    // 1. Nghiên cứu web (dùng lại kết quả lần thử trước). Lỗi thì viết tiếp không có nghiên cứu.
+    const saved = await db.selectFrom('job_progress').select(['outline', 'research_review']).where('job_id', '=', jobId).executeTakeFirst()
+    let research = saved?.research_review as ResearchReview | null | undefined
+    if (!research && !saved?.outline) {
+      research = await researchStep(ctx, job, settings, renew)
+      const value = JSON.stringify(research)
+      await db.insertInto('job_progress').values({ job_id: jobId, research_review: value }).onDuplicateKeyUpdate({ research_review: value }).execute()
+    }
+    input.research = research?.status === 'found' ? research.sources : null
+
+    // 2. Dàn ý (dùng lại nếu lần thử trước đã có). AI trả sai thì dùng dàn ý dự phòng, không hủy bài.
     let progress = saved?.outline as StoredProgress | null | undefined
     if (!progress) {
       await renew('outline')
@@ -298,7 +319,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
     }
     const outline = progress.outline
 
-    // 2. Viết bài (dùng lại bản nháp nếu đã có).
+    // 3. Viết bài (dùng lại bản nháp nếu đã có).
     let article = await loadArticle(db, jobId)
     if (!article) {
       await renew('draft')
@@ -321,7 +342,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       await saveArticle(db, jobId, article, job.keyword, { internal_link_report: JSON.stringify({ candidates: candidates.length, used: [...new Set(used)] }) })
     }
 
-    // 3. Kiểm tra SEO, sửa tối đa 2 lượt các cảnh báo sửa được. Sửa lỗi thì giữ bản nháp, không hủy bài.
+    // 4. Kiểm tra SEO, sửa tối đa 2 lượt các cảnh báo sửa được. Sửa lỗi thì giữ bản nháp, không hủy bài.
     await renew('seo_check')
     const evaluate = (value: Article) => evaluateSeo(value, { keyword: job.keyword, locale: job.locale, siteUrl: site.domain, targetWords: job.target_words })
     let report: SeoReport = evaluate(article)
@@ -355,7 +376,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       seo_score: report.score, seo_report: JSON.stringify(report), seo_repair_status: repairStatus,
     })
 
-    // 4. Tạo ảnh sau khi bài đã viết xong, để bài lỗi không tốn tiền ảnh. Ảnh lỗi không làm hỏng bài.
+    // 5. Tạo ảnh sau khi bài đã viết xong, để bài lỗi không tốn tiền ảnh. Ảnh lỗi không làm hỏng bài.
     if (job.generate_images) await generateImages(ctx, job, renew, recordCall, controller.signal)
 
     return await finish()
@@ -369,6 +390,18 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
 }
 
 type Chat = (stage: 'outline' | 'draft' | 'seo_repair', target: Target, task: Task) => Promise<ChatResult>
+
+/** Bài tắt nghiên cứu, Cài đặt tắt nghiên cứu hoặc worker không đặt nơi tìm: ghi "disabled" để lần thử sau không tìm lại. */
+async function researchStep(ctx: WriterContext, job: Job, settings: RuntimeSettings, renew: (stage?: 'research') => Promise<void>): Promise<ResearchReview> {
+  if (!job.use_research || !settings.researchEnabled || !ctx.research) {
+    return { status: 'disabled', query: job.keyword, checkedAt: new Date().toISOString(), sources: [] }
+  }
+  await renew('research')
+  return researchTopic(job.keyword, {
+    locale: job.locale, timeoutMs: settings.researchTimeoutSeconds * 1000, maxResults: settings.researchMaxResults,
+    endpoint: ctx.research.endpoint, ...(ctx.research.policy ? { policy: ctx.research.policy } : {}), ...(ctx.resolve ? { resolve: ctx.resolve } : {}),
+  })
+}
 
 /**
  * Bản dịch: dịch bản gốc website đã duyệt trong một lần gọi AI. Giữ nguyên liên kết của bản gốc,
@@ -500,7 +533,8 @@ async function settleFailure(ctx: WriterContext, jobId: string, leaseToken: stri
   const job = await loadJob(ctx.db, jobId)
   if (job.status !== 'writing' || job.lease_token !== leaseToken) return 'lost'
   const now = new Date()
-  const retry = error.retryable && job.attempt_count < maxAttempts
+  const { writerMaxAttempts } = await runtimeSettings(ctx.db)
+  const retry = error.retryable && job.attempt_count < writerMaxAttempts
   const actualVnd = !retry && job.quota_mode === 'credits' ? await jobCostVnd(ctx.db, jobId) : null
   return withTransaction(ctx.db, async tx => {
     let query = tx.updateTable('jobs').set(retry ? {

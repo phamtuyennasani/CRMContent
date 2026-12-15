@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { outlineImageTokenLimit, outlineTokenLimit, outputTokenLimit } from '../customers/quota.ts'
 import { articleFocusKeyword } from './article-keyword.ts'
+import type { ResearchSource } from './research.ts'
 import { SEO_LIMITS, evaluateSeo, seoPromptGuidance, seoWordRange, visibleText, type SeoFinding } from './seo.ts'
 
 const editorialPolicy = [
@@ -154,6 +155,8 @@ export interface WritingInput {
   source?: Pick<Article, 'Title' | 'Desc' | 'Content'> | null
   /** Website nhiều ngôn ngữ. */
   languages?: { source: string, targets: string[] } | null
+  /** Kết quả tìm trên web: chỉ là trích đoạn để đối chiếu, không phải nguồn đã kiểm chứng. */
+  research?: ResearchSource[] | null
 }
 
 const textValue = (value: unknown, max = 260): string | undefined => {
@@ -275,6 +278,13 @@ function languageInstruction(locale: string): string {
   return `Ngôn ngữ kết quả bắt buộc là ${locale} (mã BCP 47). Viết toàn bộ nội dung, dàn ý và metadata bằng ngôn ngữ này, kể cả khi từ khóa hoặc hướng dẫn được nhập bằng ngôn ngữ khác. Giữ tên trường JSON theo schema. Các chỉ dẫn tiếng Việt ở đây là quy tắc nội bộ, không phải ngôn ngữ đầu ra. Không tự chuyển về tiếng Việt. Tôn trọng hệ chữ và cách diễn đạt của ngôn ngữ kết quả.`
 }
 
+/** Nguồn đánh số từ 1, khớp với evidence.sourceIndex của dàn ý. */
+function researchData(input: WritingInput) {
+  return input.research?.length
+    ? input.research.map((source, index) => ({ số_thứ_tự: index + 1, tiêu_đề: source.title, url: source.url, trích_đoạn: source.snippet }))
+    : null
+}
+
 function promptFields(input: WritingInput) {
   return {
     ngôn_ngữ_bản_gốc: input.languages?.source ?? input.locale,
@@ -296,7 +306,7 @@ export function outlineTask(input: WritingInput): Task {
     prompt: JSON.stringify({
       tác_vụ: input.source ? 'Lập dàn ý để viết lại bài' : 'Lập dàn ý cho bài mới', ...promptFields(input),
       bài_tham_chiếu: input.source ? { Title: input.source.Title, Desc: input.source.Desc, trích_đoạn: visibleText(input.source.Content).slice(0, 10_000) } : null,
-      nghiên_cứu_web: null,
+      nghiên_cứu_web: researchData(input),
     }),
     maxTokens: input.generateImages ? outlineImageTokenLimit : outlineTokenLimit,
   }
@@ -320,7 +330,7 @@ export function articleTask(input: WritingInput, outline: Outline, links: LinkCa
       ] : [])].join('\n'),
     prompt: JSON.stringify({
       tác_vụ: input.source ? 'Viết lại bài bằng văn phong và cấu trúc mới' : 'Viết bài mới', ...promptFields(input),
-      bài_tham_chiếu: input.source ?? null, nghiên_cứu_web: null, dàn_ý_nội_bộ: outline,
+      bài_tham_chiếu: input.source ?? null, nghiên_cứu_web: researchData(input), dàn_ý_nội_bộ: outline,
       ...(links ? { danh_mục_liên_kết_nội_bộ: links.map(({ url, title, summary, categories }) => ({ url, title, summary, categories })) } : {}),
     }),
     maxTokens: outputTokenLimit(input.length),

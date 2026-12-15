@@ -4,6 +4,7 @@ import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
 import { notFound, UserError } from '../errors.ts'
 import { cancelJob, type Actor } from '../jobs/create.ts'
 import { composeArticle } from '../jobs/manage.ts'
+import { runtimeSettings } from '../settings/runtime.ts'
 import { webhookTarget } from '../sites/sites.ts'
 import { sendWebhook, WebhookError, type DeliveryEvent, type WebhookAcknowledgement, type WebhookResult } from './webhook.ts'
 
@@ -40,17 +41,16 @@ export interface DeliverySettings {
   retryMinutes: number
   /** Số lần báo lỗi tối đa (article.failed), 1–20. */
   failedMaxAttempts: number
+  /** Thời gian chờ website phản hồi. */
+  timeoutMs: number
 }
 
 /** Đọc từ Cài đặt → Vận hành. Giá trị sai hoặc thiếu thì dùng mặc định. */
 export async function deliverySettings(db: Database | Tx): Promise<DeliverySettings> {
-  const row = await db.selectFrom('settings').select('settings').where('section', '=', 'runtime').executeTakeFirst()
-  const value = (row?.settings ?? {}) as Record<string, unknown>
-  const integer = (raw: unknown, min: number, max: number, fallback: number) =>
-    typeof raw === 'number' && Number.isInteger(raw) && raw >= min && raw <= max ? raw : fallback
+  const settings = await runtimeSettings(db)
   return {
-    retryMinutes: integer(value.webhookRetryMinutes, 1, 1440, defaultRetryMinutes),
-    failedMaxAttempts: integer(value.webhookFailedMaxAttempts, 1, 20, defaultFailedMaxAttempts),
+    retryMinutes: settings.webhookRetryMinutes, failedMaxAttempts: settings.webhookFailedMaxAttempts,
+    timeoutMs: settings.webhookTimeoutSeconds * 1000,
   }
 }
 
@@ -156,12 +156,13 @@ export async function runDelivery(ctx: DeliveryContext, claim: DeliveryClaim): P
   const body = await deliveryBody(db, ctx.publicUrl, delivery.event, job)
   if (body === null) return fail('article_missing', 'Không còn nội dung bài để gửi.', false)
 
+  const { timeoutMs } = await deliverySettings(db)
   let response: WebhookResult
   try {
     response = await (ctx.send ?? sendWebhook)({
       url: target.url, secret: target.secret, event: delivery.event, eventId: delivery.id, jobId: job.id,
       clientRequestId: job.client_request_id, body,
-    }, { policy: ctx.sitePolicy, ...(ctx.resolve ? { resolve: ctx.resolve } : {}) })
+    }, { policy: ctx.sitePolicy, timeoutMs, ...(ctx.resolve ? { resolve: ctx.resolve } : {}) })
   } catch (error) {
     if (error instanceof WebhookError) return fail(error.code, error.message, error.retryable)
     return fail('webhook_error', 'Lỗi không xác định khi gửi tới website.', true)

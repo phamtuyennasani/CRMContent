@@ -1,10 +1,18 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
 import type { Database } from '@crm/db'
 import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
+import { createAdmin } from '../src/accounts.ts'
+import { confirmPassword, login, readSession } from '../src/auth.ts'
+import { deleteOldData, runScheduledRetention } from '../src/settings/retention.ts'
+import { saveRetention } from '../src/settings/runtime.ts'
+import { resultsPage } from './research-fixture.ts'
 import { saveConnection } from '../src/ai/connections.ts'
 import { addPrice } from '../src/ai/pricing.ts'
 import { addModels, connectProvider, type AiContext } from '../src/ai/providers.ts'
@@ -340,5 +348,108 @@ describeDb('viết bài', () => {
     await job()
     expect(await claimJob(writer)).not.toBeNull()
     expect(await claimJob(writer)).toBeNull()
+  })
+
+  const promptOf = (stage: Stage) => {
+    const request = fake.requests.filter(item => item.path === '/chat/completions' && stageOf(item.body as ChatBody) === stage).at(-1)
+    return JSON.parse((request!.body as ChatBody).messages[1]!.content) as Record<string, unknown>
+  }
+  const setRuntime = (values: Record<string, unknown>) =>
+    db.insertInto('settings').values({ section: 'runtime', settings: JSON.stringify(values) }).onDuplicateKeyUpdate({ settings: JSON.stringify(values) }).execute()
+
+  it('nghiên cứu web: nguồn vào dàn ý và bài; lần thử sau dùng lại; tắt trong Cài đặt thì bỏ qua', async () => {
+    let searches = 0
+    const search = createServer((_request, response) => {
+      searches += 1
+      response.writeHead(200, { 'content-type': 'text/html' })
+      response.end(resultsPage)
+    })
+    await new Promise<void>(done => search.listen(0, '127.0.0.1', done))
+    try {
+      writer.research = { endpoint: `http://127.0.0.1:${(search.address() as AddressInfo).port}/html/`, policy: { allowPrivate: true } }
+      failStage = { stage: 'outline', status: 503, times: 1 }
+      const { jobId } = await createJob(db, admin, { siteId, keyword: 'đàn guitar', length: 1000, autoDeliver: false, key: { source: 'service' } }, undefined, { useResearch: true })
+      fake.requests.length = 0
+      expect(await runNext()).toBe('queued')
+      expect(await runNext(new Date(Date.now() + 60 * 60_000))).toBe('ready')
+      expect(searches).toBe(1)
+      const progress = await db.selectFrom('job_progress').select('research_review').where('job_id', '=', jobId).executeTakeFirstOrThrow()
+      expect(progress.research_review).toMatchObject({ status: 'found', query: 'đàn guitar', sources: [{ url: 'https://vi.wikipedia.org/wiki/%C4%90%C3%A0n_guitar' }, {}] })
+      for (const stage of ['outline', 'article'] as const) {
+        expect(promptOf(stage).nghiên_cứu_web).toMatchObject([{ số_thứ_tự: 1, url: 'https://vi.wikipedia.org/wiki/%C4%90%C3%A0n_guitar' }, { số_thứ_tự: 2 }])
+      }
+
+      // Tắt nghiên cứu trong Cài đặt: không tìm, prompt không có nghiên cứu.
+      await setRuntime({ researchEnabled: false })
+      const second = await createJob(db, admin, { siteId, keyword: 'dây đàn', length: 1000, autoDeliver: false, key: { source: 'service' } }, undefined, { useResearch: true })
+      expect(await runNext()).toBe('ready')
+      expect(searches).toBe(1)
+      expect((await db.selectFrom('job_progress').select('research_review').where('job_id', '=', second.jobId).executeTakeFirstOrThrow()).research_review)
+        .toMatchObject({ status: 'disabled' })
+      expect(promptOf('outline').nghiên_cứu_web).toBeNull()
+    } finally {
+      await new Promise(done => search.close(done))
+    }
+  })
+
+  it('số lần thử viết và thời gian chờ AI theo Cài đặt → Vận hành', async () => {
+    await setRuntime({ writerMaxAttempts: 1, outlineTimeoutSeconds: 45 })
+    failStage = { stage: 'article', status: 503, times: 10 }
+    const { jobId } = await job()
+    expect(await runNext()).toBe('failed')
+    expect(await row(jobId)).toMatchObject({ status: 'failed', attempt_count: 1 })
+    expect(await reservations(jobId)).toMatchObject([{ status: 'released' }])
+  })
+
+  it('lưu trữ dữ liệu: rút ngắn phải xác nhận; dọn theo lịch, giữ bài còn việc dở, không đụng hạn mức và chi phí', async () => {
+    await createAdmin(db, { username: 'quantri', email: 'quantri@example.test', password: 'mat-khau-quan-tri' })
+    const signed = await login({ db, mode: 'company', encryptionKey }, { username: 'quantri', password: 'mat-khau-quan-tri', remember: false, ip: '10.0.0.1' })
+    if (signed.kind !== 'session') throw new Error('Không mong đợi bước nhập mã')
+    const confirmed = await confirmPassword(db, (await readSession(db, 'company', signed.session.token))!, 'mat-khau-quan-tri')
+
+    const ids: string[] = []
+    for (let i = 0; i < 3; i++) {
+      ids.push((await job()).jobId)
+      expect(await runNext()).toBe('ready')
+    }
+    const [old, sending, recent] = ids as [string, string, string]
+    const now = new Date()
+    const longAgo = new Date(now.getTime() - 40 * 86_400_000)
+    await db.updateTable('jobs').set({ completed_at: longAgo }).where('id', 'in', [old, sending]).execute()
+    await db.insertInto('deliveries').values([
+      { id: randomUUID(), job_id: old, event: 'article.ready', status: 'delivered', attempt_count: 1, delivered_at: longAgo, updated_at: longAgo },
+      { id: randomUUID(), job_id: sending, event: 'article.ready', status: 'pending', next_attempt_at: now },
+      { id: randomUUID(), job_id: recent, event: 'article.ready', status: 'failed', attempt_count: 4, updated_at: longAgo },
+    ]).execute()
+    const usedBefore = await db.selectFrom('quota_reservations').select(['job_id', 'status']).orderBy('job_id').execute()
+    const callsBefore = await db.selectFrom('ai_calls').select('id').execute()
+
+    const policy = { articleRetentionDays: 30, deliveryRetentionDays: 30, cleanupIntervalMinutes: 60 }
+    await expect(saveRetention(db, 'company', confirmed, { revision: 0, values: policy }, now)).rejects.toMatchObject({
+      code: 'confirm_required', details: { articles: 2, deliveries: 2 },
+    })
+    const saved = await saveRetention(db, 'company', confirmed, { revision: 0, values: policy, confirmDeletion: true }, now)
+    expect(saved).toMatchObject({ revision: 1, retention: policy, retentionChangedAt: now })
+
+    // Lượt dọn đầu tiên chờ một chu kỳ, để kịp đổi lại nếu nhập nhầm.
+    expect(await runScheduledRetention(db, new Date(now.getTime() + 30 * 60_000))).toBeNull()
+    // Cài đặt đổi giữa chừng: lượt dọn dừng, không xóa theo thời gian lưu cũ.
+    expect(await deleteOldData(db, { articleRetentionDays: 10, deliveryRetentionDays: 10 }, now)).toEqual({ articles: 0, deliveries: 0 })
+
+    const due = new Date(now.getTime() + 61 * 60_000)
+    expect(await runScheduledRetention(db, due)).toEqual({ articles: 1, deliveries: 1 })
+    const left = await db.selectFrom('jobs').select('id').where('id', 'in', ids).execute()
+    expect(left.map(item => item.id).sort()).toEqual([sending, recent].sort())
+    expect(await db.selectFrom('deliveries').select(['job_id', 'status']).execute()).toEqual([{ job_id: sending, status: 'pending' }])
+    expect((await db.selectFrom('jobs').select('retention_checked_at').where('id', '=', sending).executeTakeFirstOrThrow()).retention_checked_at).not.toBeNull()
+    // Hạn mức đã dùng và chi phí AI còn nguyên.
+    expect(await db.selectFrom('quota_reservations').select(['job_id', 'status']).orderBy('job_id').execute()).toEqual(usedBefore)
+    expect(await db.selectFrom('ai_calls').select('id').execute()).toHaveLength(callsBefore.length)
+    expect(await db.selectFrom('ai_calls').select('id').where('job_id', '=', old).execute()).toEqual([])
+    // Lượt sau phải chờ thêm một chu kỳ.
+    expect(await runScheduledRetention(db, new Date(due.getTime() + 60_000))).toBeNull()
+
+    // Kéo dài thời gian lưu thì không cần xác nhận.
+    await expect(saveRetention(db, 'company', confirmed, { revision: 1, values: { ...policy, articleRetentionDays: 0 } }, now)).resolves.toMatchObject({ revision: 2 })
   })
 })

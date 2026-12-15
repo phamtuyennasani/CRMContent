@@ -5,6 +5,7 @@ import { createDatabase } from '@crm/db'
 import { migrate, pendingMigrations } from '@crm/db/migrate'
 import { AccountError, createAdmin, hasAdmin, parseNewAdmin } from './accounts.ts'
 import { EnvError, loadEnvFile, parseEnv } from './env.ts'
+import { clearSmtpSettings } from './settings/smtp.ts'
 import { applyMode, ensureEncryptionContext, SystemError } from './system.ts'
 
 const help = `Cách dùng: pnpm crm <lệnh>
@@ -14,6 +15,9 @@ const help = `Cách dùng: pnpm crm <lệnh>
   migrate       Chỉ chạy migration còn thiếu.
   create-admin  Tạo thêm một tài khoản quản trị.
   check         Kiểm tra cấu hình và database, không thay đổi gì.
+  smtp-off      Bỏ cấu hình email SMTP. Dùng khi máy chủ email hỏng và không ai
+                nhận được mã đăng nhập: đăng nhập lại chỉ cần mật khẩu, rồi lưu
+                lại SMTP ở Cài đặt → Email / SMTP để bật lại mã đăng nhập.
 `
 
 async function ask(question: string): Promise<string> {
@@ -102,6 +106,10 @@ async function main() {
       const mode = await db.selectFrom('system_meta').select('content').where('name', '=', 'crm_mode').executeTakeFirst()
       console.log(`Database: đủ bảng. ENCRYPTION_KEY: khớp. Chế độ trong database: ${mode?.content || 'chưa có'}, trong env: ${env.mode}.`)
       if (!await hasAdmin(db)) { console.log('Chưa có tài khoản quản trị. Chạy "pnpm crm setup".'); process.exitCode = 1 }
+    } else if (command === 'smtp-off') {
+      console.log(await clearSmtpSettings(db)
+        ? 'Đã bỏ cấu hình SMTP. Đăng nhập không còn hỏi mã qua email cho tới khi lưu lại SMTP trong Cài đặt.'
+        : 'Chưa có cấu hình SMTP, không có gì để bỏ.')
     } else {
       console.log(help)
       process.exitCode = 1

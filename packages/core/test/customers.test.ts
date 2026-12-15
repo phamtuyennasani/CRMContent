@@ -74,7 +74,11 @@ describeDb('khách hàng', () => {
     await expect(createCustomer(db, 'company', input({ name: 'Khác', login: { enabled: true, username: 'khac' } }))).rejects.toThrow(/Nhập mật khẩu/)
     expect(await db.selectFrom('customers').select('id').execute()).toHaveLength(1)
 
-    const attempt = (password = 'mat-khau-khach-hang', ip = '10.0.0.1') => login(db, 'company', { username: 'anphat', password, remember: false, ip })
+    const attempt = async (password = 'mat-khau-khach-hang', ip = '10.0.0.1') => {
+      const result = await login({ db, mode: 'company', encryptionKey: Buffer.alloc(32, 1) }, { username: 'anphat', password, remember: false, ip })
+      if (result.kind !== 'session') throw new Error('Không mong đợi bước nhập mã')
+      return result.session
+    }
     const session = await attempt()
     expect(await readSession(db, 'company', session.token)).toMatchObject({ role: 'customer', customerId: id })
 

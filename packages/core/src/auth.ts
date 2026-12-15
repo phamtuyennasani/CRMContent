@@ -1,8 +1,14 @@
-import { withTransaction, type Database } from '@crm/db'
+import { withTransaction, type Database, type Tx } from '@crm/db'
 import { digest, hashPassword, issueToken, tokenPattern, verifyPassword } from './crypto.ts'
 import { passwordSchema } from './accounts.ts'
+import { MailError, smtpMailer, type Mailer, type SmtpConfig } from './mail.ts'
 import { roleAllowed, type CrmMode, type Role } from './mode.ts'
+import {
+  challengeInfo, createOtp, deviceLabel, otpHash, otpLifetimeMs, otpMatches, otpMaxAttempts, otpPattern, otpResendMs,
+  trustedDeviceMaxAgeSeconds, type OtpChallengeInfo,
+} from './otp.ts'
 import { consume } from './rate-limit.ts'
+import { loadSmtp } from './settings/smtp.ts'
 
 export const sessionMaxAgeSeconds = 12 * 60 * 60
 export const rememberedMaxAgeSeconds = 30 * 24 * 60 * 60
@@ -12,7 +18,7 @@ export const rememberedIdleSeconds = 7 * 24 * 60 * 60
 const touchIntervalMs = 60_000
 
 export type AuthErrorCode = 'invalid_credentials' | 'too_many_attempts' | 'account_disabled' | 'account_not_allowed' | 'busy'
-  | 'wrong_password' | 'invalid_password' | 'same_password'
+  | 'wrong_password' | 'invalid_password' | 'same_password' | 'otp_invalid' | 'otp_expired' | 'otp_wait' | 'mail_unavailable'
 
 export class AuthError extends Error {
   override name = 'AuthError'
@@ -58,15 +64,57 @@ const comparisonHash = () => (dummyHash ??= hashPassword('not-a-real-password'))
 
 const invalidCredentials = () => new AuthError('invalid_credentials', 'Tên đăng nhập hoặc mật khẩu không đúng.')
 
+export interface AuthContext {
+  db: Database
+  mode: CrmMode
+  /** Băm mã OTP và đọc mật khẩu SMTP. */
+  encryptionKey: Buffer
+  /** Thay được trong test. */
+  mailer?: Mailer
+}
+
 export interface LoginInput {
   username: string
   password: string
   remember: boolean
   ip: string
   previousToken?: string | undefined
+  /** Cookie thiết bị tin cậy: có và còn hạn thì không hỏi OTP. */
+  deviceToken?: string | undefined
+  /** Đặt tên cho thiết bị tin cậy. */
+  userAgent?: string | undefined
 }
 
-export async function login(db: Database, mode: CrmMode, input: LoginInput, now = new Date()): Promise<NewSession> {
+/**
+ * Đăng nhập xong ngay, hoặc cần nhập mã gửi qua email. Mã chỉ được hỏi khi đã lưu SMTP,
+ * tài khoản có email đã xác minh và thiết bị chưa được tin cậy. Tài khoản chưa có email
+ * (ví dụ tài khoản khách mới cấp) vẫn đăng nhập bằng mật khẩu, rồi thêm email ở trang Tài khoản.
+ */
+export type LoginResult =
+  | { kind: 'session', session: NewSession }
+  | { kind: 'otp', challenge: OtpChallengeInfo }
+
+/** Cookie thiết bị tin cậy, tạo khi chọn "Không hỏi lại OTP trên thiết bị này trong 30 ngày". */
+export interface TrustedDeviceCookie {
+  token: string
+  maxAgeSeconds: number
+}
+
+/** Phiên nhập mã không còn dùng được: giao diện quay về bước mật khẩu. */
+const otpGone = (message = 'Mã không còn hiệu lực. Đăng nhập lại để nhận mã mới.') => new AuthError('otp_expired', message)
+const mailUnavailable = () => new AuthError('mail_unavailable', 'Hệ thống chưa gửi được email chứa mã. Vui lòng thử lại sau ít phút hoặc liên hệ quản trị viên.')
+
+async function smtpFor(ctx: AuthContext): Promise<SmtpConfig | null> {
+  try { return await loadSmtp(ctx.db, ctx.encryptionKey) } catch (error) {
+    if (error instanceof MailError) throw mailUnavailable()
+    throw error
+  }
+}
+
+const verifiedEmail = (user: { email: string | null, email_verified_at: Date | null }) => user.email_verified_at ? user.email : null
+
+export async function login(ctx: AuthContext, input: LoginInput, now = new Date()): Promise<LoginResult> {
+  const { db, mode } = ctx
   const username = input.username.trim().toLowerCase()
   if (!/^[\w.@-]{3,100}$/.test(username) || !input.password || input.password.length > 256) throw invalidCredentials()
 
@@ -81,7 +129,7 @@ export async function login(db: Database, mode: CrmMode, input: LoginInput, now 
   if (wait) throw new AuthError('too_many_attempts', 'Bạn đã thử quá nhiều lần. Vui lòng chờ rồi thử lại.', wait)
 
   const user = await db.selectFrom('users')
-    .select(['id', 'role', 'customer_id', 'password_hash', 'enabled', 'email_revision'])
+    .select(['id', 'role', 'customer_id', 'password_hash', 'enabled', 'email', 'email_verified_at', 'email_revision'])
     .where('username', '=', username).executeTakeFirst()
   const valid = await passwordWork(() => verifyPassword(input.password, user?.password_hash ?? '').then(async ok => {
     if (!user) await verifyPassword(input.password, await comparisonHash())
@@ -91,15 +139,153 @@ export async function login(db: Database, mode: CrmMode, input: LoginInput, now 
   if (!user.enabled) throw new AuthError('account_disabled', 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.')
   if (!roleAllowed(mode, user.role)) throw new AuthError('account_not_allowed', 'Tài khoản này không dùng được trên CRM hiện tại. Vui lòng liên hệ quản trị viên.')
 
-  return withTransaction(db, async tx => {
+  const email = verifiedEmail(user)
+  const smtp = email ? await smtpFor(ctx) : null
+  const credentialVersion = digest(user.password_hash)
+  const direct = await withTransaction(db, async tx => {
+    if (smtp && email) {
+      const device = input.deviceToken && tokenPattern.test(input.deviceToken)
+        ? await tx.updateTable('trusted_devices').set({ last_used_at: now })
+          .where('id', '=', digest(input.deviceToken)).where('user_id', '=', user.id).where('credential_version', '=', credentialVersion)
+          .where('email_revision', '=', user.email_revision).where('expires_at', '>', now).executeTakeFirst()
+        : undefined
+      if (!Number(device?.numUpdatedRows ?? 0)) return null
+    }
     if (input.previousToken && tokenPattern.test(input.previousToken)) {
       await tx.deleteFrom('sessions').where('id', '=', digest(input.previousToken)).execute()
     }
     return createSession(tx, { id: user.id, passwordHash: user.password_hash, emailRevision: user.email_revision }, input.remember, now)
   })
+  if (direct) return { kind: 'session', session: direct }
+
+  // Thiết bị mới: gửi mã 8 số tới email đã xác minh.
+  const sends = await consume(db, { action: 'otp-send', subject: user.id, max: 5, windowSeconds: 15 * 60 }, now)
+  if (sends) throw new AuthError('too_many_attempts', 'Đã gửi mã quá nhiều lần. Vui lòng chờ rồi đăng nhập lại.', sends)
+  const challengeId = issueToken()
+  const code = createOtp()
+  const expiresAt = new Date(now.getTime() + otpLifetimeMs)
+  await withTransaction(db, async tx => {
+    // Khóa tài khoản để hai lần đăng nhập cùng lúc không gửi hai mã.
+    await tx.selectFrom('users').select('id').where('id', '=', user.id).forUpdate().execute()
+    const recent = await tx.selectFrom('otp_challenges').select('last_sent_at').where('user_id', '=', user.id).where('purpose', '=', 'login')
+      .where('last_sent_at', '>', new Date(now.getTime() - otpResendMs)).orderBy('last_sent_at', 'desc').executeTakeFirst()
+    if (recent) {
+      const seconds = Math.max(1, Math.ceil((recent.last_sent_at.getTime() + otpResendMs - now.getTime()) / 1000))
+      throw new AuthError('otp_wait', 'Mã đăng nhập vừa được gửi tới email. Vui lòng chờ rồi đăng nhập lại để nhận mã mới.', seconds)
+    }
+    // Mỗi tài khoản chỉ có một mã đăng nhập còn dùng được.
+    await tx.deleteFrom('otp_challenges').where('user_id', '=', user.id).where('purpose', '=', 'login').execute()
+    await tx.insertInto('otp_challenges').values({
+      id: digest(challengeId), user_id: user.id, purpose: 'login', email: email!, code_hash: otpHash(ctx.encryptionKey, challengeId, 'login', code),
+      credential_version: credentialVersion, email_revision: user.email_revision,
+      session_id: input.previousToken && tokenPattern.test(input.previousToken) ? digest(input.previousToken) : null,
+      remember_me: input.remember ? 1 : 0, device_label: deviceLabel(input.userAgent), attempts: 0, send_revision: 0,
+      last_sent_at: now, expires_at: expiresAt,
+    }).execute()
+  })
+  try {
+    await (ctx.mailer ?? smtpMailer).sendOtp(smtp!, { to: email!, code, purpose: 'login' })
+  } catch (error) {
+    await db.deleteFrom('otp_challenges').where('id', '=', digest(challengeId)).execute()
+    if (error instanceof MailError) throw mailUnavailable()
+    throw error
+  }
+  return { kind: 'otp', challenge: challengeInfo(challengeId, email!, expiresAt, now, now) }
 }
 
-async function createSession(db: Pick<Database, 'insertInto'>, user: { id: string, passwordHash: string, emailRevision: number },
+export interface VerifyOtpInput {
+  challengeId: string
+  code: string
+  /** "Không hỏi lại OTP trên thiết bị này trong 30 ngày". */
+  trustDevice: boolean
+  ip: string
+}
+
+/** Bước 2 của đăng nhập: nhập mã. Sai quá 5 lần thì phải đăng nhập lại để nhận mã mới. */
+export async function verifyLoginOtp(ctx: AuthContext, input: VerifyOtpInput, now = new Date()): Promise<{ session: NewSession, device?: TrustedDeviceCookie }> {
+  const { db } = ctx
+  const code = input.code.replace(/\s+/g, '')
+  if (!tokenPattern.test(input.challengeId)) throw otpGone()
+  if (!otpPattern.test(code)) throw new AuthError('otp_invalid', 'Mã gồm 8 chữ số.')
+  const wait = await consume(db, { action: 'otp-verify-ip', subject: input.ip, max: 30, windowSeconds: 15 * 60 }, now)
+  if (wait) throw new AuthError('too_many_attempts', 'Bạn đã thử quá nhiều lần. Vui lòng chờ rồi thử lại.', wait)
+
+  const id = digest(input.challengeId)
+  const challenge = await db.selectFrom('otp_challenges').selectAll().where('id', '=', id).where('purpose', '=', 'login').executeTakeFirst()
+  if (!challenge) throw otpGone()
+  if (challenge.expires_at <= now) throw new AuthError('otp_expired', 'Mã đã hết hạn. Đăng nhập lại để nhận mã mới.')
+  const exhausted = () => new AuthError('too_many_attempts', 'Bạn đã nhập sai quá nhiều lần. Đăng nhập lại để nhận mã mới.')
+  if (challenge.attempts >= otpMaxAttempts) throw exhausted()
+  // Tăng số lần thử trước khi so mã, để các yêu cầu song song không thử quá giới hạn.
+  const counted = await db.updateTable('otp_challenges').set(eb => ({ attempts: eb('attempts', '+', 1) }))
+    .where('id', '=', id).where('attempts', '<', otpMaxAttempts).where('expires_at', '>', now).executeTakeFirst()
+  if (!Number(counted.numUpdatedRows)) throw exhausted()
+  if (!otpMatches(challenge.code_hash, otpHash(ctx.encryptionKey, input.challengeId, 'login', code))) {
+    const left = otpMaxAttempts - challenge.attempts - 1
+    throw left > 0 ? new AuthError('otp_invalid', `Mã không đúng. Còn ${left} lần thử.`) : exhausted()
+  }
+
+  return withTransaction(db, async tx => {
+    const user = await tx.selectFrom('users').select(['id', 'role', 'enabled', 'password_hash', 'email', 'email_verified_at', 'email_revision'])
+      .where('id', '=', challenge.user_id).forUpdate().executeTakeFirst()
+    if (!user || !user.enabled) throw new AuthError('account_disabled', 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.')
+    if (!roleAllowed(ctx.mode, user.role)) throw new AuthError('account_not_allowed', 'Tài khoản này không dùng được trên CRM hiện tại. Vui lòng liên hệ quản trị viên.')
+    if (digest(user.password_hash) !== challenge.credential_version || user.email_revision !== challenge.email_revision || verifiedEmail(user) !== challenge.email) {
+      throw otpGone('Mật khẩu hoặc email của tài khoản vừa thay đổi. Đăng nhập lại.')
+    }
+    const consumed = await tx.deleteFrom('otp_challenges').where('id', '=', id).where('send_revision', '=', challenge.send_revision).executeTakeFirst()
+    if (!Number(consumed.numDeletedRows)) throw otpGone()
+    if (challenge.session_id) await tx.deleteFrom('sessions').where('id', '=', challenge.session_id).execute()
+    let device: TrustedDeviceCookie | undefined
+    if (input.trustDevice) {
+      device = { token: issueToken(), maxAgeSeconds: trustedDeviceMaxAgeSeconds }
+      await tx.insertInto('trusted_devices').values({
+        id: digest(device.token), user_id: user.id, label: challenge.device_label ?? 'Thiết bị không rõ',
+        credential_version: challenge.credential_version, email_revision: user.email_revision,
+        last_used_at: now, expires_at: new Date(now.getTime() + trustedDeviceMaxAgeSeconds * 1000), created_at: now,
+      }).execute()
+    }
+    const session = await createSession(tx, { id: user.id, passwordHash: user.password_hash, emailRevision: user.email_revision }, challenge.remember_me === 1, now)
+    return { session, ...(device ? { device } : {}) }
+  })
+}
+
+/** "Gửi lại mã" sau 60 giây. Mã cũ hết hiệu lực, số lần thử và thời hạn tính lại từ đầu. */
+export async function resendLoginOtp(ctx: AuthContext, input: { challengeId: string }, now = new Date()): Promise<OtpChallengeInfo> {
+  const { db } = ctx
+  const gone = () => new AuthError('otp_expired', 'Phiên nhập mã đã hết. Đăng nhập lại để nhận mã mới.')
+  if (!tokenPattern.test(input.challengeId)) throw gone()
+  const id = digest(input.challengeId)
+  const challenge = await db.selectFrom('otp_challenges').selectAll().where('id', '=', id).where('purpose', '=', 'login').executeTakeFirst()
+  if (!challenge || challenge.expires_at <= now || challenge.attempts >= otpMaxAttempts) throw gone()
+  const cooldown = Math.ceil((challenge.last_sent_at.getTime() + otpResendMs - now.getTime()) / 1000)
+  if (cooldown > 0) throw new AuthError('otp_wait', 'Vui lòng chờ rồi bấm "Gửi lại mã".', cooldown)
+  const sends = await consume(db, { action: 'otp-send', subject: challenge.user_id, max: 5, windowSeconds: 15 * 60 }, now)
+  if (sends) throw new AuthError('too_many_attempts', 'Đã gửi mã quá nhiều lần. Vui lòng chờ rồi thử lại.', sends)
+  const user = await db.selectFrom('users').select(['enabled', 'password_hash', 'email', 'email_verified_at', 'email_revision'])
+    .where('id', '=', challenge.user_id).executeTakeFirst()
+  if (!user?.enabled || digest(user.password_hash) !== challenge.credential_version || user.email_revision !== challenge.email_revision || verifiedEmail(user) !== challenge.email) throw gone()
+  const smtp = await smtpFor(ctx)
+  if (!smtp) throw gone()
+
+  const code = createOtp()
+  const expiresAt = new Date(now.getTime() + otpLifetimeMs)
+  const updated = await db.updateTable('otp_challenges').set(eb => ({
+    code_hash: otpHash(ctx.encryptionKey, input.challengeId, 'login', code), attempts: 0, last_sent_at: now, expires_at: expiresAt,
+    send_revision: eb('send_revision', '+', 1),
+  })).where('id', '=', id).where('send_revision', '=', challenge.send_revision).executeTakeFirst()
+  if (!Number(updated.numUpdatedRows)) throw new AuthError('otp_wait', 'Mã vừa được gửi lại. Kiểm tra email.', Math.ceil(otpResendMs / 1000))
+  try {
+    await (ctx.mailer ?? smtpMailer).sendOtp(smtp, { to: challenge.email, code, purpose: 'login' })
+  } catch (error) {
+    await db.deleteFrom('otp_challenges').where('id', '=', id).execute()
+    if (error instanceof MailError) throw mailUnavailable()
+    throw error
+  }
+  return challengeInfo(input.challengeId, challenge.email, expiresAt, now, now)
+}
+
+export async function createSession(db: Pick<Database | Tx, 'insertInto'>, user: { id: string, passwordHash: string, emailRevision: number },
   remember: boolean, now: Date): Promise<NewSession> {
   const token = issueToken()
   const maxAge = remember ? rememberedMaxAgeSeconds : sessionMaxAgeSeconds
@@ -163,4 +349,28 @@ export async function changePassword(db: Database, session: SessionUser, current
     await tx.deleteFrom('sessions').where('user_id', '=', session.userId).execute()
     return createSession(tx, { id: session.userId, passwordHash, emailRevision: user.email_revision }, session.rememberMe, now)
   })
+}
+
+const confirmedMark: unique symbol = Symbol('password-confirmed')
+
+/**
+ * Bằng chứng vừa nhập lại mật khẩu ("Xác nhận bảo mật"). Hàm lưu cài đặt bắt buộc nhận giá trị này,
+ * nên không gọi được nếu chưa hỏi mật khẩu.
+ */
+export interface PasswordConfirmed {
+  readonly userId: string
+  readonly role: Role
+  readonly sessionId: string
+  readonly [confirmedMark]: true
+}
+
+/** Nhập sai thì báo ngay, giao diện giữ nguyên nội dung đang sửa. Tối đa 10 lần mỗi 15 phút. */
+export async function confirmPassword(db: Database, session: SessionUser, password: string, now = new Date()): Promise<PasswordConfirmed> {
+  if (!password || password.length > 256) throw new AuthError('wrong_password', 'Mật khẩu không đúng.')
+  const wait = await consume(db, { action: 'reauth', subject: session.userId, max: 10, windowSeconds: 15 * 60 }, now)
+  if (wait) throw new AuthError('too_many_attempts', 'Bạn đã nhập sai mật khẩu quá nhiều lần. Vui lòng chờ rồi thử lại.', wait)
+  const user = await db.selectFrom('users').select(['password_hash', 'enabled']).where('id', '=', session.userId).executeTakeFirst()
+  if (!user?.enabled) throw new AuthError('account_disabled', 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.')
+  if (!await passwordWork(() => verifyPassword(password, user.password_hash))) throw new AuthError('wrong_password', 'Mật khẩu không đúng.')
+  return { userId: session.userId, role: session.role, sessionId: session.sessionId, [confirmedMark]: true }
 }
