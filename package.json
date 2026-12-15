@@ -1,0 +1,28 @@
+{
+  "name": "crm-content",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @crm/app dev",
+    "build": "pnpm --filter @crm/app build",
+    "start": "pnpm --filter @crm/app start",
+    "worker": "node apps/worker/src/main.ts",
+    "crm": "node packages/core/src/cli.ts",
+    "db:types": "node scripts/db-types.ts",
+    "sandbox": "node scripts/sandbox.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @crm/app typecheck",
+    "test:db": "node scripts/test-db.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "kysely-codegen": "^0.20.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2",
+    "mysql2": "^3.26.7"
+  }
+}

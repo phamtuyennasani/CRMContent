@@ -1,0 +1,13 @@
+{
+  "name": "@crm/db",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./migrate": "./src/migrate.ts"
+  },
+  "dependencies": {
+    "kysely": "^0.29.9",
+    "mysql2": "^3.26.7"
+  }
+}

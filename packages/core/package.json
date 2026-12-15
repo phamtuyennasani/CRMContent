@@ -1,0 +1,13 @@
+{
+  "name": "@crm/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./mode": "./src/mode.ts"
+  },
+  "dependencies": {
+    "@crm/db": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

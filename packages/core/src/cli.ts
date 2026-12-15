@@ -1,0 +1,118 @@
+// Lệnh quản trị: pnpm crm <lệnh>
+import { resolve } from 'node:path'
+import { createInterface } from 'node:readline/promises'
+import { createDatabase } from '@crm/db'
+import { migrate, pendingMigrations } from '@crm/db/migrate'
+import { AccountError, createAdmin, hasAdmin, parseNewAdmin } from './accounts.ts'
+import { EnvError, loadEnvFile, parseEnv } from './env.ts'
+import { applyMode, ensureEncryptionContext, SystemError } from './system.ts'
+
+const help = `Cách dùng: pnpm crm <lệnh>
+
+  setup         Tạo bảng, ghi chế độ chạy, tạo tài khoản quản trị đầu tiên.
+                Chạy lại an toàn: chỉ làm phần còn thiếu.
+  migrate       Chỉ chạy migration còn thiếu.
+  create-admin  Tạo thêm một tài khoản quản trị.
+  check         Kiểm tra cấu hình và database, không thay đổi gì.
+`
+
+async function ask(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try { return (await rl.question(question)).trim() } finally { rl.close() }
+}
+
+/** Nhập mật khẩu không hiện ký tự trên màn hình. */
+async function askHidden(question: string): Promise<string> {
+  const { stdin, stdout } = process
+  if (!stdin.isTTY) throw new Error('Cần chạy trong terminal để nhập mật khẩu, hoặc đặt CRM_ADMIN_PASSWORD.')
+  stdout.write(question)
+  stdin.setRawMode(true)
+  stdin.resume()
+  stdin.setEncoding('utf8')
+  return new Promise((done, fail) => {
+    let value = ''
+    const onData = (chunk: string) => {
+      for (const char of chunk) {
+        if (char === '\r' || char === '\n') { finish(); done(value); return }
+        if (char === '\u0003') { finish(); fail(new Error('Đã hủy.')); return }
+        if (char === '\u007f' || char === '\b') value = value.slice(0, -1)
+        else if (char >= ' ') value += char
+      }
+    }
+    const finish = () => { stdin.off('data', onData); stdin.setRawMode(false); stdin.pause(); stdout.write('\n') }
+    stdin.on('data', onData)
+  })
+}
+
+async function adminFromInput() {
+  const env = process.env
+  if (env.CRM_ADMIN_USERNAME && env.CRM_ADMIN_EMAIL && env.CRM_ADMIN_PASSWORD) {
+    return parseNewAdmin({ username: env.CRM_ADMIN_USERNAME, email: env.CRM_ADMIN_EMAIL, password: env.CRM_ADMIN_PASSWORD })
+  }
+  if (!process.stdin.isTTY) throw new Error('Đặt CRM_ADMIN_USERNAME, CRM_ADMIN_EMAIL và CRM_ADMIN_PASSWORD, hoặc chạy lệnh trong terminal để nhập.')
+  console.log('Tạo tài khoản quản trị. Email dùng để nhận mã đăng nhập (OTP).')
+  for (;;) {
+    const username = await ask('Tên đăng nhập: ')
+    const email = await ask('Email: ')
+    const password = await askHidden('Mật khẩu (ít nhất 12 ký tự): ')
+    const again = await askHidden('Nhập lại mật khẩu: ')
+    if (password !== again) { console.log('Hai lần nhập mật khẩu không khớp. Thử lại.\n'); continue }
+    try { return parseNewAdmin({ username, email, password }) } catch (error) {
+      if (!(error instanceof AccountError)) throw error
+      console.log(`${error.message}\n`)
+    }
+  }
+}
+
+async function main() {
+  const command = process.argv[2]
+  if (!command || command === 'help' || command === '--help') { console.log(help); return }
+  loadEnvFile(resolve(import.meta.dirname, '..', '..', '..'))
+  const env = parseEnv()
+
+  if (command === 'migrate') {
+    const result = await migrate(env.databaseUrl)
+    console.log(result.applied.length ? `Đã chạy: ${result.applied.join(', ')}` : 'Database đã mới nhất.')
+    return
+  }
+
+  const db = createDatabase(env.databaseUrl, { connectionLimit: 2 })
+  try {
+    if (command === 'setup') {
+      const result = await migrate(env.databaseUrl)
+      console.log(result.applied.length ? `Đã tạo bảng: ${result.applied.join(', ')}` : 'Bảng đã có sẵn.')
+      await ensureEncryptionContext(db, env.encryptionKey, { initialize: true })
+      const change = await applyMode(db, env.mode)
+      console.log(change.previous === env.mode ? `Chế độ: ${env.mode}` : `Chế độ: ${change.previous ?? 'chưa có'} → ${env.mode}`)
+      if (await hasAdmin(db)) console.log('Đã có tài khoản quản trị.')
+      else {
+        const admin = await adminFromInput()
+        await createAdmin(db, admin)
+        console.log(`Đã tạo tài khoản quản trị "${admin.username}".`)
+      }
+      console.log('\nXong. Chạy "pnpm dev" để mở CRM và "pnpm worker" để chạy worker.')
+    } else if (command === 'create-admin') {
+      const admin = await adminFromInput()
+      await createAdmin(db, admin)
+      console.log(`Đã tạo tài khoản quản trị "${admin.username}".`)
+    } else if (command === 'check') {
+      const pending = await pendingMigrations(env.databaseUrl)
+      if (pending.length) { console.log(`Chưa chạy migration: ${pending.join(', ')}. Chạy "pnpm crm setup".`); process.exitCode = 1; return }
+      await ensureEncryptionContext(db, env.encryptionKey, { initialize: false })
+      const mode = await db.selectFrom('system_meta').select('content').where('name', '=', 'crm_mode').executeTakeFirst()
+      console.log(`Database: đủ bảng. ENCRYPTION_KEY: khớp. Chế độ trong database: ${mode?.content || 'chưa có'}, trong env: ${env.mode}.`)
+      if (!await hasAdmin(db)) { console.log('Chưa có tài khoản quản trị. Chạy "pnpm crm setup".'); process.exitCode = 1 }
+    } else {
+      console.log(help)
+      process.exitCode = 1
+    }
+  } finally {
+    await db.destroy()
+  }
+}
+
+main().catch((error: unknown) => {
+  const known = error instanceof EnvError || error instanceof SystemError || error instanceof AccountError || error?.constructor?.name === 'MigrationError'
+  console.error(known ? (error as Error).message : error)
+  process.exitCode = 1
+})
