@@ -1,0 +1,14 @@
+{
+  "name": "@crm/widget",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.ts"
+  },
+  "dependencies": {
+    "dompurify": "^3.4.18"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

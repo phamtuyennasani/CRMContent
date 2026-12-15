@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "pnpm --filter @crm/widget build && next dev",
+    "build": "pnpm --filter @crm/widget build && next build",
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit"
   },

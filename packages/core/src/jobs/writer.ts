@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { sql, withTransaction, type Database, type Tx } from '@crm/db'
 import { unseal } from '../crypto.ts'
@@ -10,10 +10,10 @@ import { MediaError, storeImage } from '../media/media.ts'
 import { selectLinkCandidates } from '../sites/catalog.ts'
 import { cleanArticle, InvalidArticle, linksOf, sameLinks } from '../writing/article.ts'
 import {
-  articleTask, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask,
+  articleTask, needsRomanizedSlug, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask, translationTask,
   type Article, type ImagePlan, type Outline, type Task, type WritingInput,
 } from '../writing/prompts.ts'
-import { evaluateSeo, type SeoFinding, type SeoReport } from '../writing/seo.ts'
+import { evaluateSeo, SEO_LIMITS, slugify, type SeoFinding, type SeoReport } from '../writing/seo.ts'
 import { ownProviderCode } from './create.ts'
 import { jobCostVnd } from './cost.ts'
 
@@ -235,8 +235,28 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       () => chatJson(target.connection, target.model, task, { policy: target.policy, ...(ctx.resolve ? { resolve: ctx.resolve } : {}), signal: controller.signal }),
       result => ({ finishReason: result.finishReason, outputCharacters: result.text.length, latencyMs: result.latencyMs }))
 
+  // 5. Hoàn tất: trừ hạn mức, tạo lệnh gửi webhook nếu bật tự gửi.
+  const finish = async (): Promise<{ outcome: RunOutcome }> => {
+    job = await loadJob(db, jobId)
+    const actualVnd = job.quota_mode === 'credits' ? await jobCostVnd(db, jobId) : null
+    const now = new Date()
+    await withTransaction(db, async tx => {
+      const done = await tx.updateTable('jobs').set({
+        status: 'ready', writing_stage: null, lease_token: null, lease_expires_at: null, completed_at: now,
+        connection_encrypted: null, image_connection_encrypted: null, error_code: null, error_message: null,
+      }).where('id', '=', jobId).where('lease_token', '=', leaseToken).where('status', '=', 'writing').executeTakeFirst()
+      if (!Number(done.numUpdatedRows)) throw new LeaseLost()
+      if (job.quota_mode === 'articles') await finishArticleQuota(tx, jobId, 'used')
+      if (job.quota_mode === 'credits') await settleCredits(tx, jobId, actualVnd)
+      if (job.auto_deliver) await queueDelivery(tx, job, 'article.ready', now)
+      await emit(tx, job.customer_id, 'job', jobId)
+    })
+    return { outcome: 'ready' }
+  }
+
   try {
-    const inputs = await db.selectFrom('job_inputs').select(['instructions', 'exclude_content_ids']).where('job_id', '=', jobId).executeTakeFirst()
+    const inputs = await db.selectFrom('job_inputs').select(['instructions', 'exclude_content_ids', 'languages', 'translation_source']).where('job_id', '=', jobId).executeTakeFirst()
+    const translationSource = inputs?.translation_source as Record<string, unknown> | null | undefined
     const site = await db.selectFrom('sites').select(['id', 'domain', 'catalog_synced_at']).where('id', '=', job.site_id).executeTakeFirstOrThrow()
     const source = job.source_job_id
       ? await db.selectFrom('articles').select(['title', 'summary', 'content']).where('job_id', '=', job.source_job_id).executeTakeFirst()
@@ -246,6 +266,11 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       keyword: job.keyword, tone: job.tone, style: job.style, length: job.target_words, instructions: inputs?.instructions ?? null,
       locale: job.locale, siteDomain: site.domain, generateImages: Boolean(job.generate_images),
       source: source ? { Title: source.title, Desc: source.summary, Content: source.content } : null,
+      languages: (inputs?.languages as WritingInput['languages']) ?? null,
+    }
+    if (translationSource) {
+      await translate(ctx, job, input, translationSource, text, chat, renew)
+      return await finish()
     }
 
     // 1. Dàn ý (dùng lại nếu lần thử trước đã có). AI trả sai thì dùng dàn ý dự phòng, không hủy bài.
@@ -333,22 +358,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
     // 4. Tạo ảnh sau khi bài đã viết xong, để bài lỗi không tốn tiền ảnh. Ảnh lỗi không làm hỏng bài.
     if (job.generate_images) await generateImages(ctx, job, renew, recordCall, controller.signal)
 
-    // 5. Hoàn tất: trừ hạn mức, tạo lệnh gửi webhook nếu bật tự gửi.
-    job = await loadJob(db, jobId)
-    const actualVnd = job.quota_mode === 'credits' ? await jobCostVnd(db, jobId) : null
-    const now = new Date()
-    await withTransaction(db, async tx => {
-      const done = await tx.updateTable('jobs').set({
-        status: 'ready', writing_stage: null, lease_token: null, lease_expires_at: null, completed_at: now,
-        connection_encrypted: null, image_connection_encrypted: null, error_code: null, error_message: null,
-      }).where('id', '=', jobId).where('lease_token', '=', leaseToken).where('status', '=', 'writing').executeTakeFirst()
-      if (!Number(done.numUpdatedRows)) throw new LeaseLost()
-      if (job.quota_mode === 'articles') await finishArticleQuota(tx, jobId, 'used')
-      if (job.quota_mode === 'credits') await settleCredits(tx, jobId, actualVnd)
-      if (job.auto_deliver) await queueDelivery(tx, job, 'article.ready', now)
-      await emit(tx, job.customer_id, 'job', jobId)
-    })
-    return { outcome: 'ready' }
+    return await finish()
   } catch (error) {
     if (error instanceof LeaseLost || controller.signal.reason instanceof LeaseLost) return { outcome: 'lost' }
     const outcome = await settleFailure(ctx, jobId, leaseToken, classify(error))
@@ -356,6 +366,40 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
   } finally {
     clearInterval(heartbeat)
   }
+}
+
+type Chat = (stage: 'outline' | 'draft' | 'seo_repair', target: Target, task: Task) => Promise<ChatResult>
+
+/**
+ * Bản dịch: dịch bản gốc website đã duyệt trong một lần gọi AI. Giữ nguyên liên kết của bản gốc,
+ * không lập dàn ý, không sửa SEO tự động (chỉ chấm điểm).
+ */
+async function translate(ctx: WriterContext, job: Job, input: WritingInput, source: Record<string, unknown>, text: Target, chat: Chat,
+  renew: (stage?: NonNullable<Job['writing_stage']>) => Promise<void>) {
+  const { db } = ctx
+  if (await loadArticle(db, job.id)) return
+  await renew('draft')
+  const result = await chat('draft', text, translationTask(input, source))
+  if (result.finishReason === 'length') {
+    throw new WriteError('ai_truncated', 'AI dùng hết giới hạn token đầu ra trước khi dịch xong bài.', true)
+  }
+  let parsed: unknown
+  try { parsed = parseGeneratedJson(result.text) } catch {
+    throw new WriteError('ai_invalid_json', 'AI trả JSON không hợp lệ hoặc chưa đóng đủ cấu trúc.', true)
+  }
+  const raw = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>
+  const focus = typeof raw.FocusKeyword === 'string' && raw.FocusKeyword.trim() ? raw.FocusKeyword.trim().slice(0, 500) : null
+  if (!focus) throw new InvalidArticle('AI trả trường thiếu hoặc không hợp lệ: FocusKeyword.', ['FocusKeyword'])
+  const { FocusKeyword: _focus, ...fields } = raw
+  // Tiếng không dùng chữ Latin: slug phải là chữ Latin; thiếu thì lấy từ tiêu đề hoặc tạo mã ngắn.
+  if (needsRomanizedSlug(input.locale)) {
+    const latin = (value: unknown) => typeof value === 'string' && !/[/?#%]/.test(value) ? slugify(value).slice(0, SEO_LIMITS.slugMax).replace(/-$/, '') : ''
+    const candidate = [fields.Slug, fields.Title, source.Title].map(latin).find(value => /^[a-z0-9-]+$/.test(value) && value)
+    fields.Slug = candidate ?? `article-${createHash('sha256').update(JSON.stringify([source.Title, source.Content])).digest('hex').slice(0, 12)}`
+  }
+  const article = cleanArticle(fields, { allowedLinks: new Set(linksOf(String(source.Content ?? ''))) })
+  const report = evaluateSeo(article, { keyword: focus, locale: input.locale, siteUrl: input.siteDomain, targetWords: input.length })
+  await saveArticle(db, job.id, article, focus, { seo_score: report.score, seo_report: JSON.stringify(report), seo_repair_status: 'skipped' })
 }
 
 async function queueDelivery(tx: Tx, job: Pick<Job, 'id' | 'customer_id' | 'publish_at'>, event: 'article.ready' | 'article.failed', now: Date) {

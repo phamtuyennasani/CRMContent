@@ -211,7 +211,7 @@ export async function rewriteJob(db: Database, actor: Actor, jobId: string, inpu
     scheduleAt: input.scheduleAt ?? null, autoDeliver: input.autoDeliver,
     key: input.key ?? (job.key_mode === 'own' ? { source: 'own' } : { source: 'service', model: job.model_code }),
     generateImages: input.generateImages ?? Boolean(job.generate_images), ...(input.imageModel ? { imageModel: input.imageModel } : {}),
-  }, now, job.status === 'ready' ? { groupId: job.group_id, sourceJobId: job.id } : { groupId: job.group_id, retryOfJobId: job.id })
+  }, now, { link: job.status === 'ready' ? { groupId: job.group_id, sourceJobId: job.id } : { groupId: job.group_id, retryOfJobId: job.id } })
 }
 
 /** Xóa bài đã kết thúc. Lượt hoặc Credit đã trừ không được hoàn. File ảnh đã gửi đi không bị xóa. */

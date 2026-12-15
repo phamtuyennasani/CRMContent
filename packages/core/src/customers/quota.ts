@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { sql, withTransaction, type Database, type Tx } from '@crm/db'
 import { divRound, formatDecimal, parseDecimal } from '../ai/decimal.ts'
-import { currentPrice, priceCost } from '../ai/pricing.ts'
+import { currentPrice, priceCost, type PriceVersion } from '../ai/pricing.ts'
 import { notFound, requireCompany, UserError } from '../errors.ts'
 import type { CrmMode } from '../mode.ts'
 import { dateValue, dayOf, periodsOf } from './period.ts'
@@ -230,32 +230,64 @@ export const imagesPerArticle = 3
 export async function creditHold(db: Database | Tx, input: {
   creditValueVnd: number, maxLength: number | null, words: number, textModel: string, imageModel?: string | null, at?: Date,
 }): Promise<CreditHold> {
-  const at = input.at ?? new Date()
-  const text = await currentPrice(db as Database, input.textModel, at)
+  const prices = await creditPrices(db, input.textModel, input.imageModel ?? null, input.at ?? new Date())
+  return { amount: fromCents(holdCredits(prices, input.creditValueVnd, lengthTier(input.words, input.maxLength)) * 100), usdToVnd: prices.text.usdToVnd }
+}
+
+interface CreditPrices { text: PriceVersion, image: PriceVersion | null }
+
+async function creditPrices(db: Database | Tx, textModel: string, imageModel: string | null, at: Date): Promise<CreditPrices> {
+  const text = await currentPrice(db as Database, textModel, at)
   if (!text || text.mode === 'image') {
-    throw new UserError('not_allowed', `Model "${input.textModel}" chưa có giá nên không dùng được với gói Credit. Chọn model khác hoặc dùng key riêng.`)
+    throw new UserError('not_allowed', `Model "${textModel}" chưa có giá nên không dùng được với gói Credit. Chọn model khác hoặc dùng key riêng.`, 'credit_price_unavailable')
   }
-  const words = lengthTier(input.words, input.maxLength)
+  let image: PriceVersion | null = null
+  if (imageModel) {
+    image = await currentPrice(db as Database, imageModel, at)
+    if (!image || image.mode !== 'image') {
+      throw new UserError('not_allowed', `Model ảnh "${imageModel}" chưa có giá nên không tạo ảnh được với gói Credit.`, 'credit_price_unavailable')
+    }
+  }
+  return { text, image }
+}
+
+/** Số Credit nguyên giữ trước cho một bài ở bậc độ dài đã làm tròn. */
+function holdCredits(prices: CreditPrices, creditValueVnd: number, words: number): number {
   const output = outputTokenLimit(words)
   const prompt = 20 * 1024
-  const outline = input.imageModel ? outlineImageTokenLimit : outlineTokenLimit
+  const outline = prices.image ? outlineImageTokenLimit : outlineTokenLimit
   const calls = [
     { input: prompt, output: outline },
     { input: prompt + 4 * outline, output },
     ...Array.from({ length: seoPasses }, () => ({ input: prompt + 4 * output, output })),
   ]
   let vnd = 0n
-  for (const usage of calls) vnd += parseDecimal(priceCost(text, usage).vndExact, 12, 20)!
-  if (input.imageModel) {
-    const image = await currentPrice(db as Database, input.imageModel, at)
-    if (!image || image.mode !== 'image') {
-      throw new UserError('not_allowed', `Model ảnh "${input.imageModel}" chưa có giá nên không tạo ảnh được với gói Credit.`)
-    }
-    vnd += parseDecimal(priceCost(image, { images: imagesPerArticle }).vndExact, 12, 20)!
-  }
-  const value = BigInt(input.creditValueVnd) * 10n ** 12n
+  for (const usage of calls) vnd += parseDecimal(priceCost(prices.text, usage).vndExact, 12, 20)!
+  if (prices.image) vnd += parseDecimal(priceCost(prices.image, { images: imagesPerArticle }).vndExact, 12, 20)!
+  const value = BigInt(creditValueVnd) * 10n ** 12n
   const credits = (vnd + value - 1n) / value
-  return { amount: fromCents(Number(credits > 0n ? credits : 1n) * 100), usdToVnd: text.usdToVnd }
+  return Number(credits > 0n ? credits : 1n)
+}
+
+export interface CreditQuote {
+  /** Mức giữ cho bài 1.200 từ (như bản cũ). */
+  credit_hold: number
+  /** Mức giữ theo từng bậc 100 từ, để biểu mẫu hiện đúng theo độ dài đã chọn. */
+  credit_holds: { through: number, amount: number }[]
+}
+
+/** Bảng mức giữ Credit cho một model, chỉ đọc giá một lần. null khi model chưa có giá. */
+export async function creditQuote(db: Database | Tx, input: { creditValueVnd: number, maxLength: number | null, textModel: string, at?: Date }): Promise<CreditQuote | null> {
+  let prices: CreditPrices
+  try { prices = await creditPrices(db, input.textModel, null, input.at ?? new Date()) } catch (error) {
+    if (error instanceof UserError) return null
+    throw error
+  }
+  const max = Math.min(input.maxLength ?? articleLength.max, articleLength.max)
+  const tiers: { through: number, amount: number }[] = []
+  for (let words = articleLength.min; words < max; words += 100) tiers.push({ through: words, amount: holdCredits(prices, input.creditValueVnd, words) })
+  tiers.push({ through: max, amount: holdCredits(prices, input.creditValueVnd, max) })
+  return { credit_hold: holdCredits(prices, input.creditValueVnd, lengthTier(1200, input.maxLength)), credit_holds: tiers }
 }
 
 export interface PeriodBalance {

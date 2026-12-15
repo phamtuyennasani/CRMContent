@@ -15,7 +15,7 @@
     "db:types": "node scripts/db-types.ts",
     "sandbox": "node scripts/sandbox.ts",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @crm/app typecheck",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/widget/tsconfig.json --noEmit && pnpm --filter @crm/app typecheck",
     "test:db": "node scripts/test-db.ts"
   },
   "devDependencies": {

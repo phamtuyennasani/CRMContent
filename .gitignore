@@ -10,3 +10,4 @@ coverage/
 /media/
 next-env.d.ts
 .claude/settings.local.json
+apps/crm/public/widget/

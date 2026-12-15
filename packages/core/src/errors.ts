@@ -3,9 +3,14 @@ export class UserError extends Error {
   override name = 'UserError'
   readonly code: 'invalid_input' | 'not_found' | 'conflict' | 'in_use' | 'confirm_required' | 'not_available' | 'too_many_attempts'
     | 'quota_exhausted' | 'not_allowed'
-  constructor(code: UserError['code'], message: string) {
+  /** Mã lỗi giữ nguyên của API /v1 cũ (ví dụ model_not_allowed), để website đang dùng vẫn nhận đúng. */
+  readonly apiCode: string | undefined
+  readonly details: unknown
+  constructor(code: UserError['code'], message: string, apiCode?: string, details?: unknown) {
     super(message)
     this.code = code
+    this.apiCode = apiCode
+    this.details = details
   }
 }
 

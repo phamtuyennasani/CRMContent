@@ -7,17 +7,19 @@ import { notFound, UserError } from '../errors.ts'
 import type { CrmMode, Role } from '../mode.ts'
 import { articleLength, planActive, planOf, type Plan } from '../customers/plan.ts'
 import { creditHold, releaseQuota, reserveQuota, settleCredits, type CreditHold } from '../customers/quota.ts'
+import { languageTag, type LanguageConfig, type TranslationSource } from '../writing/languages.ts'
 import { jobCostVnd } from './cost.ts'
 
 /**
  * Tạo bài: "Viết ngay" hoặc "Lên lịch", tùy chọn tự gửi về website, chọn key (của hệ thống hoặc key riêng),
  * tùy chọn tạo ảnh. Giữ hạn mức trong cùng transaction với bài.
+ * API /v1 và widget dùng chung hàm này với các tùy chọn trong CreateOptions.
  */
 
 export interface Actor {
   mode: CrmMode
   role: Role
-  /** Khách hàng đang đăng nhập; null với quản trị. */
+  /** Khách hàng đang đăng nhập; null với quản trị (và với website gọi API). */
   customerId: string | null
 }
 
@@ -50,6 +52,39 @@ export interface CreatedJob {
   replayed: boolean
 }
 
+/** Bài viết lại hoặc thử lại nằm chung nhóm với bài gốc. */
+export interface JobLink {
+  groupId: string
+  sourceJobId?: string
+  retryOfJobId?: string
+}
+
+/** Tùy chọn của API /v1 và widget. CRM chỉ dùng link. */
+export interface CreateOptions {
+  link?: JobLink
+  /** Kết nối AI đã mã hóa: key riêng website gửi kèm yêu cầu, hoặc key CRM cho widget dùng. */
+  ownConnection?: { sealed: string, model: string }
+  /** Dấu vân tay yêu cầu, để so khi gửi lại cùng Idempotency-Key. Bỏ trống: tự tính. */
+  requestHash?: string
+  /** Ghi PublishAt khi tự gửi bài lên lịch. Mặc định có; API /v1 không ghi (website tự quyết lịch đăng). */
+  publishAt?: boolean
+  widgetOrigin?: string
+  excludeContentIds?: string[]
+  /** Website nhiều ngôn ngữ: bản gốc, bản dịch và mã bài của website. */
+  language?: {
+    languages: LanguageConfig | null
+    translationSource: TranslationSource | null
+    translationOfJobId: string | null
+    articleRef: string | null
+  }
+  /** Website yêu cầu từ chối nếu gói hoặc mức giữ Credit đã đổi so với lúc mở biểu mẫu. */
+  expectedQuota?: { mode: 'articles' } | { mode: 'credits', creditValueVnd: number, creditHold: number }
+  /** Website yêu cầu nghiên cứu web (chưa hỗ trợ; chỉ lưu lại để trả đúng như yêu cầu). */
+  useResearch?: boolean
+  /** Chạy trong transaction trước khi ghi: khóa website, nhận chữ ký dùng một lần. */
+  guard?: (tx: Tx) => Promise<void>
+}
+
 /** Khách hàng tự hẹn giờ: viết sớm 15 phút để giao đúng giờ hẹn. Quản trị và API: đến giờ mới viết. */
 export const customerLeadMs = 15 * 60_000
 /** Mỗi khách tối đa 100 bài đang chờ hoặc đang viết. */
@@ -58,13 +93,16 @@ export const maxPendingJobs = 100
 export const ownProviderCode = 'own'
 
 const fields = z.object({
-  keyword: z.string().trim().min(2, 'Nhập từ khóa chính.').max(500, 'Từ khóa tối đa 500 ký tự.'),
+  keyword: z.string().trim().min(1, 'Nhập từ khóa chính.').max(500, 'Từ khóa tối đa 500 ký tự.'),
   tone: z.string().trim().max(240, 'Giọng văn tối đa 240 ký tự.').optional().transform(value => value || 'Thân thiện, chuyên nghiệp'),
   style: z.string().trim().max(500, 'Phong cách tối đa 500 ký tự.').optional().transform(value => value || 'Bài viết chuẩn SEO, dễ đọc'),
   length: z.number().int('Độ dài phải là số nguyên.').min(articleLength.min, `Độ dài từ ${articleLength.min} từ.`).max(articleLength.max, `Độ dài tối đa ${articleLength.max.toLocaleString('vi-VN')} từ.`),
-  instructions: z.string().trim().max(4000, 'Yêu cầu bổ sung tối đa 4.000 ký tự.').nullish().transform(value => value || null),
-  locale: z.string().trim().regex(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/, 'Mã ngôn ngữ không hợp lệ.').optional().transform(value => value || 'vi'),
-  clientRequestId: z.string().trim().regex(/^[\x21-\x7e]{8,160}$/, 'Idempotency-Key dài 8–160 ký tự.').optional(),
+  instructions: z.string().trim().max(8000, 'Yêu cầu bổ sung tối đa 8.000 ký tự.').nullish().transform(value => value || null),
+  locale: z.string().optional().transform((value, ctx) => {
+    if (!value) return 'vi'
+    try { return languageTag(value) } catch (error) { ctx.addIssue({ code: 'custom', message: (error as Error).message }); return z.NEVER }
+  }),
+  clientRequestId: z.string().trim().regex(/^[\x21-\x7e]{1,160}$/, 'Idempotency-Key dài tối đa 160 ký tự.').optional(),
 })
 
 interface Resolved {
@@ -77,10 +115,15 @@ interface Resolved {
   credit: CreditHold | undefined
 }
 
-async function resolveKeys(db: Database, actor: Actor, customerId: string, input: CreateJobInput, words: number, when: Date): Promise<Resolved> {
+async function resolveKeys(db: Database, actor: Actor, customerId: string, input: CreateJobInput, words: number, when: Date, options: CreateOptions): Promise<Resolved> {
   const customer = await db.selectFrom('customers').selectAll().where('id', '=', customerId).executeTakeFirstOrThrow()
   const models = (await db.selectFrom('customer_models').select('model_code').where('customer_id', '=', customerId).execute()).map(row => row.model_code)
   const plan: Plan = planOf(customer, models)
+
+  if (options.ownConnection) {
+    if (input.generateImages) throw new UserError('not_available', 'Tạo ảnh chưa hỗ trợ key do website gửi kèm.', 'images_not_available')
+    return { keyMode: 'own', quotaMode: null, providerCode: ownProviderCode, modelCode: options.ownConnection.model, connection: options.ownConnection.sealed, image: null, credit: undefined }
+  }
 
   if (input.key.source === 'own') {
     if (actor.mode !== 'company') throw new UserError('not_available', 'Key riêng chỉ có ở chế độ công ty.')
@@ -88,43 +131,48 @@ async function resolveKeys(db: Database, actor: Actor, customerId: string, input
       .where('customer_id', '=', customerId).where('purpose', '=', 'text')
     query = input.key.connectionId ? query.where('id', '=', input.key.connectionId) : query.where('is_default', '=', 1)
     const connection = await query.executeTakeFirst()
-    if (!connection) throw new UserError('not_available', 'Khách hàng chưa có API key riêng để viết bài. Thêm key ở "Gói & API key".')
+    if (!connection) throw new UserError('not_available', 'Khách hàng chưa có API key riêng để viết bài. Thêm key ở "Gói & API key".', 'key_required')
     let image: Resolved['image'] = null
     if (input.generateImages) {
       // Bài viết bằng key riêng thì ảnh cũng dùng key riêng, không trộn với key của công ty.
       const own = await db.selectFrom('customer_ai_connections').select(['model', 'connection_encrypted'])
         .where('customer_id', '=', customerId).where('purpose', '=', 'image').where('is_default', '=', 1).executeTakeFirst()
-      if (!own) throw new UserError('not_available', 'Chưa có API key tạo ảnh riêng. Thêm key tạo ảnh hoặc bỏ chọn "Tạo ảnh".')
+      if (!own) throw new UserError('not_available', 'Chưa có API key tạo ảnh riêng. Thêm key tạo ảnh hoặc bỏ chọn "Tạo ảnh".', 'images_not_available')
       image = { providerCode: ownProviderCode, modelCode: own.model, connection: own.connection_encrypted }
     }
     return { keyMode: 'own', quotaMode: null, providerCode: ownProviderCode, modelCode: connection.model, connection: connection.connection_encrypted, image, credit: undefined }
   }
 
-  if (plan.kind === 'own') throw new UserError('not_allowed', 'Gói của khách chỉ dùng API key riêng. Chọn key riêng hoặc đổi gói.')
-  if (!planActive(plan, when)) throw new UserError('not_allowed', 'Ngày viết nằm ngoài thời hạn gói.')
+  if (plan.kind === 'own') throw new UserError('not_allowed', 'Gói của khách chỉ dùng API key riêng. Chọn key riêng hoặc đổi gói.', 'service_not_allowed')
+  if (!planActive(plan, when)) throw new UserError('not_allowed', 'Ngày viết nằm ngoài thời hạn gói.', 'package_inactive')
   if (plan.maxLength !== null && words > plan.maxLength) {
-    throw new UserError('not_allowed', `Gói hiện tại cho phép tối đa ${plan.maxLength.toLocaleString('vi-VN')} từ mỗi bài.`)
+    throw new UserError('not_allowed', `Gói hiện tại cho phép tối đa ${plan.maxLength.toLocaleString('vi-VN')} từ mỗi bài.`, 'length_limit', { max_length: plan.maxLength })
   }
   const text = await availableModels(db, 'text')
-  if (!text.length) throw new UserError('not_available', 'Chưa có model viết bài nào đang bật. Thêm nhà cung cấp API và chọn model trước.')
+  if (!text.length) throw new UserError('not_available', 'Chưa có model viết bài nào đang bật. Thêm nhà cung cấp API và chọn model trước.', 'model_unavailable')
   const wanted = input.key.model
   const model = wanted ? text.find(item => item.code === wanted) : text.find(item => item.isDefault) ?? text[0]
-  if (!model) throw new UserError('not_available', 'Model này không tồn tại hoặc đang tắt.')
-  if (plan.kind === 'articles' && !plan.models.includes(model.code)) throw new UserError('not_allowed', 'Gói hiện tại chưa được dùng model này.')
+  if (!model) throw new UserError('not_available', 'Model này không tồn tại hoặc đang tắt.', 'model_unavailable', { model: wanted })
+  if (plan.kind === 'articles' && !plan.models.includes(model.code)) throw new UserError('not_allowed', 'Gói hiện tại chưa được dùng model này.', 'model_not_allowed')
 
   let image: Resolved['image'] = null
   if (input.generateImages) {
-    if (actor.mode === 'company' && !customer.allow_images) throw new UserError('not_allowed', 'Khách hàng chưa được phép tạo ảnh.')
+    if (actor.mode === 'company' && !customer.allow_images) throw new UserError('not_allowed', 'Khách hàng chưa được phép tạo ảnh.', 'images_not_allowed')
     const images = await availableModels(db, 'image')
-    if (!images.length) throw new UserError('not_available', 'Chưa cài model tạo ảnh.')
+    if (!images.length) throw new UserError('not_available', 'Chưa cài model tạo ảnh.', 'images_not_available')
     const picked = input.imageModel ? images.find(item => item.code === input.imageModel) : images.find(item => item.isDefault) ?? images[0]
-    if (!picked) throw new UserError('not_available', 'Model ảnh này không tồn tại hoặc đang tắt.')
+    if (!picked) throw new UserError('not_available', 'Model ảnh này không tồn tại hoặc đang tắt.', 'model_unavailable', { model: input.imageModel })
     image = { providerCode: picked.providerCode, modelCode: picked.code, connection: null }
   }
 
   const credit = plan.kind === 'credits'
     ? await creditHold(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, words, textModel: model.code, imageModel: image?.modelCode ?? null, at: when })
     : undefined
+  const expected = options.expectedQuota
+  if (expected && (expected.mode !== plan.kind
+    || (expected.mode === 'credits' && plan.kind === 'credits' && (expected.creditValueVnd !== plan.creditValueVnd || expected.creditHold !== Number(credit?.amount))))) {
+    throw new UserError('conflict', 'Gói viết bài hoặc mức tạm giữ đã thay đổi. Mở lại biểu mẫu để xác nhận.', 'quota_changed')
+  }
   return { keyMode: 'service', quotaMode: plan.kind, providerCode: model.providerCode, modelCode: model.code, connection: null, image, credit }
 }
 
@@ -132,16 +180,51 @@ async function emit(tx: Tx, customerId: string, jobId: string) {
   await tx.insertInto('realtime_events').values({ customer_id: customerId, topic: 'job', entity_id: jobId }).execute()
 }
 
-/** Bài viết lại hoặc thử lại nằm chung nhóm với bài gốc. */
-interface JobLink {
-  groupId: string
-  sourceJobId?: string
-  retryOfJobId?: string
+/**
+ * Nhóm bài: bản viết lại, bản dịch và các yêu cầu cùng mã bài (article_ref) của website dùng chung một nhóm.
+ * Ngôn ngữ gốc của nhóm cố định từ lần đầu.
+ */
+async function resolveGroup(tx: Tx, site: { id: string, customer_id: string }, locale: string, options: CreateOptions) {
+  const language = options.language
+  const sourceLocale = language?.languages?.source ?? locale
+  const groups = new Set<string>()
+  if (options.link) groups.add(options.link.groupId)
+  if (language?.translationOfJobId) {
+    const parent = await tx.selectFrom('jobs').select(['id', 'group_id', 'status', 'locale', 'is_translation'])
+      .where('id', '=', language.translationOfJobId).where('site_id', '=', site.id).executeTakeFirst()
+    if (!parent) throw notFound('bài gốc')
+    if (parent.status !== 'ready' || parent.is_translation || parent.locale !== sourceLocale) {
+      throw new UserError('conflict', 'Lần viết gốc phải hoàn tất và thuộc ngôn ngữ gốc của bài.', 'invalid_translation_parent')
+    }
+    groups.add(parent.group_id)
+  }
+  if (language?.articleRef) {
+    const byRef = await tx.selectFrom('article_groups').select('id').where('site_id', '=', site.id).where('article_ref', '=', language.articleRef).executeTakeFirst()
+    if (byRef) groups.add(byRef.id)
+  }
+  if (groups.size > 1) throw new UserError('conflict', 'Mã bài và lần viết gốc đang thuộc các nhóm bài khác nhau.', 'article_group_conflict')
+  const [existing] = [...groups]
+  if (existing) {
+    const group = await tx.selectFrom('article_groups').select(['id', 'article_ref', 'original_locale', 'original_job_id']).where('id', '=', existing).forUpdate().executeTakeFirstOrThrow()
+    if (language?.articleRef && group.article_ref && group.article_ref !== language.articleRef) {
+      throw new UserError('conflict', 'Mã bài và lần viết gốc đang thuộc các nhóm bài khác nhau.', 'article_group_conflict')
+    }
+    if (language?.languages && group.original_locale !== sourceLocale) {
+      throw new UserError('conflict', 'Ngôn ngữ gốc của nhóm bài đã được xác định. Hãy dùng lại ngôn ngữ gốc đó.', 'article_language_conflict')
+    }
+    if (language?.articleRef && !group.article_ref) await tx.updateTable('article_groups').set({ article_ref: language.articleRef }).where('id', '=', group.id).execute()
+    return { groupId: group.id, originalLocale: group.original_locale, hasOriginal: Boolean(group.original_job_id) }
+  }
+  const groupId = randomUUID()
+  await tx.insertInto('article_groups').values({
+    id: groupId, customer_id: site.customer_id, site_id: site.id, original_locale: sourceLocale, article_ref: language?.articleRef ?? null,
+  }).execute()
+  return { groupId, originalLocale: sourceLocale, hasOriginal: false }
 }
 
-export async function createJob(db: Database, actor: Actor, input: CreateJobInput, now = new Date(), link?: JobLink): Promise<CreatedJob> {
+export async function createJob(db: Database, actor: Actor, input: CreateJobInput, now = new Date(), options: CreateOptions = {}): Promise<CreatedJob> {
   const parsed = fields.safeParse(input)
-  if (!parsed.success) throw new UserError('invalid_input', parsed.error.issues[0]?.message ?? 'Yêu cầu viết bài không hợp lệ.')
+  if (!parsed.success) throw new UserError('invalid_input', parsed.error.issues[0]?.message ?? 'Yêu cầu viết bài không hợp lệ.', 'invalid_request')
   const values = parsed.data
 
   let siteQuery = db.selectFrom('sites').select(['id', 'customer_id', 'webhook_url', 'webhook_secret_encrypted']).where('id', '=', input.siteId)
@@ -150,58 +233,83 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
   if (!site) throw notFound('website')
 
   const at = input.scheduleAt ?? null
-  if (at && (Number.isNaN(at.getTime()) || at.getTime() < now.getTime() + 60_000)) throw new UserError('invalid_input', 'Giờ hẹn phải sau thời điểm hiện tại ít nhất 1 phút.')
-  if (at && at.getTime() > now.getTime() + 366 * 86_400_000) throw new UserError('invalid_input', 'Chỉ hẹn giờ trong vòng một năm.')
+  if (at && (Number.isNaN(at.getTime()) || at.getTime() <= now.getTime())) throw new UserError('invalid_input', 'Giờ hẹn phải ở tương lai.', 'invalid_schedule_time')
+  if (at && at.getTime() > now.getTime() + 366 * 86_400_000) throw new UserError('invalid_input', 'Chỉ hẹn giờ trong vòng một năm.', 'invalid_schedule_time')
   if (input.autoDeliver && !(site.webhook_url && site.webhook_secret_encrypted)) {
-    throw new UserError('not_available', 'Website chưa sẵn sàng nhận bài: cần URL webhook và khóa webhook. Tắt "Tự gửi về website" hoặc hoàn tất bước 3 ở trang website.')
+    throw new UserError('not_available', 'Website chưa sẵn sàng nhận bài: cần URL webhook và khóa webhook. Tắt "Tự gửi về website" hoặc hoàn tất bước 3 ở trang website.', 'webhook_not_configured')
   }
   const when = at ?? now
-  const resolved = await resolveKeys(db, actor, site.customer_id, input, values.length, when)
+  const resolved = await resolveKeys(db, actor, site.customer_id, input, values.length, when, options)
 
   const clientRequestId = values.clientRequestId ?? randomUUID()
-  const requestHash = digest(JSON.stringify([values.keyword, values.tone, values.style, values.length, values.instructions, values.locale,
-    at?.toISOString() ?? null, input.autoDeliver, input.key, Boolean(input.generateImages), input.imageModel ?? null]))
+  const requestHash = options.requestHash ?? digest(JSON.stringify([values.keyword, values.tone, values.style, values.length, values.instructions, values.locale,
+    at?.toISOString() ?? null, input.autoDeliver, input.key, Boolean(input.generateImages), input.imageModel ?? null, options.link ?? null]))
   const jobId = randomUUID()
-  const groupId = link?.groupId ?? randomUUID()
-  const availableAt = at ? new Date(Math.max(now.getTime(), at.getTime() - (actor.role === 'customer' ? customerLeadMs : 0))) : now
+  const lead = actor.role === 'customer' && options.publishAt !== false ? customerLeadMs : 0
+  const availableAt = at ? new Date(Math.max(now.getTime(), at.getTime() - lead)) : now
   const status = at ? 'scheduled' as const : 'queued' as const
+  const language = options.language
+  const translation = Boolean(language?.translationSource)
 
   try {
     return await withTransaction(db, async tx => {
-      const existing = await tx.selectFrom('jobs').select(['id', 'request_hash', 'status'])
+      const existing = await tx.selectFrom('jobs').select(['id', 'request_hash', 'status', 'widget_origin'])
         .where('site_id', '=', site.id).where('client_request_id', '=', clientRequestId).executeTakeFirst()
       if (existing) {
-        if (existing.request_hash !== requestHash) throw new UserError('conflict', 'Idempotency-Key này đã dùng cho một yêu cầu khác.')
+        if (existing.request_hash !== requestHash || (options.widgetOrigin && existing.widget_origin !== options.widgetOrigin)) {
+          throw new UserError('conflict', 'Mã yêu cầu này đã được dùng với nội dung khác.', 'idempotency_conflict')
+        }
         return { jobId: existing.id, status: existing.status === 'scheduled' ? 'scheduled' : 'queued', replayed: true }
       }
+      await options.guard?.(tx)
       // Khóa khách hàng: đếm bài đang chờ và giữ hạn mức không bị chen ngang.
       await tx.selectFrom('customers').select('id').where('id', '=', site.customer_id).forUpdate().executeTakeFirstOrThrow()
       const pending = await tx.selectFrom('jobs').select(eb => eb.fn.countAll<number>().as('n'))
         .where('customer_id', '=', site.customer_id).where('status', 'in', ['scheduled', 'queued', 'writing']).executeTakeFirstOrThrow()
-      if (Number(pending.n) >= maxPendingJobs) throw new UserError('too_many_attempts', `Đã có ${maxPendingJobs} bài đang chờ. Đợi bớt bài rồi tạo thêm.`)
+      if (Number(pending.n) >= maxPendingJobs) {
+        throw new UserError('too_many_attempts', `Đã có ${maxPendingJobs} bài đang chờ. Đợi bớt bài rồi tạo thêm.`, 'job_queue_full', { limit: maxPendingJobs, retry_after_seconds: 60 })
+      }
+      if (options.link?.sourceJobId) {
+        const source = await tx.selectFrom('jobs').select('id').where('id', '=', options.link.sourceJobId).where('site_id', '=', site.id).where('status', '=', 'ready').executeTakeFirst()
+        if (!source) throw notFound('bài gốc')
+      }
 
-      if (!link) await tx.insertInto('article_groups').values({ id: groupId, customer_id: site.customer_id, site_id: site.id, original_locale: values.locale }).execute()
+      const group = await resolveGroup(tx, site, values.locale, options)
       await tx.insertInto('jobs').values({
-        id: jobId, customer_id: site.customer_id, site_id: site.id, group_id: groupId, client_request_id: clientRequestId, request_hash: requestHash,
-        mode: at ? 'scheduled' : link?.sourceJobId ? 'rewrite' : 'preview', source_job_id: link?.sourceJobId ?? null,
-        retry_of_job_id: link?.retryOfJobId ?? null, locale: values.locale, keyword: values.keyword, tone: values.tone, style: values.style,
-        target_words: values.length, use_research: 0, provider_code: resolved.providerCode, model_code: resolved.modelCode,
+        id: jobId, customer_id: site.customer_id, site_id: site.id, group_id: group.groupId, client_request_id: clientRequestId, request_hash: requestHash,
+        mode: at ? 'scheduled' : options.link?.sourceJobId ? 'rewrite' : 'preview', source_job_id: options.link?.sourceJobId ?? null,
+        retry_of_job_id: options.link?.retryOfJobId ?? null, widget_origin: options.widgetOrigin ?? null,
+        translation_of_job_id: language?.translationOfJobId ?? null, is_translation: translation ? 1 : 0,
+        locale: values.locale, keyword: values.keyword, tone: values.tone, style: values.style,
+        target_words: values.length, use_research: options.useResearch ? 1 : 0, provider_code: resolved.providerCode, model_code: resolved.modelCode,
         key_mode: resolved.keyMode, quota_mode: resolved.quotaMode, connection_encrypted: resolved.connection,
         generate_images: resolved.image ? 1 : 0, image_provider_code: resolved.image?.providerCode ?? null,
         image_model_code: resolved.image?.modelCode ?? null, image_connection_encrypted: resolved.image?.connection ?? null,
         status, auto_deliver: input.autoDeliver ? 1 : 0, available_at: availableAt, scheduled_at: at,
-        publish_at: at && input.autoDeliver ? at : null, created_at: now,
+        publish_at: at && input.autoDeliver && options.publishAt !== false ? at : null, created_at: now,
       }).execute()
-      await tx.insertInto('job_inputs').values({ job_id: jobId, instructions: values.instructions, exclude_content_ids: '[]' }).execute()
-      if (!link) await tx.updateTable('article_groups').set({ original_job_id: jobId }).where('id', '=', groupId).execute()
+      await tx.insertInto('job_inputs').values({
+        job_id: jobId, instructions: values.instructions, exclude_content_ids: JSON.stringify([...new Set(options.excludeContentIds ?? [])]),
+        languages: language?.languages ? JSON.stringify(language.languages) : null,
+        translation_source: language?.translationSource ? JSON.stringify(language.translationSource) : null,
+      }).execute()
+      if (!group.hasOriginal && !translation && values.locale === group.originalLocale) {
+        await tx.updateTable('article_groups').set({ original_job_id: jobId }).where('id', '=', group.groupId).execute()
+      }
       await reserveQuota(tx, { customerId: site.customer_id, jobId, when, keyMode: resolved.keyMode, ...(resolved.credit ? { credit: resolved.credit } : {}) })
       await emit(tx, site.customer_id, jobId)
       return { jobId, status, replayed: false }
     })
   } catch (error) {
-    if (mysqlErrno(error) === ER_DUP_ENTRY) throw new UserError('conflict', 'Yêu cầu này vừa được gửi. Tải lại danh sách bài.')
+    if (mysqlErrno(error) === ER_DUP_ENTRY) throw new UserError('conflict', 'Yêu cầu này vừa được gửi. Tải lại danh sách bài.', 'idempotency_conflict')
     throw error
   }
+}
+
+/** Trả hạn mức của bài bị hủy trước khi viết xong. Bài đang chờ thử lại có thể đã tốn tiền AI: gói Credit trừ phần đã tiêu. */
+export async function refundCanceled(tx: Tx, job: { id: string, quota_mode: string | null, attempt_count: number }) {
+  if (job.quota_mode === 'credits' && job.attempt_count > 0) await settleCredits(tx, job.id, await jobCostVnd(tx, job.id))
+  else await releaseQuota(tx, job.id)
 }
 
 /** Hủy bài đang chờ hoặc đã lên lịch. Bài đang viết không hủy được. Hoàn hạn mức đã giữ. */
@@ -213,12 +321,10 @@ export async function cancelJob(db: Database, actor: Actor, jobId: string, now =
     if (!job) throw notFound('bài viết')
     if (job.status === 'writing') throw new UserError('conflict', 'Bài đang được viết, không hủy được. Đợi viết xong rồi xóa nếu không cần.')
     if (job.status !== 'scheduled' && job.status !== 'queued') throw new UserError('conflict', 'Chỉ hủy được bài đang chờ hoặc đã lên lịch.')
-    await tx.updateTable('jobs').set({
-      status: 'canceled', completed_at: now, connection_encrypted: null, image_connection_encrypted: null,
-    }).where('id', '=', jobId).execute()
-    // Bài đang chờ thử lại có thể đã tốn tiền AI ở lần trước: gói Credit trừ phần đã tiêu.
-    if (job.quota_mode === 'credits' && job.attempt_count > 0) await settleCredits(tx, jobId, await jobCostVnd(tx, jobId))
-    else await releaseQuota(tx, jobId)
+    await tx.updateTable('jobs').set(eb => ({
+      status: 'canceled', completed_at: now, connection_encrypted: null, image_connection_encrypted: null, version: eb('version', '+', 1),
+    })).where('id', '=', jobId).execute()
+    await refundCanceled(tx, job)
     await emit(tx, job.customer_id, jobId)
   })
 }

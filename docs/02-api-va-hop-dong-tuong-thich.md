@@ -109,6 +109,8 @@ Mã nguồn đối chiếu: `src/site-proof.ts:45`, `src/widget-access.ts:46`, `
 
 Widget gọi `POST {data-authorize-url}` trên website khách với `{body, id}` và nhận `{proof}`.
 
+Mã nguồn widget nằm ở `apps/widget` (giữ nguyên mã bản cũ). `pnpm dev` và `pnpm build` tự đóng gói vào `apps/crm/public/widget/v1/`. Khác bản cũ một điểm: bài có ảnh thì widget giữ thẻ `<img>` trỏ vào `/media/` của chính CRM, mọi ảnh khác vẫn bị loại.
+
 ## A6. Webhook gửi về website
 
 - Header: `X-Article-Event`, `X-Event-Id`, `X-Job-Id`, `X-Client-Request-Id`, `X-Timestamp`, `X-Signature`.
@@ -125,6 +127,7 @@ Widget gọi `POST {data-authorize-url}` trên website khách với `{body, id}`
 
 ## A7. Cách kiểm tra bản mới
 
+0. `packages/core/test/public-api.test.ts` gọi API đúng như gói PHP: Bearer token, `X-Site-Proof` ký ECDSA P-256 trên nội dung thô, Idempotency-Key, If-Match, CORS và quyền widget.
 1. Chạy lại các test có sẵn với server mới: `widget-access`, `public-security`, `delivery-contract`, `webhook-ack`, `widget*`.
 2. Cài đúng bản đang phát hành (kit Laravel 1.0.13, PHP 1.2.8) vào một website thử và chạy đủ luồng viết, dịch, đặt lịch, nhận webhook.
 
