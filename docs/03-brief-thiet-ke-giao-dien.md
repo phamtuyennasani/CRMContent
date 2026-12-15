@@ -34,7 +34,7 @@ Sản phẩm được cài riêng cho từng đơn vị, mỗi bản chạy ở 
 | **Chủ website** (`single`) | Một người có một hoặc nhiều website | Gọn nhất. Không có khách hàng, gói, hạn mức, Credit, giá model, chi phí AI |
 | **Công ty** (`company`) | Công ty có nhiều khách, mỗi khách có một hoặc nhiều website | Đầy đủ: thêm khách hàng, gói, hạn mức, Credit, giá model, chi phí AI, từ khóa |
 
-Vai trò quản trị ở chế độ Chủ website chính là **chủ website**. Họ ít rành kỹ thuật, dùng cả điện thoại.
+Vai trò quản trị ở chế độ Chủ website chính là **chủ website**. Họ ít rành kỹ thuật.
 
 ### 2.2 Vai trò
 
@@ -44,7 +44,7 @@ Vai trò quản trị ở chế độ Chủ website chính là **chủ website**
 | **Khách cá nhân** (chỉ ở chế độ Công ty) | Khách hàng được cấp tài khoản, ít rành kỹ thuật | Viết bài, hẹn giờ đăng, xem còn bao nhiêu hạn mức |
 | **Biên tập viên** | Người viết bài ngay trên website, gồm cả chủ website | Chỉ dùng cửa sổ "Viết bài AI" nhúng trong trang quản trị website của họ |
 
-Quản trị ở chế độ Công ty dùng máy tính là chính. Khách cá nhân dùng cả điện thoại.
+Mọi vai trò dùng CRM trên máy tính. **Không thiết kế giao diện điện thoại** cho CRM.
 
 ## 3. Menu
 
@@ -65,7 +65,7 @@ Cài đặt có hai phần: **Cơ bản** (email gửi OTP, lưu trữ dữ li�
 **Khách cá nhân:** Bài viết · Lịch · Website · Gói & API key
 
 **Khung trang**
-- Sidebar trái. Trên điện thoại chuyển thành menu mở từ nút ☰.
+- Sidebar trái, luôn hiện.
 - Thanh trên: đường dẫn trang, nút chính "Viết bài" dùng được ở mọi trang **[MỚI]**.
 - Menu ảnh đại diện: Tài khoản, Đổi mật khẩu, Đăng xuất.
 
@@ -75,13 +75,13 @@ Cài đặt có hai phần: **Cơ bản** (email gửi OTP, lưu trữ dữ li�
 2. **Mỗi trang có một hành động chính.** Các hành động khác nhẹ hơn về thị giác.
 3. **Lỗi phải nói cách xử lý.** Ví dụ: "Website chưa xác nhận đã lưu bài. Kiểm tra cấu hình webhook rồi bấm Gửi lại."
 4. **Không chỉ dùng màu để báo trạng thái.** Luôn kèm chữ hoặc biểu tượng.
-5. **Không ẩn thông tin trên điện thoại.** Bảng chuyển thành danh sách thẻ.
+5. **Không ẩn thông tin khi cửa sổ hẹp lại.** Bảng cuộn ngang thay vì bỏ cột.
 
 **Ràng buộc kỹ thuật**
 - Font hỗ trợ đủ dấu tiếng Việt. Chữ nhỏ nhất 13px, nội dung chính 14–16px. Số trong bảng dùng kiểu chữ số đều nhau.
-- Độ tương phản chữ tối thiểu 4,5:1. Vùng bấm trên điện thoại tối thiểu 44px.
+- Độ tương phản chữ tối thiểu 4,5:1. Nút và ô nhập cao tối thiểu 36px.
 - Chỉ cần giao diện sáng. Đặt màu theo biến để sau này thêm giao diện tối.
-- Khung thiết kế: máy tính 1440px, điện thoại 390px.
+- Khung thiết kế: máy tính 1440px. Bố cục vẫn dùng được ở 1280px. Không làm bản điện thoại hay máy tính bảng.
 - Định dạng: `15/12/2026 09:30` (giờ Việt Nam), `1.250.000 ₫`, `68.550 Credit`.
 
 ## 5. Từ điển nhãn
@@ -529,11 +529,11 @@ Gửi lần lượt. Duyệt xong đợt trước rồi mới sang đợt sau.
 
 ### Đợt 1. Hệ thống thiết kế
 
-> Đọc toàn bộ brief. Theo đúng hướng thiết kế tôi gửi kèm, không đề xuất hướng khác, dựng hệ thống thiết kế: màu theo biến, chữ, khoảng cách, bo góc, nút, ô nhập, và toàn bộ thành phần ở mục 6 với đủ trạng thái. Nhãn trạng thái lấy đúng mục 5. Dựng khung trang và menu cho: chế độ Chủ website, quản trị ở chế độ Công ty, khách cá nhân; cả bản điện thoại 390px.
+> Đọc toàn bộ brief. Theo đúng hướng thiết kế tôi gửi kèm, không đề xuất hướng khác, dựng hệ thống thiết kế: màu theo biến, chữ, khoảng cách, bo góc, nút, ô nhập, và toàn bộ thành phần ở mục 6 với đủ trạng thái. Nhãn trạng thái lấy đúng mục 5. Dựng khung trang và menu cho: chế độ Chủ website, quản trị ở chế độ Công ty, khách cá nhân. Chỉ làm bản máy tính 1440px.
 
 ### Đợt 2. Luồng chính: viết và gửi bài
 
-> Thiết kế đầy đủ 7.4 Danh sách bài (cả hai cách xem), 7.5 Form viết bài (viết ngay và lên lịch, công tắc tự gửi bật, tắt và bị khóa, ô tạo ảnh ẩn, tắt, bật và bị khóa, 3 nguồn thanh toán, các tình huống lỗi), 7.6 Chi tiết bài (4 tab và mọi tình trạng trong bảng hành động), hộp thoại Viết lại. Nối thành luồng bấm được: tạo bài → đang viết → đọc bài → gửi → đã giao. Có bản 390px.
+> Thiết kế đầy đủ 7.4 Danh sách bài (cả hai cách xem), 7.5 Form viết bài (viết ngay và lên lịch, công tắc tự gửi bật, tắt và bị khóa, ô tạo ảnh ẩn, tắt, bật và bị khóa, 3 nguồn thanh toán, các tình huống lỗi), 7.6 Chi tiết bài (4 tab và mọi tình trạng trong bảng hành động), hộp thoại Viết lại. Nối thành luồng bấm được: tạo bài → đang viết → đọc bài → gửi → đã giao.
 
 ### Đợt 3. Theo dõi
 
@@ -549,7 +549,7 @@ Gửi lần lượt. Duyệt xong đợt trước rồi mới sang đợt sau.
 
 ### Đợt 6. Chủ website và khách cá nhân
 
-> Thiết kế trọn bộ cho chế độ Chủ website, ưu tiên điện thoại 390px rồi đến 1440px: Thống kê, Bài viết, form viết bài rút gọn, Lịch, Website, Nhà cung cấp API, Cài đặt. Vẽ luồng người mới: cấu hình email → thêm nhà cung cấp API → thêm website → viết bài đầu tiên. Không được xuất hiện chữ "khách hàng", "gói", "hạn mức", "Credit", "giá" hay "chi phí". Sau đó làm bản khách cá nhân từ cùng các màn này, thêm thẻ số dư và 7.15 Gói & API key.
+> Thiết kế trọn bộ cho chế độ Chủ website ở khung 1440px: Thống kê, Bài viết, form viết bài rút gọn, Lịch, Website, Nhà cung cấp API, Cài đặt. Vẽ luồng người mới: cấu hình email → thêm nhà cung cấp API → thêm website → viết bài đầu tiên. Không được xuất hiện chữ "khách hàng", "gói", "hạn mức", "Credit", "giá" hay "chi phí". Sau đó làm bản khách cá nhân từ cùng các màn này, thêm thẻ số dư và 7.15 Gói & API key.
 
 ### Đợt 7. Đăng nhập, cài đặt, widget
 
@@ -557,4 +557,4 @@ Gửi lần lượt. Duyệt xong đợt trước rồi mới sang đợt sau.
 
 ### Đợt 8. Rà soát
 
-> Đối chiếu toàn bộ thiết kế với brief. Liệt kê chức năng hoặc trạng thái còn thiếu, nhãn sai so với mục 5, chữ dưới 13px, tương phản dưới 4,5:1, và thông tin bị mất trên điện thoại. Sau đó sửa.
+> Đối chiếu toàn bộ thiết kế với brief. Liệt kê chức năng hoặc trạng thái còn thiếu, nhãn sai so với mục 5, chữ dưới 13px, tương phản dưới 4,5:1, và thông tin bị mất khi cửa sổ hẹp lại ở 1280px. Sau đó sửa.

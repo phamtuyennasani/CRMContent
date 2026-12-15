@@ -268,7 +268,7 @@ Tài khoản chuyển vào menu ở ảnh đại diện.
 3. **Một form viết bài cho mọi vai trò**: chọn "Viết ngay" hoặc "Lên lịch", và bật hoặc tắt "Tự gửi về website khi viết xong".
 4. **Bộ lọc nằm trên URL** ở mọi danh sách. Nút xóa nhiều chỉ hiện khi đã chọn dòng.
 5. **Gọi tên thống nhất:** "Số bài" và "Credit", bỏ "Tín dụng". Một bộ nhãn trạng thái cho toàn hệ thống.
-6. **Danh sách dạng thẻ trên điện thoại**, không ẩn thông tin.
+6. **Chỉ làm giao diện máy tính.** Bản mới không làm giao diện điện thoại; bảng cuộn ngang khi cửa sổ hẹp, không ẩn cột.
 
 ### 8.5 Thứ tự làm
 

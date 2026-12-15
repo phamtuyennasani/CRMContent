@@ -13,14 +13,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const initial = (session.displayName.trim()[0] ?? '?').toUpperCase()
   return (
     <div className="shell">
-      <input type="checkbox" id="nav-toggle" className="nav-toggle visually-hidden" aria-hidden="true" tabIndex={-1} />
       <aside className="sidebar">
         <div className="brand">Bàn biên tập</div>
         <Nav groups={navigation(env.mode, session.role)} />
       </aside>
       <div className="main">
         <header className="topbar">
-          <label htmlFor="nav-toggle" className="button button-quiet nav-toggle-button">☰<span className="visually-hidden">Mở menu</span></label>
           <span />
           <div className="topbar-actions">
             {canUse(env.mode, session.role, 'articles') && <Link className="button button-primary" href={`${routes.articles}?tao=1`}>Viết bài</Link>}
