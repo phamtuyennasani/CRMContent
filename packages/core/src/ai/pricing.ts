@@ -184,7 +184,10 @@ export interface Cost {
   amount: string
   currency: Currency
   usd: string
+  /** Làm tròn tới đồng, để hiển thị. */
   vnd: string
+  /** Chưa làm tròn (12 chữ số lẻ), để cộng dồn và quy đổi Credit. */
+  vndExact: string
 }
 
 export type Usage = { input: number, output: number } | { images: number }
@@ -217,6 +220,6 @@ export function priceCost(version: Pick<PriceVersion, 'mode' | 'currency' | 'inp
   const vnd = version.currency === 'VND' ? amount : divRound(amount * rate, 1_000_000n)
   return {
     amount: formatDecimal(amount, costScale), currency: version.currency,
-    usd: formatDecimal(usd, costScale), vnd: formatDecimal(divRound(vnd, 10n ** BigInt(costScale)), 0),
+    usd: formatDecimal(usd, costScale), vnd: formatDecimal(divRound(vnd, 10n ** BigInt(costScale)), 0), vndExact: formatDecimal(vnd, costScale),
   }
 }
