@@ -115,9 +115,12 @@ Widget gọi `POST {data-authorize-url}` trên website khách với `{body, id}`
 - **`article.ready`**
   - Nội dung là mảng một phần tử: `Title, SeoTitle, Content, Slug, Desc, Description, Keywords[], FocusKeyword?, PublishAt?`. Bài có tạo ảnh có thêm `Image: {Url, Alt}`, xem [06-tao-anh.md](06-tao-anh.md).
   - Thành công khi HTTP 2xx **và** JSON `{"success": true, "id_post": ...}`, phản hồi tối đa 64 KB.
-  - Gửi tối đa 4 lần. `X-Event-Id` giữ nguyên qua mọi lần gửi.
+  - Gửi tối đa 4 lần, cách nhau 5 phút (Cài đặt → Vận hành, khóa `webhookRetryMinutes`, 1–1.440 phút). `X-Event-Id` giữ nguyên qua mọi lần gửi.
+  - `PublishAt` có khi bài có giờ hẹn đăng, hoặc là thời điểm bấm **Gửi bài** lần đầu. Bài "Viết ngay" bật tự gửi không có `PublishAt`: website lưu bản nháp.
+  - URL webhook không hợp lệ hoặc trỏ vào mạng nội bộ thì báo lỗi ngay, không tự gửi lặp.
 - **`article.failed`**
   - Nội dung là `{"error": {"code", "message"}}`, chỉ cần HTTP 2xx.
+  - Chỉ gửi lại khi HTTP 408, 425, 429, 5xx hoặc lỗi kết nối; chờ tăng dần từ 2 giây, theo `Retry-After` nếu có; tối đa 5 lần (khóa `webhookFailedMaxAttempts`).
 - **Danh mục liên kết:** CRM gọi `GET {content_catalog_url}`, không xác thực, không theo chuyển hướng, tối đa 5 MB, 2.000 mục, 15 giây.
 
 ## A7. Cách kiểm tra bản mới

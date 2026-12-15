@@ -6,7 +6,8 @@ import { digest } from '../crypto.ts'
 import { notFound, UserError } from '../errors.ts'
 import type { CrmMode, Role } from '../mode.ts'
 import { articleLength, planActive, planOf, type Plan } from '../customers/plan.ts'
-import { creditHold, releaseQuota, reserveQuota, type CreditHold } from '../customers/quota.ts'
+import { creditHold, releaseQuota, reserveQuota, settleCredits, type CreditHold } from '../customers/quota.ts'
+import { jobCostVnd } from './cost.ts'
 
 /**
  * Tạo bài: "Viết ngay" hoặc "Lên lịch", tùy chọn tự gửi về website, chọn key (của hệ thống hoặc key riêng),
@@ -206,7 +207,7 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
 /** Hủy bài đang chờ hoặc đã lên lịch. Bài đang viết không hủy được. Hoàn hạn mức đã giữ. */
 export async function cancelJob(db: Database, actor: Actor, jobId: string, now = new Date()): Promise<void> {
   await withTransaction(db, async tx => {
-    let query = tx.selectFrom('jobs').select(['id', 'customer_id', 'status']).where('id', '=', jobId)
+    let query = tx.selectFrom('jobs').select(['id', 'customer_id', 'status', 'quota_mode', 'attempt_count']).where('id', '=', jobId)
     if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
     const job = await query.forUpdate().executeTakeFirst()
     if (!job) throw notFound('bài viết')
@@ -215,7 +216,9 @@ export async function cancelJob(db: Database, actor: Actor, jobId: string, now =
     await tx.updateTable('jobs').set({
       status: 'canceled', completed_at: now, connection_encrypted: null, image_connection_encrypted: null,
     }).where('id', '=', jobId).execute()
-    await releaseQuota(tx, jobId)
+    // Bài đang chờ thử lại có thể đã tốn tiền AI ở lần trước: gói Credit trừ phần đã tiêu.
+    if (job.quota_mode === 'credits' && job.attempt_count > 0) await settleCredits(tx, jobId, await jobCostVnd(tx, jobId))
+    else await releaseQuota(tx, jobId)
     await emit(tx, job.customer_id, jobId)
   })
 }

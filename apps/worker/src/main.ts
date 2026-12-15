@@ -1,10 +1,10 @@
-// Worker chạy liên tục: viết bài (kể cả tạo ảnh), phục hồi bài bị treo, dọn dữ liệu hết hạn.
-// Giao webhook sẽ thêm vào vòng lặp này.
+// Worker chạy liên tục: viết bài (kể cả tạo ảnh), gửi bài về website qua webhook,
+// phục hồi việc bị treo, dọn dữ liệu hết hạn.
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
-  acquireLease, assertMode, claimJob, deleteExpired, ensureEncryptionContext, EnvError, loadEnvFile, parseEnv, recoverExpiredJobs,
+  acquireLease, assertMode, claimDelivery, claimJob, deleteExpired, recoverExpiredDeliveries, runDelivery, type DeliveryContext, ensureEncryptionContext, EnvError, loadEnvFile, parseEnv, recoverExpiredJobs,
   releaseLease, runJob, SystemError, WriteError, type WriterContext,
 } from '@crm/core'
 import { createDatabase } from '@crm/db'
@@ -30,8 +30,14 @@ async function main() {
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 50) throw new EnvError(['WRITER_CONCURRENCY phải là số nguyên từ 1 đến 50.'])
   const db = createDatabase(env.databaseUrl, { connectionLimit: concurrency + 4 })
   const ctx: WriterContext = { db, encryptionKey: env.encryptionKey, mediaDir: env.mediaDir, policy: { allowPrivate: env.aiAllowPrivateNetwork } }
+  const deliveryCtx: DeliveryContext = {
+    db, encryptionKey: env.encryptionKey, publicUrl: env.publicUrl.origin, sitePolicy: { allowPrivate: env.siteAllowPrivateNetwork },
+  }
   const workerId = randomUUID()
   const active = new Set<Promise<void>>()
+  /** Webhook nhanh (tối đa 15 giây) nên chạy riêng, không chiếm chỗ của bài đang viết. */
+  const sending = new Set<Promise<void>>()
+  const deliveryConcurrency = 4
   const controller = new AbortController()
   const stop = (signal: string) => { log('Đang dừng worker', { signal }); controller.abort() }
   process.once('SIGTERM', () => stop('SIGTERM'))
@@ -55,6 +61,16 @@ async function main() {
         nextRecover = Date.now() + recoverEveryMs
         const recovered = await recoverExpiredJobs(ctx)
         if (recovered) log('Đã phục hồi bài bị treo', { recovered })
+        const interrupted = await recoverExpiredDeliveries(deliveryCtx)
+        if (interrupted) log('Đã phục hồi lệnh gửi bị treo', { interrupted })
+      }
+      while (sending.size < deliveryConcurrency && !controller.signal.aborted) {
+        const claim = await claimDelivery(deliveryCtx)
+        if (!claim) break
+        const task: Promise<void> = runDelivery(deliveryCtx, claim).then(outcome => {
+          log('Đã gửi webhook', { deliveryId: claim.deliveryId, outcome })
+        }, (error: unknown) => { console.error('Lỗi khi gửi webhook', claim.deliveryId, error) }).finally(() => { sending.delete(task) })
+        sending.add(task)
       }
       while (active.size < concurrency && !controller.signal.aborted) {
         const claim = await claimJob(ctx)
@@ -85,9 +101,9 @@ async function main() {
       }
       await sleep(pollMs, undefined, { signal: controller.signal }).catch(() => undefined)
     }
-    if (active.size) {
-      log('Đợi bài đang viết', { active: active.size })
-      await Promise.race([Promise.allSettled(active), sleep(shutdownWaitMs)])
+    if (active.size || sending.size) {
+      log('Đợi việc đang chạy', { writing: active.size, sending: sending.size })
+      await Promise.race([Promise.allSettled([...active, ...sending]), sleep(shutdownWaitMs)])
     }
     await db.deleteFrom('worker_heartbeats').where('id', '=', workerId).execute()
   } finally {

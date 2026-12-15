@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { sql, withTransaction, type Database, type Tx } from '@crm/db'
 import { unseal } from '../crypto.ts'
-import { formatDecimal, parseDecimal } from '../ai/decimal.ts'
 import { chatJson, generateImage, ProviderError, type ChatResult, type Connection, type TokenUsage } from '../ai/openai.ts'
 import { currentPrice, priceCost, type Usage } from '../ai/pricing.ts'
 import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
@@ -16,6 +15,7 @@ import {
 } from '../writing/prompts.ts'
 import { evaluateSeo, type SeoFinding, type SeoReport } from '../writing/seo.ts'
 import { ownProviderCode } from './create.ts'
+import { jobCostVnd } from './cost.ts'
 
 /**
  * Worker viết bài: nhận việc, lập dàn ý, viết, kiểm tra và sửa SEO, tạo ảnh, hoàn tất.
@@ -119,19 +119,6 @@ export async function claimJob(ctx: WriterContext, now = new Date()): Promise<Cl
 // ---------------------------------------------------------------------------
 // Chi phí
 // ---------------------------------------------------------------------------
-
-/** Chi phí thật (VND, chưa làm tròn) của các lần gọi AI bằng key hệ thống. null: còn lần gọi chưa tính được. */
-export async function jobCostVnd(db: Database | Tx, jobId: string, chargeKey = 'article'): Promise<string | null> {
-  const rows = await db.selectFrom('ai_calls').select(['cost_source', 'pricing_snapshot'])
-    .where('job_id', '=', jobId).where('charge_key', '=', chargeKey).where('key_mode', '=', 'service').execute()
-  let total = 0n
-  for (const row of rows) {
-    if (row.cost_source !== 'provider') return null
-    const snapshot = row.pricing_snapshot as { vndExact?: string } | null
-    if (snapshot?.vndExact) total += parseDecimal(snapshot.vndExact, 12, 30) ?? 0n
-  }
-  return formatDecimal(total, 12)
-}
 
 async function costColumns(db: Database, modelCode: string, at: Date, usage: Usage | null) {
   const price = await currentPrice(db, modelCode, at)
@@ -358,7 +345,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       if (!Number(done.numUpdatedRows)) throw new LeaseLost()
       if (job.quota_mode === 'articles') await finishArticleQuota(tx, jobId, 'used')
       if (job.quota_mode === 'credits') await settleCredits(tx, jobId, actualVnd)
-      if (job.auto_deliver && !job.publication_canceled_at) await queueDelivery(tx, job, 'article.ready', now)
+      if (job.auto_deliver) await queueDelivery(tx, job, 'article.ready', now)
       await emit(tx, job.customer_id, 'job', jobId)
     })
     return { outcome: 'ready' }
@@ -372,6 +359,9 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
 }
 
 async function queueDelivery(tx: Tx, job: Pick<Job, 'id' | 'customer_id' | 'publish_at'>, event: 'article.ready' | 'article.failed', now: Date) {
+  // Đọc lại trong transaction (dòng job đã bị khóa bởi lệnh cập nhật trạng thái): khách có thể vừa hủy lịch đăng.
+  const current = await tx.selectFrom('jobs').select('publication_canceled_at').where('id', '=', job.id).executeTakeFirst()
+  if (current?.publication_canceled_at) return
   const id = randomUUID()
   const inserted = await tx.insertInto('deliveries').ignore().values({
     id, job_id: job.id, event, status: 'pending',
@@ -485,7 +475,7 @@ async function settleFailure(ctx: WriterContext, jobId: string, leaseToken: stri
       await tx.deleteFrom('article_images').where('job_id', '=', jobId).where('status', '<>', 'ready').execute()
       if (job.quota_mode === 'articles') await finishArticleQuota(tx, jobId, 'released')
       if (job.quota_mode === 'credits') await settleCredits(tx, jobId, actualVnd)
-      if (job.auto_deliver && !job.publication_canceled_at) await queueDelivery(tx, job, 'article.failed', now)
+      if (job.auto_deliver) await queueDelivery(tx, job, 'article.failed', now)
     }
     await emit(tx, job.customer_id, 'job', jobId)
     return retry ? 'queued' : 'failed'

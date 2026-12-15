@@ -56,6 +56,20 @@ export interface ComposedArticle {
   Image?: { Url: string, Alt: string }
 }
 
+/** Nút gửi bài hiện trên trang chi tiết. configure: website chưa có webhook. */
+export type SendAction = 'send' | 'retry' | 'configure' | null
+
+export interface JobDelivery {
+  id: string
+  event: 'article.ready' | 'article.failed'
+  status: 'pending' | 'sending' | 'delivered' | 'failed'
+  attemptCount: number
+  idPost: string | number | null
+  errorMessage: string | null
+  nextAttemptAt: Date | null
+  deliveredAt: Date | null
+}
+
 export interface JobDetail extends JobSummary {
   instructions: string | null
   tone: string
@@ -65,6 +79,10 @@ export interface JobDetail extends JobSummary {
   images: ArticleImage[]
   /** Số ảnh chưa tạo được, để hiện nhãn "Thiếu 1 ảnh". */
   missingImages: number
+  publishAt: Date | null
+  publicationCanceled: boolean
+  deliveries: JobDelivery[]
+  sendAction: SendAction
 }
 
 const summaryColumns = ['id', 'site_id', 'customer_id', 'keyword', 'status', 'writing_stage', 'mode', 'key_mode', 'model_code', 'target_words',
@@ -115,7 +133,7 @@ export async function composeArticle(db: Database, jobId: string, publicUrl: str
 }
 
 export async function getJob(db: Database, actor: Actor, jobId: string, publicUrl: string): Promise<JobDetail> {
-  let query = db.selectFrom('jobs').select([...summaryColumns, 'tone', 'style', 'locale']).where('id', '=', jobId)
+  let query = db.selectFrom('jobs').select([...summaryColumns, 'tone', 'style', 'locale', 'publish_at', 'publication_canceled_at']).where('id', '=', jobId)
   if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
   const row = await query.executeTakeFirst()
   if (!row) throw notFound('bài viết')
@@ -123,8 +141,19 @@ export async function getJob(db: Database, actor: Actor, jobId: string, publicUr
   const composed = row.status === 'ready' ? await composeArticle(db, jobId, publicUrl) : null
   const list = composed?.images ?? await images(db, jobId, publicUrl)
   const seo = composed ? await db.selectFrom('articles').select(['seo_score', 'seo_repair_status']).where('job_id', '=', jobId).executeTakeFirst() : undefined
+  const deliveries = await db.selectFrom('deliveries').select(['id', 'event', 'status', 'attempt_count', 'id_post', 'error_message', 'next_attempt_at', 'delivered_at'])
+    .where('job_id', '=', jobId).orderBy('created_at').execute()
+  const ready = deliveries.find(item => item.event === 'article.ready')
+  const site = await db.selectFrom('sites').select(['webhook_url', 'webhook_secret_encrypted']).where('id', '=', row.site_id).executeTakeFirst()
+  const sendable = row.status === 'ready' && !row.publication_canceled_at && (ready ? ready.status === 'failed' : !row.publish_at)
+  const sendAction: SendAction = !sendable ? null : !site?.webhook_url || !site.webhook_secret_encrypted ? 'configure' : ready ? 'retry' : 'send'
   return {
-    ...toSummary(row), instructions: inputs?.instructions ?? null, tone: row.tone, style: row.style, locale: row.locale,
+    ...toSummary(row), publishAt: row.publish_at, publicationCanceled: Boolean(row.publication_canceled_at), sendAction,
+    deliveries: deliveries.map(item => ({
+      id: item.id, event: item.event, status: item.status, attemptCount: item.attempt_count, idPost: item.id_post as string | number | null,
+      errorMessage: item.error_message, nextAttemptAt: item.next_attempt_at, deliveredAt: item.delivered_at,
+    })),
+    instructions: inputs?.instructions ?? null, tone: row.tone, style: row.style, locale: row.locale,
     article: composed ? { ...composed.article, seoScore: seo?.seo_score ?? null, seoRepairStatus: seo?.seo_repair_status ?? null } : null,
     images: list, missingImages: row.status === 'ready' ? list.filter(image => image.status === 'failed').length : 0,
   }
