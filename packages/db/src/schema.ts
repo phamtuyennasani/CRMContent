@@ -115,6 +115,11 @@ export interface AiProviders {
   created_at: Generated<Date>;
   display_name: string;
   enabled: Generated<number>;
+  last_checked_at: Date | null;
+  /**
+   * NULL: lần kiểm tra gần nhất thành công
+   */
+  last_error_code: string | null;
   max_concurrency: Generated<number>;
   requests_per_minute: Generated<number>;
   tokens_per_minute: Generated<number>;

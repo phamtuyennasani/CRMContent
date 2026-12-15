@@ -11,6 +11,8 @@ export interface Env {
   secureCookies: boolean
   mediaDir: string
   trustedProxyHops: number
+  /** Cho phép nhà cung cấp AI dùng http và địa chỉ nội bộ (máy chủ AI trong mạng LAN). Chỉ áp dụng cho quản trị. */
+  aiAllowPrivateNetwork: boolean
   production: boolean
 }
 
@@ -75,10 +77,13 @@ export function parseEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const hops = Number(source.TRUSTED_PROXY_HOPS?.trim() || '0')
   if (!Number.isInteger(hops) || hops < 0 || hops > 5) problems.push('TRUSTED_PROXY_HOPS phải là số nguyên từ 0 đến 5.')
 
+  const rawPrivate = source.AI_ALLOW_PRIVATE_NETWORK?.trim().toLowerCase() || 'false'
+  if (!['true', 'false', '1', '0'].includes(rawPrivate)) problems.push('AI_ALLOW_PRIVATE_NETWORK chỉ nhận true hoặc false.')
+
   if (problems.length) throw new EnvError(problems)
   return {
     mode: mode as CrmMode, databaseUrl, encryptionKey, publicUrl, secureCookies: publicUrl.protocol === 'https:',
-    mediaDir, trustedProxyHops: hops, production,
+    mediaDir, trustedProxyHops: hops, aiAllowPrivateNetwork: rawPrivate === 'true' || rawPrivate === '1', production,
   }
 }
 

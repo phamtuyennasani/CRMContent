@@ -1,0 +1,84 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { checkUrl, isPublicAddress, publicFetch } from '../src/ai/public-fetch.ts'
+import { checkApiKey, listModels, normalizeBaseUrl, testChatModel } from '../src/ai/openai.ts'
+import { startFakeOpenAi, type FakeOpenAi } from './fake-openai.ts'
+
+const strict = { allowPrivate: false }
+const open = { allowPrivate: true }
+
+describe('chặn mạng nội bộ', () => {
+  it.each([
+    'http://api.example.org/v1', 'https://localhost/v1', 'https://127.0.0.1/v1', 'https://10.0.0.5/v1', 'https://192.168.1.10/v1',
+    'https://169.254.169.254/latest', 'https://[::1]/v1', 'https://[fd00::1]/v1', 'https://metadata.google.internal/v1',
+    'https://printer.local/v1', 'https://intranet/v1', 'https://user:pass@api.openai.com/v1', 'ftp://api.openai.com/v1',
+  ])('từ chối %s', url => {
+    expect(() => checkUrl(url, strict)).toThrow()
+  })
+
+  it('nhận địa chỉ https công khai', () => {
+    expect(checkUrl('https://api.openai.com/v1', strict).hostname).toBe('api.openai.com')
+    expect(checkUrl('https://8.8.8.8/v1', strict).hostname).toBe('8.8.8.8')
+  })
+
+  it('kiểm tra IP thật sau khi phân giải tên miền', async () => {
+    const pointsInside = async () => [{ address: '10.1.2.3', family: 4 }]
+    await expect(publicFetch('https://evil.example.org/v1/models', {}, strict, pointsInside)).rejects.toMatchObject({ code: 'private_address' })
+    const mixed = async () => [{ address: '8.8.8.8', family: 4 }, { address: '127.0.0.1', family: 4 }]
+    await expect(publicFetch('https://evil.example.org/v1/models', {}, strict, mixed)).rejects.toMatchObject({ code: 'private_address' })
+    expect(isPublicAddress('::ffff:127.0.0.1')).toBe(false)
+  })
+
+  it('không theo chuyển hướng', async () => {
+    const server = createServer((_, response) => { response.writeHead(302, { location: 'http://169.254.169.254/' }); response.end() })
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    const { port } = server.address() as AddressInfo
+    await expect(publicFetch(`http://127.0.0.1:${port}/`, {}, open)).rejects.toMatchObject({ code: 'redirect' })
+    server.close()
+  })
+
+  it('chuẩn hóa Base URL và key', () => {
+    expect(normalizeBaseUrl(' https://api.openai.com/v1/// ', strict)).toBe('https://api.openai.com/v1')
+    expect(() => normalizeBaseUrl('https://api.openai.com/v1?x=1', strict)).toThrow(/\?/)
+    expect(() => normalizeBaseUrl('', strict)).toThrow(/Nhập Base URL/)
+    expect(() => checkApiKey('sk abc')).toThrow()
+    expect(() => checkApiKey('sk-\nabc')).toThrow()
+    expect(checkApiKey(' sk-abc ')).toBe('sk-abc')
+  })
+})
+
+describe('client OpenAI Compatible', () => {
+  let fake: FakeOpenAi
+  beforeAll(async () => { fake = await startFakeOpenAi() })
+  afterAll(async () => { await fake.close() })
+  const connection = () => ({ baseUrl: fake.baseUrl, apiKey: fake.apiKey })
+
+  it('lấy danh sách model', async () => {
+    expect(await listModels(connection(), { policy: open })).toEqual(['gpt-4o-mini', 'gpt-image-1', 'openai/gpt-4o'])
+    expect(fake.requests.at(-1)?.authorization).toBe(`Bearer ${fake.apiKey}`)
+  })
+
+  it('báo rõ từng loại lỗi, không nhắc lại key', async () => {
+    const wrong = { baseUrl: fake.baseUrl, apiKey: 'sk-wrong-secret-value' }
+    const error = await listModels(wrong, { policy: open }).catch(e => e)
+    expect(error).toMatchObject({ code: 'unauthorized' })
+    expect(error.message).not.toContain('sk-wrong-secret-value')
+
+    await expect(listModels({ ...connection(), baseUrl: fake.baseUrl.replace('/v1', '/v2') }, { policy: open })).rejects.toMatchObject({ code: 'models_unsupported' })
+    fake.modelsOverride = { status: 200, body: '<html>dashboard</html>' }
+    await expect(listModels(connection(), { policy: open })).rejects.toMatchObject({ code: 'not_openai_compatible' })
+    fake.modelsOverride = { status: 200, body: '{"data":[]}', headers: { 'content-type': 'application/json' } }
+    await expect(listModels(connection(), { policy: open })).rejects.toMatchObject({ code: 'no_models' })
+    fake.modelsOverride = { status: 503, body: 'down' }
+    await expect(listModels(connection(), { policy: open })).rejects.toMatchObject({ code: 'provider_error' })
+    fake.modelsOverride = null
+    await expect(listModels({ ...connection(), baseUrl: 'http://127.0.0.1:1/v1' }, { policy: open })).rejects.toMatchObject({ code: 'unreachable' })
+  })
+
+  it('gọi thử model viết bài và đọc số token', async () => {
+    const result = await testChatModel(connection(), 'gpt-4o-mini', { policy: open })
+    expect(result).toMatchObject({ reply: 'OK', usage: { input: 12, output: 1 } })
+    await expect(testChatModel(connection(), 'khong-co', { policy: open })).rejects.toMatchObject({ code: 'model_not_found' })
+  })
+})

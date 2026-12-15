@@ -56,6 +56,7 @@ Chỉ dùng **một loại: API tương thích OpenAI**, thêm được **nhiề
 - Vẫn dùng được các hãng đó nếu họ có địa chỉ tương thích OpenAI. Phải thử từng model thật trước khi bàn giao, vì mức tương thích mỗi nơi khác nhau.
 - Chế độ `company`: nhà cung cấp phải trả số token đã dùng thì mới tính được chi phí. Nếu không trả, bài dùng gói Credit sẽ vào "Chờ đối soát". Nút "Kiểm tra model" phải kiểm tra cả điều này.
 - Model lấy từ `GET {base_url}/models`, người dùng chỉ tích chọn. Nhà cung cấp không hỗ trợ `/models` thì không dùng được.
+- Base URL phải là `https://` công khai. CRM chặn địa chỉ nội bộ (localhost, 10.x, 192.168.x, 169.254.x...) và không theo chuyển hướng, để key không bị gửi nhầm chỗ và không ai dùng CRM dò mạng nội bộ. Máy chủ AI tự dựng trong mạng LAN: quản trị bật `AI_ALLOW_PRIVATE_NETWORK=true`. Key riêng của khách luôn bị chặn, không theo biến này.
 
 **Giá model chỉ có ở chế độ `company`**, vì chỉ nơi này cấp số bài hoặc Credit cho khách.
 
@@ -116,6 +117,8 @@ DATABASE_URL=mysql://...
 ENCRYPTION_KEY=...
 PUBLIC_URL=https://crm.example.com
 MEDIA_DIR=/var/lib/crm/media
+# Chỉ bật khi máy chủ AI nằm trong mạng nội bộ của khách (http://, 192.168...).
+AI_ALLOW_PRIVATE_NETWORK=false
 ```
 
 1. Tạo database trống và `ENCRYPTION_KEY` mới. Giao khách cất giữ khóa; mất khóa là mất toàn bộ key AI đã lưu.

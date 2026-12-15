@@ -18,9 +18,10 @@ describeDb('migrate', () => {
 
   it('tạo đủ bảng, chạy lại không làm gì', async () => {
     const url = await emptyDatabase()
-    expect(await pendingMigrations(url)).toEqual([latestMigration])
-    expect((await migrate(url)).applied).toEqual([latestMigration])
-    expect(await migrate(url)).toEqual({ applied: [], skipped: [latestMigration] })
+    const all = (await readdir(migrationsDir())).filter(name => name.endsWith('.sql')).sort().map(name => name.slice(0, -4))
+    expect(await pendingMigrations(url)).toEqual(all)
+    expect((await migrate(url)).applied).toEqual(all)
+    expect(await migrate(url)).toEqual({ applied: [], skipped: all })
     expect(await pendingMigrations(url)).toEqual([])
     const db = createDatabase(url)
     expect(await schemaVersion(db)).toBe(latestMigration)
@@ -36,7 +37,7 @@ describeDb('migrate', () => {
     temp.push(dir)
     await cp(migrationsDir(), dir, { recursive: true })
     await migrate(url, dir)
-    await writeFile(join(dir, `${latestMigration}.sql`), '-- sửa\n', { flag: 'a' })
+    await writeFile(join(dir, '0001_schema.sql'), '-- sửa\n', { flag: 'a' })
     await expect(migrate(url, dir)).rejects.toThrow(/đã bị sửa/)
   })
 
