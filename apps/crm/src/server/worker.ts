@@ -41,7 +41,7 @@ export async function workerData() {
     now,
     writing: { workers: writers, shared: false, limit: settings.writerConcurrency, running: count(writing), waiting: count(waiting) },
     sending: { workers: senders, shared: !webhooks.length, limit: settings.deliveryConcurrency, running: Number(sending.n), waiting: Number(pending.n) },
-    queue: providers.map(provider => ({
+    queue: providers.filter(provider => provider.purpose === 'text').map(provider => ({
       name: provider.name, code: provider.code, status: provider.status, limit: provider.limits.maxConcurrency,
       running: count(writing, provider.code), waiting: count(waiting, provider.code),
     })),

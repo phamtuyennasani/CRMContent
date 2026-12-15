@@ -25,9 +25,9 @@ async function mutate<T>(work: (ctx: AiContext) => Promise<T>): Promise<Result<T
 
 const field = (form: FormData, key: string) => String(form.get(key) ?? '').trim()
 
-export async function connect(form: FormData) {
+export async function connect(purpose: Purpose, form: FormData) {
   return mutate(ctx => connectProvider(ctx, {
-    name: field(form, 'name'), baseUrl: field(form, 'baseUrl'), apiKey: field(form, 'apiKey'),
+    purpose, name: field(form, 'name'), baseUrl: field(form, 'baseUrl'), apiKey: field(form, 'apiKey'),
   }))
 }
 
@@ -46,18 +46,13 @@ export async function checkModel(code: string, confirmCharge: boolean): Promise<
   return mutate(ctx => testModel(ctx, code, { confirmCharge: confirmCharge === true }))
 }
 
-export type Edit = 'provider' | 'key' | 'limits' | 'model' | 'deleteModel' | 'deleteProvider'
+export type Edit = 'provider' | 'limits' | 'model' | 'deleteModel' | 'deleteProvider'
 
 export async function edit(kind: Edit, code: string, form: FormData) {
   return mutate(async ctx => {
     const name = field(form, 'name')
     switch (kind) {
-      case 'provider': return updateProvider(ctx, code, { name, baseUrl: field(form, 'baseUrl') })
-      case 'key': {
-        const apiKey = field(form, 'apiKey')
-        if (!apiKey) throw new UserError('invalid_input', 'Nhập API key mới.')
-        return updateProvider(ctx, code, { apiKey })
-      }
+      case 'provider': return updateProvider(ctx, code, { name, baseUrl: field(form, 'baseUrl'), apiKey: field(form, 'apiKey') })
       case 'limits': return updateProvider(ctx, code, { limits: {
         maxConcurrency: Number(field(form, 'maxConcurrency')),
         requestsPerMinute: Number(field(form, 'requestsPerMinute')),

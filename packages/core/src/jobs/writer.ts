@@ -294,7 +294,8 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
         await tx.deleteFrom('article_images').where('job_id', '=', jobId).where('status', '=', 'pending').execute()
         for (const plan of value.images) {
           await tx.insertInto('article_images').values({
-            id: randomUUID(), job_id: jobId, slot: plan.slot, section_index: plan.sectionIndex, prompt: plan.prompt, alt: plan.alt, status: 'pending',
+            id: randomUUID(), job_id: jobId, slot: plan.slot, section_index: plan.sectionIndex,
+            prompt: plan.prompt, alt: plan.alt, caption: plan.caption, status: 'pending',
           }).execute()
         }
       })
@@ -310,7 +311,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
         ? await selectLinkCandidates(db, { siteId: site.id, domain: site.domain, keyword: job.keyword, context: outline.sections.map(s => s.heading).join(' '), excludeIds: excluded })
         : []
       const allowedLinks = new Set([...candidates.map(item => item.url), ...(source ? linksOf(source.content) : [])])
-      const task = articleTask(input, outline, candidates.length ? candidates : null)
+      const task = articleTask(input, outline, candidates.length ? candidates : null, progress.images)
       const result = await chat('draft', text, task)
       if (result.finishReason === 'length') {
         throw new WriteError('ai_truncated', 'AI dùng hết giới hạn token đầu ra trước khi viết xong bài. Token suy luận cũng tính vào giới hạn này.', true)

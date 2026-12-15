@@ -44,9 +44,12 @@
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
 .article { padding: 40px clamp(28px, 4vw, 56px) 60px; }
 .article, .translation { overflow-wrap: anywhere; font: 400 18px/31px var(--font-serif); color: var(--ink-body); }
-.article img, .images img, .translation img { display: block; width: 100%; height: auto; border-radius: 16px; margin-bottom: 24px; }
+.article img, .images img, .translation img { display: block; max-width: 100%; height: auto; border-radius: 16px; margin: 0 auto 24px; }
 .article > img { margin-bottom: 28px; }
-.article figure { margin: 20px 0; }
+.article figure, .translation figure { margin: 20px 0; break-inside: avoid; }
+.images figure { margin: 0 0 16px; }
+:is(.article, .translation, .images) figure img { margin-bottom: 0; }
+:is(.article, .translation, .images) figcaption { margin-top: 8px; color: var(--ink-3); font: var(--type-secondary); text-align: center; text-wrap: pretty; }
 .article .lead { font-size: 20px; line-height: 33px; margin-bottom: 36px; }
 .article :is(p, li) { margin: 0 0 16px; }
 .article li::marker { font-size: 14px; }

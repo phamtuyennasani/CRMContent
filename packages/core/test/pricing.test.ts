@@ -35,7 +35,8 @@ describeDb('bảng giá', () => {
     const ctx = { db, encryptionKey: Buffer.alloc(32, 5), policy: { allowPrivate: true } }
     const { code } = await connectProvider(ctx, { name: 'A', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
     await addModels(ctx, code, 'text', ['gpt-4o-mini'])
-    await addModels(ctx, code, 'image', ['gpt-image-1'])
+    const studio = await connectProvider(ctx, { purpose: 'image', name: 'A', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
+    await addModels(ctx, studio.code, 'image', ['gpt-image-1'])
   })
   afterAll(async () => { await db?.destroy(); await fake.close() })
 

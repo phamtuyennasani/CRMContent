@@ -139,6 +139,20 @@ describeDb('API /v1 tương thích bản cũ', () => {
     expect(await send(body)).toMatchObject({ status: 401 })
   })
 
+  it('kết quả API giữ chú thích ngay dưới ảnh trong Content và tách riêng ảnh đại diện', async () => {
+    const studio = await connectProvider(writer, { purpose: 'image', name: 'Studio', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
+    await addModels(writer, studio.code, 'image', ['gpt-image-1'])
+    const created = await call('POST', '/v1/article-jobs', { body: writing({ generate_images: true }), idem: 'photo-1' })
+    expect(created.status).toBe(202)
+    const jobId = (created.body as { job_id: string }).job_id
+    expect(await write()).toBe('ready')
+    const result = await call('GET', `/v1/article-jobs/${jobId}/result`)
+    expect(result.status).toBe(200)
+    const [article] = result.body as [{ Content: string, Image: { Url: string } }]
+    expect(article.Content.match(/<figure><img [^>]+><figcaption>[^<]+<\/figcaption><\/figure>/g)).toHaveLength(2)
+    expect(article.Content).not.toContain(article.Image.Url)
+  })
+
   it('viết bài ngay: 202, trạng thái, kết quả, Idempotency-Key', async () => {
     expect(await call('POST', '/v1/article-jobs', { body: writing() })).toMatchObject({ status: 400, body: { error: { code: 'invalid_request' } } })
     expect(await call('POST', '/v1/article-jobs', { body: { ...writing(), extra: 1 }, idem: 'a' })).toMatchObject({ status: 400 })

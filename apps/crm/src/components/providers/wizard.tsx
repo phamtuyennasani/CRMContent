@@ -7,15 +7,18 @@ import { routes } from '@crm/core/mode'
 import { Check16Bold, Check13, Search17 } from '@/components/icons'
 import { Button, Checkbox, Dialog, Field, Notice, PasswordInput, TextInput } from '@/components/ui'
 import { connect, saveModels } from '@/app/(app)/nha-cung-cap-api/actions'
+import type { ProviderConnection } from '@/server/providers'
 import { useOperation } from './use-operation'
+import { ImageSizeField } from './image-size-field'
 import { number } from './format'
 import styles from '@/app/(app)/nha-cung-cap-api/providers.module.css'
 
 type Source = { name: string, code: string, models: ListedModel[] }
 
-function Steps({ step }: { step: number }) {
+function Steps({ step, purpose }: { step: number, purpose: Purpose }) {
+  const labels = ['Kết nối', purpose === 'image' ? 'Model tạo ảnh' : 'Model viết bài']
   return <ol className={styles.steps}>
-    {['Kết nối', 'Model viết bài', 'Model tạo ảnh'].map((label, index) => (
+    {labels.map((label, index) => (
       <li key={label} aria-current={index === step ? 'step' : undefined}>
         <span data-done={index < step}>{index < step ? <Check13 /> : index + 1}</span>{label}
       </li>
@@ -23,35 +26,52 @@ function Steps({ step }: { step: number }) {
   </ol>
 }
 
-export function NewProvider({ returnTo }: { returnTo: string }) {
+export function ConnectionFields({ provider }: { provider?: ProviderConnection }) {
+  const [address, setAddress] = useState(provider?.baseUrl ?? '')
+  const keepKey = !!provider && address.trim().replace(/\/+$/, '') === provider.baseUrl
+  return <>
+    <Field label="Tên nhà cung cấp" required>
+      <TextInput name="name" defaultValue={provider?.name} maxLength={160} autoComplete="off" />
+    </Field>
+    <Field label="Base URL" required>
+      <TextInput name="baseUrl" type="url" maxLength={500} placeholder="https://api.example.com/v1"
+        value={address} onChange={event => setAddress(event.target.value)} />
+    </Field>
+    <Field label={provider ? 'API key mới' : 'API key'} required={!keepKey}
+      hint={keepKey ? 'Để trống để giữ key hiện tại.' : provider ? 'Nhập key cho Base URL mới.' : 'Sau khi lưu, bạn chỉ thấy 4 ký tự cuối của key.'}>
+      <PasswordInput name="apiKey" autoComplete="new-password" maxLength={1000}
+        placeholder={keepKey ? '••••••••' + provider.suffix : undefined} />
+    </Field>
+  </>
+}
+
+export function NewProvider({ returnTo, purpose }: { returnTo: string, purpose: Purpose }) {
   const router = useRouter()
   const [source, setSource] = useState<Source>()
-  const [purpose, setPurpose] = useState<Purpose>('text')
   const { pending, run, error } = useOperation()
   const close = () => router.replace(source ? routes.providers + '?ncc=' + encodeURIComponent(source.code) : returnTo, { scroll: false })
 
-  if (source) return <ModelPicker key={purpose} source={source} purpose={purpose} close={close}
-    next={purpose === 'text' ? () => setPurpose('image') : close} />
+  if (source) return <ModelPicker source={source} purpose={purpose} close={close} connecting />
+
+  const title = purpose === 'image' ? 'Kết nối API tạo ảnh' : 'Kết nối API viết bài'
 
   return (
     <div className={styles.wizard}>
-      <Dialog open width={620} title="Thêm nhà cung cấp" onClose={close} dismissible={!pending} actions={<>
+      <Dialog open width={620} title={title} onClose={close} dismissible={!pending} actions={<>
         <Button variant="ghost" disabled={pending} onClick={close}>Hủy</Button>
         <Button type="submit" form="connect-provider" loading={pending}>Kết nối</Button>
       </>}>
-        <Steps step={0} />
+        <Steps step={0} purpose={purpose} />
         <form id="connect-provider" className="stack" onSubmit={event => {
           event.preventDefault()
           const data = new FormData(event.currentTarget)
-          run(() => connect(data), result => setSource({
+          run(() => connect(purpose, data), result => setSource({
             name: String(data.get('name')).trim(), code: result.code, models: result.models.map(id => ({ id, saved: {} })),
           }))
         }}>
-          <Field label="Tên nhà cung cấp" required><TextInput name="name" maxLength={160} autoComplete="off" /></Field>
-          <Field label="Base URL" required><TextInput name="baseUrl" type="url" maxLength={500} placeholder="https://api.example.com/v1" /></Field>
-          <Field label="API key" required hint="Sau khi lưu, bạn chỉ thấy 4 ký tự cuối của key.">
-            <PasswordInput name="apiKey" autoComplete="new-password" maxLength={1000} />
-          </Field>
+          <p className={styles.hint}>Dùng API tương thích OpenAI. CRM lấy danh sách model từ /models
+            {purpose === 'image' ? ' và không tạo ảnh thử.' : ' để bạn chọn model viết bài.'}</p>
+          <ConnectionFields />
           {error && <Notice tone="error">{error}</Notice>}
         </form>
       </Dialog>
@@ -59,8 +79,8 @@ export function NewProvider({ returnTo }: { returnTo: string }) {
   )
 }
 
-export function ModelPicker({ source, purpose, close, next }: {
-  source: Source, purpose: Purpose, close: () => void, next?: () => void
+export function ModelPicker({ source, purpose, close, connecting }: {
+  source: Source, purpose: Purpose, close: () => void, connecting?: boolean
 }) {
   const { pending, run, error } = useOperation()
   const [query, setQuery] = useState('')
@@ -71,21 +91,19 @@ export function ModelPicker({ source, purpose, close, next }: {
   const filtered = source.models.filter(item => item.id.toLowerCase().includes(query.trim().toLowerCase()))
   return (
     <div className={styles.wizard}>
-      <Dialog open width={620} title={next ? 'Thêm nhà cung cấp' : 'Chọn model ' + group}
+      <Dialog open width={620} title={'Chọn model ' + group}
         onClose={close} dismissible={!pending} actions={<>
-          <Button variant="ghost" disabled={pending} onClick={next ?? close}>{next ? 'Bỏ qua nhóm này' : 'Hủy'}</Button>
+          <Button variant="ghost" disabled={pending} onClick={close}>{connecting ? 'Chọn sau' : 'Hủy'}</Button>
           <Button disabled={!selected.length} loading={pending} onClick={() =>
-            run(() => saveModels(source.code, purpose, selected, size), next ?? close)}>
-            {next ? (text ? 'Tiếp: model tạo ảnh' : 'Hoàn tất') : 'Thêm model'}
+            run(() => saveModels(source.code, purpose, selected, size), close)}>
+            {connecting ? 'Hoàn tất' : 'Thêm model'}
           </Button>
         </>}>
-        {next && <Steps step={text ? 1 : 2} />}
+        {connecting && <Steps step={1} purpose={purpose} />}
         <div className={styles.picker}>
           <p className={styles.connected}><Check16Bold />Đã kết nối {source.name} · lấy về {number(source.models.length)} model</p>
           <p>Chọn model dùng để <strong>{group}</strong>. Nhà cung cấp không cho biết loại model nên bạn tự chọn đúng nhóm.</p>
-          {!text && <Field label="Kích thước ảnh (tùy chọn)">
-            <TextInput value={size} placeholder="1536x1024" onChange={event => setSize(event.target.value)} />
-          </Field>}
+          {!text && <ImageSizeField value={size} onChange={event => setSize(event.target.value)} />}
           <div className={styles.row}>
             <TextInput type="search" icon={<Search17 />} aria-label="Tìm model" placeholder="Tìm model"
               value={query} onChange={event => setQuery(event.target.value)} />

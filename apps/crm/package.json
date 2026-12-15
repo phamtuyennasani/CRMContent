@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "pnpm --filter @crm/widget build && next dev",
+    "dev:watch": "next dev -H 127.0.0.1",
     "build": "pnpm --filter @crm/widget build && next build",
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit"

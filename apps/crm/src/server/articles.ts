@@ -222,7 +222,7 @@ export async function writerOptions(ctx: Context, customer: string, at: Date, wo
     const priced = plan?.kind !== 'credits' || (await currentPrice(db, m.code, at))?.mode === 'image'
     const hold = plan?.kind === 'credits' && selected?.quote && priced
       ? await creditHold(db, { ...plan, textModel: selected.code, imageModel: m.code, words, at }) : null
-    return { code: m.code, label: m.name, priced, total: hold ? Number(hold.amount) : null }
+    return { code: m.code, label: m.name, provider: names.get(m.providerCode), priced, total: hold ? Number(hold.amount) : null }
   }))
   return {
     customer: id, balance, models, imageModels, model: selected?.code ?? '', research: settings.researchEnabled,

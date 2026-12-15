@@ -1,3 +1,4 @@
+import { defaultImageSize } from '../media/image-size.ts'
 import { checkUrl, NetworkError, publicFetch, readJson, type FetchPolicy, type Resolver } from './public-fetch.ts'
 
 /** API tương thích OpenAI: loại nhà cung cấp duy nhất mà CRM hỗ trợ. */
@@ -133,13 +134,31 @@ export async function testChatModel(connection: Connection, model: string, optio
 
 export type GeneratedImage = { kind: 'base64', data: string } | { kind: 'url', url: string }
 
+function rejectsImageSize(body: unknown): boolean {
+  const response = object(body)
+  const error = object(response.error ?? body)
+  if (error.param) return error.param === 'size'
+  if (error.code === 'invalid_size' || error.code === 'unsupported_size') return true
+  if (Array.isArray(response.detail)) return response.detail.some(issue => {
+    const path = object(issue).loc
+    return Array.isArray(path) && path.at(-1) === 'size'
+  })
+  const message = String(error.message ?? response.detail ?? '')
+  return message.includes(defaultImageSize) || /\b(?:image[_ ]size|invalid size|unsupported size|size (?:is|must|should|not))\b|["']size["']|kích thước ảnh/i.test(message)
+}
+
 /** Tạo một ảnh thật. Có tính phí ở nhà cung cấp, nên chỉ gọi khi người dùng đã đồng ý. */
 export async function generateImage(connection: Connection, model: string, prompt: string, size: string | null, options: ClientOptions) {
   const started = Date.now()
-  const { status, body } = await call(connection, '/images/generations', {
-    method: 'POST', timeoutMs: 180_000, maxBytes: 32 * 1024 * 1024,
-    body: { model, prompt, n: 1, ...(size ? { size } : {}) },
+  const init = { method: 'POST' as const, timeoutMs: 180_000, maxBytes: 32 * 1024 * 1024 }
+  const base = { model, prompt, n: 1 }
+  let { status, body } = await call(connection, '/images/generations', {
+    ...init, body: { ...base, size: size ?? defaultImageSize },
   }, options)
+  // Một số model chỉ chấp nhận vài kích thước cố định. Giữ nguyên cấu hình người dùng đã nhập.
+  if (size === null && (status === 400 || status === 422) && rejectsImageSize(body)) {
+    ({ status, body } = await call(connection, '/images/generations', { ...init, body: base }, options))
+  }
   if (status < 200 || status >= 300) {
     throw failure(status, body, connection.apiKey, () => new ProviderError('model_not_found', `Nhà cung cấp không nhận model "${model}" hoặc không hỗ trợ /images/generations.`))
   }

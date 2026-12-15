@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { dayOf, routes, vietnamDay } from '@crm/core'
+import { defaultImageSize } from '@crm/core/image-size'
 import { Alert16, KeyLight, Plus } from '@/components/icons'
 import { Badge, ButtonLink, Card, EmptyState, Notice, PageHeader, StatusBadge, Table, Topbar } from '@/components/ui'
 import { day, number, pageNumber, unit, type Query } from '@/components/customers/format'
@@ -49,7 +50,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
           <div className={styles.chips}>
             {connection.isDefault && <Badge className={styles.star ?? ''}>★ Mặc định {connection.purpose === 'text' ? 'viết bài' : 'tạo ảnh'}</Badge>}
             <Badge>{connection.model}</Badge>
-            {connection.imageSize && <Badge>{connection.imageSize}</Badge>}
+            {connection.purpose === 'image' && <Badge>{(connection.imageSize ?? defaultImageSize).replace('x', '×')}</Badge>}
           </div>
           <KeyActions connection={connection} />
         </Card>)}

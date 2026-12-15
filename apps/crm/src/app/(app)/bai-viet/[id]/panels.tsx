@@ -15,11 +15,14 @@ export function Editorial({ data }: Props) {
   return <div className={`stack ${styles.panels}`}>
     {job.generateImages && <Card title="Hình ảnh">
       <div className={styles.images}>{job.images.map(image => <section key={image.id}>
-        {image.url && <img src={image.url} alt={image.alt} />}
-        <h3>{image.slot ? `Ảnh ${image.slot} · Phần ${image.sectionIndex}` : 'Ảnh đại diện'}</h3>
+        {image.url && <figure>
+          <img src={image.url} alt={image.alt} />
+          {image.slot > 0 && (image.caption || image.alt) && <figcaption>{image.caption?.trim() || image.alt}</figcaption>}
+        </figure>}
+        <h3>{image.slot ? `Ảnh ${image.slot}` : 'Ảnh đại diện'}{image.slot > 0 && image.sectionIndex != null && ` · Phần ${image.sectionIndex}`}</h3>
         <Badge status={image.status === 'failed' ? 'error' : image.status === 'ready' ? 'success' : 'wait'}>{imageLabels[image.status]}</Badge>
         {image.errorMessage && <Notice tone="error">{image.errorMessage}</Notice>}
-        <p>{image.alt}</p>
+        <details><summary>Văn bản thay thế</summary>{image.alt}</details>
         <details><summary>Mô tả tạo ảnh</summary>{image.prompt}</details>
         {image.url && <a href={image.url} download>Tải ảnh</a>}
       </section>)}</div>

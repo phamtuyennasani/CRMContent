@@ -393,7 +393,7 @@ Chỉ xóa được khách khi không còn website và bài viết.
 
 ### 7.11 Nhà cung cấp API (quản trị)
 
-**Thêm được nhiều nhà cung cấp**, tất cả cùng một loại: API tương thích OpenAI. Không có bước chọn loại, không có logo hãng. Giao diện giống nhau ở cả hai chế độ, trừ phần giá chỉ có ở chế độ Công ty.
+**API viết bài** và **API tạo ảnh** có hai khu vực riêng. Mỗi khu vực cho phép thêm nhiều nhà cung cấp tương thích OpenAI và đặt model mặc định riêng. Giao diện giống nhau ở cả hai chế độ, trừ phần giá chỉ có ở chế độ Công ty.
 
 **Form thêm nhà cung cấp**, ba trường bắt buộc:
 
@@ -405,16 +405,15 @@ Chỉ xóa được khách khi không còn website và bài viết.
 
 Bấm "Kết nối": hệ thống gọi `/models` của nhà cung cấp bằng key vừa nhập. Lấy được danh sách thì lưu và sang bước chọn model. Không được thì giữ nguyên form và nói rõ: sai địa chỉ, sai key, máy chủ không phản hồi, hay nhà cung cấp không hỗ trợ `/models`.
 
-**Bước chọn model:** người dùng **không gõ mã model**. Danh sách lấy về có ô tìm kiếm, tích chọn nhiều, "Đã chọn 3". Có nơi trả về hàng trăm model, gồm cả model tạo ảnh hoặc âm thanh, nên mặc định không chọn sẵn model nào. Người dùng chọn riêng model viết bài và model tạo ảnh, vì nhà cung cấp không cho biết loại; có nút bỏ qua nhóm không dùng.
+**Chọn model** từ danh sách trả về, có ô tìm kiếm và cho phép tích nhiều model. Vì nhà cung cấp có thể trả về nhiều loại model, mặc định không tích sẵn model nào. Chỉ chọn model cho loại API đang kết nối. Có thể bấm **Chọn sau**.
 
-**Danh sách:** tên, Base URL, số model đang bật, trạng thái (Hoạt động, Đang tắt, Lỗi key).
+Mỗi kết nối hiển thị tên, Base URL, key đã che và trạng thái (Hoạt động, Đang tắt, Lỗi key).
 
 **Chi tiết nhà cung cấp**
-- Sửa tên, Base URL, thay key, bật hoặc tắt, "Kiểm tra kết nối".
-- Nút "Cập nhật model" lấy lại danh sách từ nhà cung cấp để chọn thêm. Model đang dùng mà nhà cung cấp không còn liệt kê thì hiện nhãn "Không còn trong danh sách", không tự tắt hay xóa.
+- **Cập nhật API viết bài** và **Cập nhật API tạo ảnh** mở hai biểu mẫu độc lập. Cho phép trùng tên giữa hai loại API. Cần nhập key khi đổi Base URL.
+- Mỗi kết nối có công tắc bật tắt riêng. Trong **Quản lý model**, bấm **Kiểm tra kết nối** hoặc **Chọn model** để lấy lại danh sách từ nhà cung cấp. Model đang dùng mà nhà cung cấp không còn liệt kê thì hiện nhãn "Không còn trong danh sách", không tự tắt hay xóa.
 - **Bảng model:** tên hiển thị, mã model, bật/tắt, "Kiểm tra model", sửa tên, xóa. Chế độ Công ty có thêm cột giá hiện tại (`In 4.000 ₫ · Out 16.000 ₫` hoặc `10.000 ₫ / 1M token`) hoặc "Chưa có giá".
 - Chế độ Công ty: model chưa có giá thì **không dùng được với gói Credit**. Phải hiện cảnh báo này ngay tại dòng model, kèm nút "Nhập giá".
-- **Hai nhóm model [MỚI]:** "Model viết bài" và "Model tạo ảnh", mỗi nhóm có bảng và nút "Chọn model" riêng. Một nhà cung cấp có thể chỉ dùng một nhóm. Mỗi nhóm đặt được một model mặc định cho toàn hệ thống.
 - **Model tạo ảnh** có thêm kích thước ảnh. "Kiểm tra model" hiện ảnh thử, và phải hỏi trước vì có tính phí.
 - **Giới hạn** (đóng sẵn): số yêu cầu đồng thời, yêu cầu/phút, token/phút.
 

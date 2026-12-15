@@ -37,11 +37,16 @@ Nếu có `DATABASE_URL` khác rỗng, CRM ưu tiên URL đó để tương thí
 pnpm install
 pnpm crm setup       # tạo bảng, ghi chế độ, tạo tài khoản quản trị
 pnpm crm check       # kiểm tra cấu hình, migration và khóa mã hóa
-pnpm dev             # CRM ở http://localhost:3000
-pnpm worker          # chạy ở terminal thứ hai
+pnpm dev:all         # CRM ở http://127.0.0.1:3000, worker và widget
 ```
 
-CRM và worker dùng chung `.env` ở thư mục gốc. Khởi động lại cả hai sau khi đổi kết nối.
+### Tự cập nhật khi sửa code
+
+Chạy `pnpm dev:all` trong một terminal. Khi lưu file, Next.js cập nhật trang CRM, Node.js khởi động lại worker nếu mã nguồn mà worker sử dụng thay đổi và esbuild đóng gói lại widget. Tải lại trang nhúng widget để xem bản mới. Nhấn `Ctrl+C` để dừng cả ba.
+
+Để chạy riêng từng phần, dùng `pnpm dev` cho CRM và `pnpm worker:dev` cho worker ở terminal khác. Lệnh `pnpm worker` vẫn chạy bình thường và không tự khởi động lại khi sửa code.
+
+CRM và worker dùng chung `.env` ở thư mục gốc. Sau khi sửa file này, dừng và chạy lại các tiến trình để nạp cấu hình mới.
 
 Khi chạy `pnpm dev` (`NODE_ENV=development`), bạn đăng nhập bằng tên tài khoản và mật khẩu, kể cả khi đã cấu hình SMTP. Bản production vẫn yêu cầu OTP trên thiết bị mới nếu tài khoản có email đã xác minh và CRM đã bật SMTP. Đổi email vẫn cần mã xác minh ở cả hai môi trường.
 

@@ -98,7 +98,8 @@ describeDb('gửi bài về website', () => {
     const ai: AiContext = { db, encryptionKey, policy: { allowPrivate: true } }
     const provider = await connectProvider(ai, { name: 'Fake', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
     const [model] = await addModels(ai, provider.code, 'text', ['gpt-4o-mini'])
-    await addModels(ai, provider.code, 'image', ['gpt-image-1'])
+    const studio = await connectProvider(ai, { purpose: 'image', name: 'Fake', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
+    await addModels(ai, studio.code, 'image', ['gpt-image-1'])
     customerId = await createCustomer(db, 'company', { name: 'Khách', plan: { kind: 'articles', dailyLimit: 20, monthlyLimit: 100, models: [model!], ...terms } })
     const sites: SiteContext = { db, encryptionKey, sitePolicy: { allowPrivate: true } }
     siteId = await createSite(sites, { mode: 'company', customerId: null }, { customerId, name: 'Blog', domain: 'anphat.vn', webhookUrl: hookUrl })
@@ -135,6 +136,7 @@ describeDb('gửi bài về website', () => {
     expect(Object.keys(payload[0]).sort()).toEqual(['Content', 'Desc', 'Description', 'FocusKeyword', 'Image', 'Keywords', 'SeoTitle', 'Slug', 'Title'])
     expect(payload[0].Image.Url).toMatch(/^https:\/\/crm\.test\/media\//)
     expect(payload[0].Content.match(/<figure>/g)).toHaveLength(2)
+    expect(payload[0].Content.match(/<figcaption>[^<]+<\/figcaption><\/figure>/g)).toHaveLength(2)
     expect(row).toMatchObject({ status: 'delivered', attempt_count: 1, http_status: 200, id_post: 101, lease_token: null })
     expect(await db.selectFrom('media_files').select('delivered_at').where('delivered_at', 'is', null).execute()).toEqual([])
     const detail = await getDelivery(db, admin, row.id)

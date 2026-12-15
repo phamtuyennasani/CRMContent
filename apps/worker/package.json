@@ -2,7 +2,10 @@
   "name": "@crm/worker",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node src/main.ts" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev:watch": "node --watch --watch-preserve-output src/main.ts"
+  },
   "dependencies": {
     "@crm/core": "workspace:*",
     "@crm/db": "workspace:*"

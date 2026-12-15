@@ -121,6 +121,7 @@ export interface AiProviders {
    */
   last_error_code: string | null;
   max_concurrency: Generated<number>;
+  purpose: Generated<"image" | "text">;
   requests_per_minute: Generated<number>;
   tokens_per_minute: Generated<number>;
   updated_at: Generated<Date>;

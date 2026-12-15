@@ -25,9 +25,10 @@ describeDb('hạn mức', () => {
     await db?.destroy()
     db = (await freshDatabase()).db
     await db.insertInto('ai_providers').values({ code: 'p', display_name: 'P', base_url: 'https://a.example.com/v1', api_key_encrypted: 'x' }).execute()
+    await db.insertInto('ai_providers').values({ code: 'i', purpose: 'image', display_name: 'P', base_url: 'https://i.example.com/v1', api_key_encrypted: 'y' }).execute()
     await db.insertInto('ai_models').values([
       { code: 'gpt', provider_code: 'p', purpose: 'text', upstream_model: 'gpt', display_name: 'GPT' },
-      { code: 'img', provider_code: 'p', purpose: 'image', upstream_model: 'img', display_name: 'IMG' },
+      { code: 'img', provider_code: 'i', purpose: 'image', upstream_model: 'img', display_name: 'IMG' },
     ]).execute()
   })
   afterAll(async () => { await db?.destroy() })

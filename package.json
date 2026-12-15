@@ -8,6 +8,8 @@
   },
   "scripts": {
     "dev": "pnpm --filter @crm/app dev",
+    "dev:all": "pnpm --filter \"./apps/*\" --parallel run dev:watch",
+    "worker:dev": "pnpm --filter @crm/worker dev:watch",
     "build": "pnpm --filter @crm/app build",
     "start": "pnpm --filter @crm/app start",
     "worker": "node apps/worker/src/main.ts",

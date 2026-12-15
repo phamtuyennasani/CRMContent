@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.ts"
+    "build": "node build.ts",
+    "dev:watch": "node build.ts --watch"
   },
   "dependencies": {
     "dompurify": "^3.4.18"

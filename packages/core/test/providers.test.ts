@@ -23,7 +23,8 @@ describeDb('nhà cung cấp API và model', () => {
   })
   afterAll(async () => { await db?.destroy(); await fake.close() })
 
-  const connect = (name = 'OpenRouter') => connectProvider(ctx, { name, baseUrl: `${fake.baseUrl}/`, apiKey: fake.apiKey })
+  const connect = (name = 'OpenRouter', purpose: 'text' | 'image' = 'text') =>
+    connectProvider(ctx, { purpose, name, baseUrl: `${fake.baseUrl}/`, apiKey: fake.apiKey })
 
   it('kết nối: gọi /models rồi mới lưu, key được mã hóa', async () => {
     const { code, models } = await connect()
@@ -49,19 +50,23 @@ describeDb('nhà cung cấp API và model', () => {
     expect(await addModels(ctx, first.code, 'text', ['gpt-4o-mini', 'openai/gpt-4o'])).toEqual(['gpt-4o-mini', 'openai-gpt-4o'])
     expect(await addModels(ctx, first.code, 'text', ['gpt-4o-mini'])).toEqual([])
     expect(await addModels(ctx, second.code, 'text', ['gpt-4o-mini'])).toEqual(['gpt-4o-mini-2'])
-    await expect(addModels(ctx, first.code, 'image', ['gpt-image-1'], { imageSize: 'to' })).rejects.toMatchObject({ code: 'invalid_input' })
-    expect(await addModels(ctx, first.code, 'image', ['gpt-image-1'], { imageSize: '1536x1024' })).toEqual(['gpt-image-1'])
+    const studio = await connect('Nhà A', 'image')
+    await expect(addModels(ctx, first.code, 'image', ['gpt-image-1'])).rejects.toThrow(/không khớp/)
+    await expect(addModels(ctx, studio.code, 'text', ['gpt-4o-mini'])).rejects.toThrow(/không khớp/)
+    await expect(addModels(ctx, studio.code, 'image', ['gpt-image-1'], { imageSize: 'to' })).rejects.toMatchObject({ code: 'invalid_input' })
+    expect(await addModels(ctx, studio.code, 'image', ['gpt-image-1'], { imageSize: '1536x1024' })).toEqual(['gpt-image-1'])
 
     const text = await availableModels(db, 'text')
     expect(text.filter(model => model.isDefault).map(model => model.code)).toEqual(['gpt-4o-mini'])
     const image = await availableModels(db, 'image')
     expect(image).toMatchObject([{ code: 'gpt-image-1', isDefault: true, imageSize: '1536x1024' }])
     const providers = await listProviders(db)
-    expect(providers.find(provider => provider.code === first.code)).toMatchObject({ status: 'active', enabledModels: { text: 2, image: 1 } })
+    expect(providers.find(provider => provider.code === first.code)).toMatchObject({ purpose: 'text', enabledModels: { text: 2, image: 0 } })
+    expect(providers.find(provider => provider.code === studio.code)).toMatchObject({ purpose: 'image', enabledModels: { text: 0, image: 1 } })
   })
 
   it('tạo ảnh chỉ có khi có model ảnh đang bật', async () => {
-    const { code } = await connect()
+    const { code } = await connect('Studio', 'image')
     expect(await companyImagesAvailable(db)).toBe(false)
     await addModels(ctx, code, 'image', ['gpt-image-1'])
     expect(await companyImagesAvailable(db)).toBe(true)
@@ -70,6 +75,31 @@ describeDb('nhà cung cấp API và model', () => {
     await updateModel(db, 'gpt-image-1', { enabled: true })
     await updateProvider(ctx, code, { enabled: false })
     expect(await companyImagesAvailable(db)).toBe(false)
+  })
+
+  it('đổi riêng địa chỉ và key tạo ảnh, không gửi key cũ sang địa chỉ mới', async () => {
+    const writing = await connect('A')
+    const studio = await connect('A', 'image')
+    await addModels(ctx, writing.code, 'text', ['gpt-4o-mini'])
+    await addModels(ctx, studio.code, 'image', ['gpt-image-1'])
+    const text = () => db.selectFrom('ai_providers').selectAll().where('code', '=', writing.code).executeTakeFirstOrThrow()
+    const before = await text()
+    const images = await startFakeOpenAi({ apiKey: 'sk-image-only', models: ['gpt-image-1'] })
+    try {
+      const update = { name: 'B', baseUrl: images.baseUrl }
+      await expect(updateProvider(ctx, studio.code, update)).rejects.toThrow(/API key/)
+      expect(images.requests).toHaveLength(0)
+      await expect(updateProvider(ctx, studio.code, { ...update, apiKey: 'sk-invalid' })).rejects.toMatchObject({ code: 'unauthorized' })
+      expect(await getProvider(db, studio.code)).toMatchObject({ name: 'A', baseUrl: fake.baseUrl })
+      await updateProvider(ctx, studio.code, { ...update, apiKey: images.apiKey })
+      expect(await refreshModels(ctx, studio.code)).toEqual([{ id: 'gpt-image-1', saved: { image: 'gpt-image-1' } }])
+      expect(images.requests.at(-1)?.authorization).toBe('Bearer ' + images.apiKey)
+      await updateProvider(ctx, studio.code, { enabled: false })
+      await deleteProvider(db, studio.code)
+      expect(await text()).toEqual(before)
+      expect(await availableModels(db, 'text')).toMatchObject([{ providerCode: writing.code, isDefault: true }])
+      expect(await availableModels(db, 'image')).toEqual([])
+    } finally { await images.close() }
   })
 
   it('model không còn trong danh sách thì gắn nhãn, không tự xóa', async () => {
@@ -143,7 +173,8 @@ describeDb('nhà cung cấp API và model', () => {
   it('kiểm tra model: viết bài trả lời thử, ảnh phải xác nhận vì tính phí', async () => {
     const { code } = await connect()
     await addModels(ctx, code, 'text', ['gpt-4o-mini'])
-    await addModels(ctx, code, 'image', ['gpt-image-1'])
+    const studio = await connect('Studio', 'image')
+    await addModels(ctx, studio.code, 'image', ['gpt-image-1'])
     expect(await testModel(ctx, 'gpt-4o-mini')).toMatchObject({ reply: 'OK', usageReported: true })
     fake.reportUsage = false
     expect(await testModel(ctx, 'gpt-4o-mini')).toMatchObject({ usageReported: false })

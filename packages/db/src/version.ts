@@ -2,7 +2,7 @@ import { sql } from 'kysely'
 import type { Database } from './client.ts'
 
 /** Tên file migration mới nhất. Test kiểm tra hằng số này khớp với thư mục migrations. */
-export const latestMigration = '0003_site_proof_required'
+export const latestMigration = '0004_provider_purpose'
 
 /** Phiên bản schema đang có trong database, hoặc null nếu chưa cài. */
 export async function schemaVersion(db: Database): Promise<string | null> {

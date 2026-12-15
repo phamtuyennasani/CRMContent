@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { checkUrl, isPublicAddress, publicFetch } from '../src/ai/public-fetch.ts'
-import { checkApiKey, listModels, normalizeBaseUrl, testChatModel } from '../src/ai/openai.ts'
+import { checkApiKey, generateImage, listModels, normalizeBaseUrl, testChatModel } from '../src/ai/openai.ts'
 import { startFakeOpenAi, type FakeOpenAi } from './fake-openai.ts'
 
 const strict = { allowPrivate: false }
@@ -80,5 +80,31 @@ describe('client OpenAI Compatible', () => {
     const result = await testChatModel(connection(), 'gpt-4o-mini', { policy: open })
     expect(result).toMatchObject({ reply: 'OK', usage: { input: 12, output: 1 } })
     await expect(testChatModel(connection(), 'khong-co', { policy: open })).rejects.toMatchObject({ code: 'model_not_found' })
+  })
+
+  it('yêu cầu 1024x576, bỏ size một lần khi model từ chối kích thước mặc định', async () => {
+    const start = fake.requests.length
+    const base = { model: 'gpt-image-1', prompt: 'A concert', n: 1 }
+    fake.image = body => body.size ? { status: 400, error: 'Unsupported image size' } : undefined
+    try {
+      const result = await generateImage(connection(), base.model, base.prompt, null, { policy: open })
+      expect(result.image.kind).toBe('base64')
+      expect(fake.requests.slice(start).map(r => r.body)).toEqual([{ ...base, size: '1024x576' }, base])
+    } finally { fake.image = null }
+  })
+
+  it.each([
+    ['1024x1024', 400, 'Invalid size'],
+    [null, 400, 'content policy'],
+    [null, 503, 'image size unavailable'],
+  ] as const)('không tự đổi cấu hình hay gửi thêm khi lỗi %s %i %s', async (size, status, error) => {
+    const start = fake.requests.length
+    fake.image = () => ({ status, error })
+    try {
+      await expect(generateImage(connection(), 'gpt-image-1', 'A concert', size, { policy: open })).rejects.toMatchObject({
+        code: status === 503 ? 'provider_error' : 'rejected',
+      })
+      expect(fake.requests.slice(start)).toMatchObject([{ body: { size: size ?? '1024x576' } }])
+    } finally { fake.image = null }
   })
 })

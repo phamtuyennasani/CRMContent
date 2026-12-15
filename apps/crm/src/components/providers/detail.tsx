@@ -2,27 +2,28 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import type { ListedModel, ModelTestResult, Purpose } from '@crm/core'
+import type { ListedModel, ModelTestResult } from '@crm/core'
+import { defaultImageSize } from '@crm/core/image-size'
 import { routes } from '@crm/core/mode'
 import { ChevronDown, More } from '@/components/icons'
-import { Badge, Button, ButtonLink, Card, Dialog, Field, Notice, PasswordInput, Switch, Table, TextInput } from '@/components/ui'
+import { Badge, Button, ButtonLink, Card, Dialog, Field, Notice, Switch, Table, TextInput } from '@/components/ui'
 import type { Model, Provider } from '@/server/providers'
 import { checkModel, edit, loadModels, makeDefault, setEnabled } from '@/app/(app)/nha-cung-cap-api/actions'
 import styles from '@/app/(app)/nha-cung-cap-api/providers.module.css'
 import { dateTime, money, number } from './format'
-import { ProviderBadge } from './provider-status'
 import { useOperation } from './use-operation'
 import { ModelPicker } from './wizard'
+import { ImageSizeField } from './image-size-field'
 
 const titles = {
-  provider: 'Sửa tên, Base URL', key: 'Thay key', model: 'Sửa model', deleteModel: 'Xóa model',
+  model: 'Sửa model', deleteModel: 'Xóa model',
   deleteProvider: 'Xóa nhà cung cấp', test: 'Thử tạo ảnh', result: 'Kết quả kiểm tra', menu: 'Thao tác với model',
 }
 
-type Panel = { kind: 'provider' | 'key' | 'deleteProvider' }
+type Panel = { kind: 'deleteProvider' }
   | { kind: 'menu' | 'model' | 'deleteModel' | 'test', model: Model }
   | { kind: 'result', result: ModelTestResult }
-  | { kind: 'pick', purpose: Purpose, models: ListedModel[] }
+  | { kind: 'pick', models: ListedModel[] }
 
 function ModelPrice({ model }: { model: Model }) {
   const p = model.price
@@ -69,17 +70,19 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
   const model = panel && 'model' in panel ? panel.model : undefined
   const modal = panel && panel.kind !== 'pick' ? panel.kind : undefined
   const deleting = modal === 'deleteProvider' || modal === 'deleteModel'
-  const failed = !!p.lastErrorCode
+  const text = p.purpose === 'text'
+  const title = text ? 'Model viết bài' : 'Model tạo ảnh'
+  const task = text ? 'viết bài' : 'tạo ảnh'
   const close = () => { clear(); setPanel(undefined) }
   const open = (next: Panel) => { clear(); setMessage(''); setPanel(next) }
 
-  function refresh(action: 'check' | 'refresh' | Purpose) {
+  function refresh(action: 'check' | 'refresh') {
     setMessage('')
     setChanging(false)
     setChecking(action)
     run(() => loadModels(p.code), models => {
       if (action === 'check') setMessage('Đã kết nối ' + p.name + ' · lấy về ' + number(models.length) + ' model')
-      else open({ kind: 'pick', models, purpose: action === 'image' ? 'image' : 'text' })
+      else open({ kind: 'pick', models })
     })
   }
 
@@ -91,92 +94,70 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
     run(() => checkModel(item.code, confirmed), result => open({ kind: 'result', result }))
   }
 
-  function toggle(item?: Model) {
+  function toggle(item: Model) {
     setChanging(true)
-    setChecking(item?.code ?? '')
+    setChecking(item.code)
     setMessage('')
-    run(() => setEnabled(item ? 'model' : 'provider', item?.code ?? p.code, !(item ?? p).enabled), close)
+    run(() => setEnabled('model', item.code, !item.enabled), close)
   }
 
   const priceHref = (item: Model) => routes.pricing + '?them=1&model=' + encodeURIComponent(item.code)
   const image = panel?.kind === 'result' ? panel.result.image : null
   return (
-    <div className={'stack ' + styles.detail}>
-      <Card className={styles.overview}>
-        <div className={styles.row}>
-          <div className={styles.name}><h2>{p.name}</h2><ProviderBadge status={p.status} /></div>
-          <span className={styles.toggle}>Bật<Switch checked={p.enabled} aria-label={'Bật ' + p.name} disabled={pending} onChange={() => toggle()} /></span>
-        </div>
-        <div className={styles.tiles}>
-          <div><span>Base URL</span>{p.baseUrl}</div>
-          <div><span>API key</span><code>••••••••{p.suffix}</code></div>
-          <div><span>Kiểm tra gần nhất</span>
-            {p.lastCheckedAt ? <span className={failed ? styles.error : styles.success}>
-              {failed ? '! ' : '✓ '}{dateTime(p.lastCheckedAt)} · {number(p.models.length)} model đã chọn
-            </span> : 'Chưa kiểm tra'}
-          </div>
-        </div>
-        <div className={styles.controls}>
-          <Button size={32} disabled={pending} variant="secondary" onClick={() => open({ kind: 'provider' })}>Sửa tên, Base URL</Button>
-          <Button size={32} disabled={pending} variant="secondary" onClick={() => open({ kind: 'key' })}>Thay key</Button>
-          <Button size={32} disabled={pending} loading={pending && checking === 'check'} variant="secondary" onClick={() => refresh('check')}>Kiểm tra kết nối</Button>
-          <Button size={32} disabled={pending} loading={pending && checking === 'refresh'} variant="secondary" onClick={() => refresh('refresh')}>Cập nhật model</Button>
-        </div>
+    <div className={'stack ' + styles.detail} id="model">
+      <Card className={styles.models} title={title + ' · ' + p.name}
+        description={p.lastCheckedAt && <span className={p.lastErrorCode ? styles.error : undefined}>
+          {p.lastErrorCode ? 'Lỗi kết nối' : 'Đã kiểm tra'} · {dateTime(p.lastCheckedAt)}
+        </span>}
+        actions={<>
+          <Button size={32} disabled={pending} loading={pending && checking === 'check'} variant="secondary"
+            onClick={() => refresh('check')}>Kiểm tra kết nối</Button>
+          <Button variant="secondary" size={32} disabled={pending} loading={pending && checking === 'refresh'}
+            onClick={() => refresh('refresh')}>Chọn model</Button>
+        </>}>
         {!panel && error && !p.models.some(item => item.code === checking) && <Notice tone="error">{error}</Notice>}
         {message && <Notice>{message}</Notice>}
+        <Table aria-label={title} className={styles.table} data-purpose={p.purpose}>
+          <thead><tr>
+            <th>Tên hiển thị</th><th>Mã model</th>{!text && <th>Kích thước yêu cầu</th>}
+            {company && <th>{text ? 'Giá hiện tại / 1M token' : 'Giá mỗi ảnh'}</th>}
+            <th>Bật</th><th>Thao tác</th>
+          </tr></thead>
+          <tbody>
+            {p.models.map(item => {
+              const missingPrice = company && !item.price
+              return (
+                <tr key={item.code} data-warning={missingPrice}>
+                  <td><strong>{item.name}</strong>
+                    {item.isDefault && <Badge className={styles.default}>★ Mặc định</Badge>}
+                    {item.missing && <Badge>Không còn trong danh sách</Badge>}
+                  </td>
+                  <td><code>{item.upstreamModel}</code></td>
+                  {!text && <td>{(item.imageSize ?? defaultImageSize).replace('x', '×')}</td>}
+                  {company && <td><ModelPrice model={item} /></td>}
+                  <td><Switch checked={item.enabled} aria-label={'Bật model ' + item.name} disabled={pending} onChange={() => toggle(item)} /></td>
+                  <td><div className={styles.tools}>
+                    {missingPrice ? <ButtonLink size={32} href={priceHref(item)}>Nhập giá</ButtonLink>
+                      : <Button variant="secondary" size={32} loading={pending && !changing && checking === item.code} disabled={pending} onClick={() => test(item)}>
+                        {text ? 'Kiểm tra' : 'Thử tạo ảnh'}
+                      </Button>}
+                    <Button size={32} icon={<More />} variant="ghost" disabled={pending} aria-label={'Thao tác với ' + item.name}
+                      onClick={() => open({ kind: 'menu', model: item })} />
+                  </div>
+                    {!panel && error && checking === item.code && <p className={styles.error} role="alert">{error}</p>}
+                  </td>
+                </tr>
+              )
+            })}
+            {!p.models.length && <tr><td className={styles.empty} colSpan={4 + Number(company) + Number(!text)}>Chưa chọn model {text ? 'viết bài' : 'tạo ảnh'}.</td></tr>}
+          </tbody>
+        </Table>
+        {!text && <p className={styles.note}>Thử tạo ảnh sẽ tạo một ảnh thật và có tính phí. Hệ thống hỏi lại trước khi chạy.</p>}
       </Card>
-      {(['text', 'image'] as const).map(purpose => {
-        const text = purpose === 'text'
-        const models = p.models.filter(item => item.purpose === purpose)
-        const title = text ? 'Model viết bài' : 'Model tạo ảnh'
-        return (
-          <Card key={purpose} className={styles.models} title={title}
-            description={text ? 'Dàn ý, viết, dịch, sửa SEO' : '1 ảnh đại diện và 2 ảnh trong bài'}
-            actions={<Button variant="secondary" size={32} disabled={pending} loading={pending && checking === purpose}
-              onClick={() => refresh(purpose)}>Chọn model</Button>}>
-            <Table aria-label={title} className={styles.table} data-purpose={purpose}>
-              <thead><tr>
-                <th>Tên hiển thị</th><th>Mã model</th>{!text && <th>Kích thước</th>}
-                {company && <th>{text ? 'Giá hiện tại / 1M token' : 'Giá mỗi ảnh'}</th>}
-                <th>Bật</th><th>Thao tác</th>
-              </tr></thead>
-              <tbody>
-                {models.map(item => {
-                  const missingPrice = company && !item.price
-                  return (
-                    <tr key={item.code} data-warning={missingPrice}>
-                      <td><strong>{item.name}</strong>
-                        {item.isDefault && <Badge className={styles.default}>★ Mặc định</Badge>}
-                        {item.missing && <Badge>Không còn trong danh sách</Badge>}
-                      </td>
-                      <td><code>{item.upstreamModel}</code></td>
-                      {!text && <td>{item.imageSize?.replace('x', '×') ?? 'Tự động'}</td>}
-                      {company && <td><ModelPrice model={item} /></td>}
-                      <td><Switch checked={item.enabled} aria-label={'Bật model ' + item.name} disabled={pending} onChange={() => toggle(item)} /></td>
-                      <td><div className={styles.tools}>
-                        {missingPrice ? <ButtonLink size={32} href={priceHref(item)}>Nhập giá</ButtonLink>
-                          : <Button variant="secondary" size={32} loading={pending && !changing && checking === item.code} disabled={pending} onClick={() => test(item)}>
-                            {text ? 'Kiểm tra' : 'Thử tạo ảnh'}
-                          </Button>}
-                        <Button size={32} icon={<More />} variant="ghost" disabled={pending} aria-label={'Thao tác với ' + item.name}
-                          onClick={() => open({ kind: 'menu', model: item })} />
-                      </div>
-                        {!panel && error && checking === item.code && <p className={styles.error} role="alert">{error}</p>}
-                      </td>
-                    </tr>
-                  )
-                })}
-                {!models.length && <tr><td className={styles.empty} colSpan={4 + Number(company) + Number(!text)}>Chưa chọn model {text ? 'viết bài' : 'tạo ảnh'}.</td></tr>}
-              </tbody>
-            </Table>
-            {!text && <p className={styles.note}>Thử tạo ảnh sẽ tạo một ảnh thật và có tính phí. Hệ thống hỏi lại trước khi chạy.</p>}
-          </Card>
-        )
-      })}
       <Limits provider={p} />
-      <div className="ui-actions"><Button variant="ghost" size={32} className={styles.quiet} onClick={() => open({ kind: 'deleteProvider' })}>Xóa nhà cung cấp</Button></div>
+      <div className="ui-actions"><Button variant="ghost" size={32} className={styles.quiet} onClick={() => open({ kind: 'deleteProvider' })}>Xóa nhà cung cấp API {task}</Button></div>
 
-      {panel?.kind === 'pick' && <ModelPicker source={{ name: p.name, code: p.code, models: panel.models }} purpose={panel.purpose} close={close} />}
+      {panel?.kind === 'pick' && <ModelPicker source={{ name: p.name, code: p.code, models: panel.models }} purpose={p.purpose} close={close} />}
       {modal && <Dialog open title={titles[modal]} width={452} onClose={close} dismissible={!pending}
         actions={modal === 'menu' || modal === 'result' ? null : <>
           <Button variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
@@ -194,18 +175,9 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
             if (modal === 'deleteProvider') router.replace(routes.providers)
           })
         }}>
-          {modal === 'provider' && <>
-            <Field label="Tên nhà cung cấp" required><TextInput name="name" defaultValue={p.name} maxLength={160} /></Field>
-            <Field label="Base URL" required><TextInput name="baseUrl" type="url" defaultValue={p.baseUrl} maxLength={500} /></Field>
-          </>}
-          {modal === 'key' && <Field label="API key mới" required hint="Hệ thống kiểm tra kết nối trước khi lưu.">
-            <PasswordInput autoComplete="new-password" name="apiKey" maxLength={1000} />
-          </Field>}
           {modal === 'model' && model && <>
             <Field label="Tên hiển thị" required><TextInput name="name" defaultValue={model.name} maxLength={160} /></Field>
-            {model.purpose === 'image' && <Field label="Kích thước ảnh" hint="Để trống để nhà cung cấp tự chọn.">
-              <TextInput name="imageSize" defaultValue={model.imageSize ?? ''} placeholder="1536x1024" />
-            </Field>}
+            {model.purpose === 'image' && <ImageSizeField defaultValue={model.imageSize ?? ''} />}
           </>}
           {modal === 'menu' && model && <>
             <strong>{model.name}</strong>
@@ -221,7 +193,7 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
             {company && <ButtonLink variant="secondary" href={priceHref(model)}>Nhập giá</ButtonLink>}
             <Button variant="danger" disabled={pending} onClick={() => open({ kind: 'deleteModel', model })}>Xóa model</Button>
           </>}
-          {modal === 'deleteProvider' && <p>Xóa <strong>{p.name}</strong> và tất cả model của nhà cung cấp này? Không thể hoàn tác.</p>}
+          {modal === 'deleteProvider' && <p>Xóa API {task} của <strong>{p.name}</strong> và tất cả model {task} trên kết nối này? Không thể hoàn tác.</p>}
           {modal === 'deleteModel' && <p>Xóa model <strong>{model?.name}</strong>? Không thể hoàn tác.</p>}
           {modal === 'test' && <Notice tone="warning">Thử {model?.name} sẽ tạo một ảnh thật và nhà cung cấp sẽ tính phí. Bạn muốn tiếp tục?</Notice>}
           {panel?.kind === 'result' && <>

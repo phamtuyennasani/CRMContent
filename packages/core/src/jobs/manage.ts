@@ -1,7 +1,7 @@
 import { withTransaction, type Database } from '@crm/db'
 import { notFound, UserError } from '../errors.ts'
 import { mediaUrl } from '../media/media.ts'
-import { insertImages } from '../writing/compose.ts'
+import { composeInlineImages } from '../writing/compose.ts'
 import type { Outline } from '../writing/prompts.ts'
 import { createJob, type Actor, type CreatedJob, type CreateJobInput } from './create.ts'
 
@@ -36,6 +36,7 @@ export interface ArticleImage {
   sectionIndex: number | null
   prompt: string
   alt: string
+  caption: string | null
   status: 'pending' | 'queued' | 'generating' | 'ready' | 'failed' | 'removed'
   url: string | null
   width: number | null
@@ -102,30 +103,34 @@ function toSummary(row: SummaryRow): JobSummary {
 
 async function images(db: Database, jobId: string, publicUrl: string): Promise<ArticleImage[]> {
   const rows = await db.selectFrom('article_images as i').leftJoin('media_files as m', 'm.id', 'i.media_id')
-    .select(['i.id', 'i.slot', 'i.section_index', 'i.prompt', 'i.alt', 'i.status', 'i.media_id', 'i.error_message', 'm.width', 'm.height'])
+    .select(['i.id', 'i.slot', 'i.section_index', 'i.prompt', 'i.alt', 'i.caption', 'i.status', 'i.media_id', 'i.error_message', 'm.width', 'm.height'])
     .where('i.job_id', '=', jobId).orderBy('i.slot').execute()
   return rows.map(row => ({
-    id: row.id, slot: row.slot, sectionIndex: row.section_index, prompt: row.prompt, alt: row.alt, status: row.status,
+    id: row.id, slot: row.slot, sectionIndex: row.section_index, prompt: row.prompt, alt: row.alt, caption: row.caption, status: row.status,
     url: row.media_id ? mediaUrl(publicUrl, row.media_id) : null, width: row.width, height: row.height, errorMessage: row.error_message,
   }))
 }
 
-/** Ghép bài với ảnh: ảnh đại diện vào trường Image, ảnh trong bài chèn sau đoạn đầu của phần đã chọn. */
+/** Ảnh đại diện nằm trong Image. Ảnh trong bài được ghép theo nội dung HTML sau biên tập. */
 export async function composeArticle(db: Database, jobId: string, publicUrl: string): Promise<{ article: ComposedArticle, images: ArticleImage[] } | null> {
   const row = await db.selectFrom('articles').selectAll().where('job_id', '=', jobId).executeTakeFirst()
   if (!row) return null
   const list = await images(db, jobId, publicUrl)
   const progress = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirst()
-  const headings = ((progress?.outline as { outline?: Outline } | null)?.outline?.sections ?? []).map(section => section.heading)
+  const sections = (progress?.outline as { outline?: Outline } | null)?.outline?.sections ?? []
   const ready = list.filter(image => image.status === 'ready' && image.url)
-  const inline = ready.filter(image => image.slot > 0).map(image => ({
-    sectionIndex: image.sectionIndex ?? 1, url: image.url!, alt: image.alt, width: image.width ?? 0, height: image.height ?? 0,
-  }))
+  const inline = ready.filter(image => image.slot > 0)
+  const composed = composeInlineImages(row.content, inline.map(image => ({
+    sectionIndex: image.sectionIndex ?? 1, purpose: sections[(image.sectionIndex ?? 1) - 1]?.purpose,
+    url: image.url!, alt: image.alt, caption: image.caption, width: image.width ?? 0, height: image.height ?? 0,
+  })), sections.map(section => section.heading))
+  // Chỉ hiển thị vị trí thực tế trên bản xuất. Chỉ mục trong DB vẫn trỏ về dàn ý gốc.
+  inline.forEach((image, index) => { image.sectionIndex = composed.sections[index] ?? null })
   const cover = ready.find(image => image.slot === 0)
   return {
     images: list,
     article: {
-      Title: row.title, SeoTitle: row.seo_title ?? row.title, Content: insertImages(row.content, inline, headings), Slug: row.slug,
+      Title: row.title, SeoTitle: row.seo_title ?? row.title, Content: composed.html, Slug: row.slug,
       Desc: row.summary, Description: row.description, Keywords: row.keywords as string[], FocusKeyword: row.focus_keyword,
       ...(cover ? { Image: { Url: cover.url!, Alt: cover.alt } } : {}),
     },

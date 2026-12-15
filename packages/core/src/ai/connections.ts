@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { withTransaction, type Database, type Tx } from '@crm/db'
 import { seal, unseal } from '../crypto.ts'
 import { notFound, UserError } from '../errors.ts'
+import { defaultImageSize } from '../media/image-size.ts'
 import type { CrmMode } from '../mode.ts'
 import { consume } from '../rate-limit.ts'
 import { checkApiKey, generateImage, imageSizePattern, listModels, normalizeBaseUrl, testChatModel, type Connection } from './openai.ts'
@@ -69,7 +70,7 @@ async function verified(ctx: AiContext, actorId: string, input: ConnectionInput)
   if (!name || name.length > 160) throw new UserError('invalid_input', 'Tên nhà cung cấp dài 1–160 ký tự.')
   if (input.purpose !== 'text' && input.purpose !== 'image') throw new UserError('invalid_input', 'Chọn loại model: viết bài hoặc tạo ảnh.')
   const imageSize = input.purpose === 'image' ? input.imageSize?.trim().toLowerCase() || null : null
-  if (imageSize && !imageSizePattern.test(imageSize)) throw new UserError('invalid_input', 'Kích thước ảnh có dạng rộng x cao, ví dụ 1536x1024.')
+  if (imageSize && !imageSizePattern.test(imageSize)) throw new UserError('invalid_input', `Kích thước ảnh có dạng rộng x cao, ví dụ ${defaultImageSize}.`)
   const connection = { baseUrl: normalizeBaseUrl(input.baseUrl, options.policy), apiKey: checkApiKey(input.apiKey) }
   const model = input.model.trim()
   if (!model) throw new UserError('invalid_input', 'Chọn một model.')

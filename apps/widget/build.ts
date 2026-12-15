@@ -2,14 +2,21 @@
 // Kết quả đặt vào public của CRM để Next.js phát tĩnh; không cần đưa vào git.
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { build } from 'esbuild'
+import { build, context, type BuildOptions } from 'esbuild'
 
 const out = join(import.meta.dirname, '..', 'crm', 'public', 'widget', 'v1')
 mkdirSync(out, { recursive: true })
 const common = { bundle: true, format: 'iife', target: 'es2022', minify: true, platform: 'browser', legalComments: 'none' } as const
-await build({
+const watch = process.argv.includes('--watch')
+async function bundle(options: BuildOptions) {
+  if (!watch) return build(options)
+  const ctx = await context({ ...options, logLevel: 'info' })
+  await ctx.watch()
+}
+
+await bundle({
   ...common, entryPoints: [join(import.meta.dirname, 'src', 'ai-writer.ts')], outfile: join(out, 'ai-writer.js'), loader: { '.css': 'text' },
   banner: { js: '/* CRM Content Widget — INTERNAL / CONFIDENTIAL. For authorized integration and maintenance only. */' },
 })
-await build({ ...common, entryPoints: [join(import.meta.dirname, 'src', 'seo-score.ts')], outfile: join(out, 'seo-score.js') })
-console.log('Đã đóng gói widget vào', out)
+await bundle({ ...common, entryPoints: [join(import.meta.dirname, 'src', 'seo-score.ts')], outfile: join(out, 'seo-score.js') })
+console.log(watch ? 'Đang theo dõi mã widget và cập nhật' : 'Đã đóng gói widget vào', out)

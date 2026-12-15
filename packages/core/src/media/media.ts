@@ -5,9 +5,9 @@ import sharp, { type OutputInfo } from 'sharp'
 import type { Database } from '@crm/db'
 import type { GeneratedImage } from '../ai/openai.ts'
 import { NetworkError, publicFetch, type FetchPolicy, type Resolver } from '../ai/public-fetch.ts'
+import { maxImageWidth } from './image-size.ts'
 
-/** Ảnh lưu trên đĩa ở MEDIA_DIR dạng WebP, rộng tối đa 1.600px, đã bỏ thông tin ẩn (EXIF, vị trí). */
-export const maxImageWidth = 1600
+export { maxImageWidth }
 export const maxDownloadBytes = 20 * 1024 * 1024
 
 export interface StoredMedia {
@@ -91,9 +91,16 @@ export async function storeImage(db: Database, mediaDir: string, image: Generate
   if (!input.length || input.length > maxDownloadBytes) throw new MediaError('invalid_image', 'Ảnh trả về rỗng hoặc quá lớn.')
   let output: { data: Buffer, info: OutputInfo }
   try {
-    output = await sharp(input, { limitInputPixels: 64_000_000, failOn: 'error' }).rotate()
-      .resize({ width: maxImageWidth, withoutEnlargement: true }).webp({ quality: 82 }).toBuffer({ resolveWithObject: true })
-  } catch {
+    const source = sharp(input, { limitInputPixels: 64_000_000, failOn: 'error' })
+    const { width, height } = (await source.metadata()).autoOrient
+    // Lấy khung 16:9 lớn nhất vừa ảnh sau khi xoay theo EXIF, kể cả khi API trả ảnh vuông hoặc ảnh nhỏ.
+    const unit = Math.floor(Math.min(maxImageWidth / 16, width / 16, height / 9))
+    if (!unit) throw new MediaError('invalid_image', 'Ảnh trả về quá nhỏ để cắt khung 16:9.')
+    output = await source.autoOrient()
+      .resize({ width: unit * 16, height: unit * 9, fit: 'cover', position: sharp.strategy.attention, withoutEnlargement: true })
+      .webp({ quality: 80 }).toBuffer({ resolveWithObject: true })
+  } catch (error) {
+    if (error instanceof MediaError) throw error
     throw new MediaError('invalid_image', 'Dữ liệu nhà cung cấp trả về không phải ảnh hợp lệ.')
   }
   const id = randomUUID()

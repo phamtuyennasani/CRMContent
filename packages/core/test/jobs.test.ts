@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
 import type { Database } from '@crm/db'
 import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
@@ -15,7 +16,7 @@ import { saveRetention } from '../src/settings/runtime.ts'
 import { resultsPage } from './research-fixture.ts'
 import { saveConnection } from '../src/ai/connections.ts'
 import { addPrice } from '../src/ai/pricing.ts'
-import { addModels, connectProvider, type AiContext } from '../src/ai/providers.ts'
+import { addModels, connectProvider, setDefaultModel, type AiContext } from '../src/ai/providers.ts'
 import { createCustomer } from '../src/customers/customers.ts'
 import type { Plan } from '../src/customers/plan.ts'
 import { creditsForVnd } from '../src/customers/quota.ts'
@@ -25,7 +26,7 @@ import { jobCostVnd } from '../src/jobs/cost.ts'
 import { claimJob, defaultLeaseMs, recoverExpiredJobs, runJob, type WriterContext } from '../src/jobs/writer.ts'
 import { createSite, issueWebhookSecret, type SiteContext } from '../src/sites/sites.ts'
 import { applyMode } from '../src/system.ts'
-import { serveImage } from '../src/media/media.ts'
+import { serveImage, storeImage } from '../src/media/media.ts'
 import { startFakeOpenAi, type ChatBody, type FakeOpenAi } from './fake-openai.ts'
 
 const encryptionKey = Buffer.alloc(32, 7)
@@ -46,8 +47,10 @@ const outlineReply = {
   images: {
     cover: { prompt: 'A wooden acoustic guitar resting on a stand in a bright, calm music room with soft daylight', alt: 'Cây đàn guitar gỗ trên giá' },
     inline: [
-      { sectionIndex: 2, prompt: 'Close-up of hands changing steel strings on an acoustic guitar on a wooden table, soft daylight', alt: 'Thay dây đàn' },
-      { sectionIndex: 4, prompt: 'An acoustic guitar inside an open padded case next to a small humidity pack, soft daylight', alt: 'Đàn trong hộp' },
+      { sectionIndex: 2, prompt: 'Close-up of hands changing steel strings on an acoustic guitar on a wooden table, soft daylight',
+        alt: 'Thay dây đàn', caption: 'Kiểm tra chốt giữ dây trước khi lên dây đàn.' },
+      { sectionIndex: 4, prompt: 'An acoustic guitar inside an open padded case next to a small humidity pack, soft daylight',
+        alt: 'Đàn trong hộp', caption: 'Hộp có đệm giúp bảo vệ đàn khi di chuyển.' },
     ],
   },
 }
@@ -99,7 +102,8 @@ describeDb('viết bài', () => {
     const ai: AiContext = { db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }
     const provider = await connectProvider(ai, { name: 'Fake', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
     ;[textModel] = await addModels(ai, provider.code, 'text', ['gpt-4o-mini']) as [string]
-    ;[imageModel] = await addModels(ai, provider.code, 'image', ['gpt-image-1'], { imageSize: '1536x1024' }) as [string]
+    const studio = await connectProvider(ai, { purpose: 'image', name: 'Fake', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
+    ;[imageModel] = await addModels(ai, studio.code, 'image', ['gpt-image-1'], { imageSize: '1536x1024' }) as [string]
     customerId = await customer({ kind: 'articles', dailyLimit: 10, monthlyLimit: 100, models: [textModel], ...terms })
     const sites: SiteContext = { db, encryptionKey, sitePolicy: { allowPrivate: true } }
     siteId = await createSite(sites, { mode: 'company', customerId: null }, { customerId, name: 'Blog', domain: 'anphat.vn', webhookUrl: 'https://anphat.vn/hook' })
@@ -135,6 +139,10 @@ describeDb('viết bài', () => {
     expect(chats[0]!.messages[0]!.content).toContain('Trả thêm trường images')
     expect(chats[0]!.max_tokens).toBe(3072)
     expect(chats[1]!.messages[0]!.content).toContain('Không viết thẻ img hoặc figure')
+    expect(JSON.parse(chats[1]!.messages[1]!.content).ảnh_trong_bài).toEqual([
+      { sectionIndex: 2, alt: 'Thay dây đàn', caption: 'Kiểm tra chốt giữ dây trước khi lên dây đàn.' },
+      { sectionIndex: 4, alt: 'Đàn trong hộp', caption: 'Hộp có đệm giúp bảo vệ đàn khi di chuyển.' },
+    ])
     expect(chats[0]!.response_format).toEqual({ type: 'json_object' })
 
     const aiCalls = await db.selectFrom('ai_calls').selectAll().where('job_id', '=', jobId).orderBy('requested_at').execute()
@@ -145,6 +153,13 @@ describeDb('viết bài', () => {
 
     const composed = (await composeArticle(db, jobId, publicUrl))!
     expect(composed.article.Content.match(/<figure>/g)).toHaveLength(2)
+    expect(composed.article.Content.match(/<figcaption>/g)).toHaveLength(2)
+    expect(composed.images.map(image => image.caption)).toEqual([null, ...outlineReply.images.inline.map(i => i.caption)])
+    for (const image of outlineReply.images.inline) {
+      expect(composed.article.Content).toContain(`<figcaption>${image.caption}</figcaption></figure>`)
+    }
+    const savedBody = await db.selectFrom('articles').select('content').where('job_id', '=', jobId).executeTakeFirstOrThrow()
+    expect(savedBody.content).not.toContain('<figcaption>')
     expect(composed.article.Content).not.toContain('evil.example')
     expect(composed.article.Image?.Url).toMatch(/^https:\/\/crm\.test\/media\/[\w-]+\.webp$/)
     const inline = composed.article.Content.indexOf('<figure>')
@@ -152,7 +167,8 @@ describeDb('viết bài', () => {
     expect(inline).toBeLessThan(composed.article.Content.indexOf('<h2>Thử đàn'))
     const media = await db.selectFrom('media_files').selectAll().execute()
     expect(media).toHaveLength(3)
-    expect(media[0]).toMatchObject({ width: 96, height: 64, mime_type: 'image/webp' })
+    expect(media.every(m => m.width === 96 && m.height === 54 && m.mime_type === 'image/webp')).toBe(true)
+    expect(composed.article.Content.match(/width="96" height="54"/g)).toHaveLength(2)
     expect(existsSync(join(mediaDir, media[0]!.file_path))).toBe(true)
     const filename = media[0]!.id + '.webp'
     const url = publicUrl + '/media/' + filename
@@ -169,6 +185,74 @@ describeDb('viết bài', () => {
     expect(detail).toMatchObject({ status: 'ready', missingImages: 0, generateImages: true })
     expect(detail.article?.seoScore).toEqual(expect.any(Number))
     expect((await listJobs(db, admin)).items.map(item => item.id)).toEqual([jobId])
+  })
+
+  it('lưu WebP đúng 16:9 theo chiều EXIF, không phóng to hay vượt 1024x576', async () => {
+    for (const [width, height, orientation, outWidth, outHeight] of [
+      [1024, 1024, 1, 1024, 576],
+      [1920, 1080, 1, 1024, 576],
+      [603, 800, 1, 592, 333],
+      [1400, 360, 1, 640, 360],
+      [360, 640, 6, 640, 360],
+    ] as const) {
+      const source = await sharp({ create: { width, height, channels: 3, background: '#436754' } })
+        .withMetadata({ orientation }).jpeg().toBuffer()
+      const stored = await storeImage(db, mediaDir, { kind: 'base64', data: source.toString('base64') }, { policy: writer.policy })
+      const row = await db.selectFrom('media_files').selectAll().where('id', '=', stored.id).executeTakeFirstOrThrow()
+      const expected = { width: outWidth, height: outHeight }
+      expect(stored).toMatchObject(expected)
+      expect(row).toMatchObject({ ...expected, byte_size: stored.byteSize })
+      const actual = await sharp(join(mediaDir, row.file_path)).metadata()
+      expect(actual).toMatchObject({ ...expected, format: 'webp' })
+      expect(actual.exif).toBeUndefined()
+    }
+  })
+
+  it('khi xuất lại bài đã biên tập, ảnh đi theo nội dung mới và giữ nguyên chỉ mục dàn ý', async () => {
+    const { jobId } = await job({ generateImages: true })
+    expect(await runNext()).toBe('ready')
+    const edited = '<h2>Sau buổi tập</h2><p>Chờ đàn khô.</p><p>Đặt đàn trong hộp.</p>' +
+      '<h2>Khi dây bị mòn</h2><p>Quan sát dây.</p><p>Thay dây đàn đúng cách.</p>'
+    await db.updateTable('articles').set({ content: edited }).where('job_id', '=', jobId).execute()
+    // Ảnh cũ chưa có chú thích dùng alt, ảnh có chú thích vẫn đi theo đúng phần sau khi đảo thứ tự.
+    await db.updateTable('article_images').set({ caption: null }).where('job_id', '=', jobId).where('slot', '=', 1).execute()
+    const detail = await getJob(db, admin, jobId, publicUrl)
+    expect(detail.images.map(image => image.sectionIndex)).toEqual([null, 2, 1])
+    expect(detail.article?.Content).toContain('Đặt đàn trong hộp.</p><figure><img src="' + detail.images[2]!.url + '"')
+    expect(detail.article?.Content).toContain('Thay dây đàn đúng cách.</p><figure><img src="' + detail.images[1]!.url + '"')
+    expect(detail.article?.Content).toContain('<figcaption>Hộp có đệm giúp bảo vệ đàn khi di chuyển.</figcaption></figure><h2>Khi dây bị mòn')
+    expect(detail.article?.Content).toContain('<figcaption>Thay dây đàn</figcaption></figure>')
+    expect(detail.article?.Image?.Url).toBe(detail.images[0]!.url)
+    expect((await composeArticle(db, jobId, publicUrl))?.article.Content).toBe(detail.article?.Content)
+    const saved = await db.selectFrom('article_images').select('section_index').where('job_id', '=', jobId).orderBy('slot').execute()
+    expect(saved.map(row => row.section_index)).toEqual([null, 2, 4])
+  })
+
+  it('single dùng hai API và key độc lập, giữ nhà cung cấp ảnh đã chọn khi xếp bài', async () => {
+    await applyMode(db, 'single')
+    const images = await startFakeOpenAi({ apiKey: 'sk-studio-2', models: ['gpt-image-1'] })
+    try {
+      const studio = await connectProvider(writer, { purpose: 'image', name: 'Studio', baseUrl: images.baseUrl, apiKey: images.apiKey })
+      const [model] = await addModels(writer, studio.code, 'image', ['gpt-image-1'], { imageSize: '1024x1024' })
+      expect(model).not.toBe(imageModel)
+      await setDefaultModel(db, model!)
+      const start = fake.requests.length
+      const { jobId } = await job({ generateImages: true }, { ...admin, mode: 'single' })
+      const saved = await row(jobId)
+      expect(saved).toMatchObject({ model_code: textModel, image_provider_code: studio.code, image_model_code: model })
+      expect(saved.provider_code).not.toBe(studio.code)
+      await setDefaultModel(db, imageModel)
+      expect(await runNext()).toBe('ready')
+      const chats = fake.requests.slice(start).filter(r => r.method === 'POST')
+      expect(chats.length).toBeGreaterThanOrEqual(2)
+      for (const chat of chats) expect(chat).toMatchObject({ path: '/chat/completions', authorization: 'Bearer ' + fake.apiKey })
+      const photos = images.requests.filter(r => r.method === 'POST')
+      expect(photos).toHaveLength(3)
+      for (const photo of photos) expect(photo).toMatchObject({
+        path: '/images/generations', authorization: 'Bearer ' + images.apiKey,
+        body: { model: 'gpt-image-1', size: '1024x1024', prompt: expect.stringContaining('photorealistic editorial photograph in landscape 16:9') },
+      })
+    } finally { await images.close() }
   })
 
   it('kiểm tra khi tạo: độ dài, model ngoài gói, website chưa sẵn sàng nhận bài, Idempotency-Key', async () => {
@@ -296,6 +380,8 @@ describeDb('viết bài', () => {
     const detail = await getJob(db, admin, jobId, publicUrl)
     expect(detail.missingImages).toBe(1)
     expect(detail.article?.Content.match(/<figure>/g)).toHaveLength(1)
+    expect(detail.article?.Content.match(/<figcaption>/g)).toHaveLength(1)
+    expect(detail.article?.Content).not.toContain(outlineReply.images.inline[0]!.caption)
   })
 
   it('bài bị treo: hết lease thì bỏ dở lần gọi AI và đưa về hàng đợi; worker cũ không ghi đè được', async () => {

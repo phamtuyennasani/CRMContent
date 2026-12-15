@@ -3,6 +3,7 @@
 import { useId, useState } from 'react'
 import type { CustomerConnection } from '@crm/core'
 import { Plus16 } from '@/components/icons'
+import { ImageSizeField } from '@/components/providers/image-size-field'
 import { Button, Checkbox, Dialog, Field, Notice, PasswordInput, Select, TextInput } from '@/components/ui'
 import { connectionAction, defaultAction, removeAction, testAction } from '@/app/(app)/goi-va-api-key/actions'
 import { Confirm, Feedback, useMutation } from './forms'
@@ -47,9 +48,7 @@ function KeyForm({ connection, close }: { connection: CustomerConnection | undef
             {models.map(model => <option key={model} value={model}>{model}</option>)}
           </Select>
         </Field>
-        {purpose === 'image' && <Field label="Kích thước ảnh" hint="Để trống để nhà cung cấp tự chọn.">
-          <TextInput name="imageSize" defaultValue={connection?.imageSize ?? ''} placeholder="1536x1024" />
-        </Field>}
+        {purpose === 'image' && <ImageSizeField defaultValue={connection?.imageSize ?? ''} />}
       </>}
       <Feedback result={result} />
     </form>

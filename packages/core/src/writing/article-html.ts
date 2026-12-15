@@ -15,6 +15,8 @@ export interface SanitizeOptions {
 export function sanitizeArticleContent(content: string, options: SanitizeOptions = {}): string {
   const media = options.mediaPrefix
   return sanitizeHtml(content, {
+    // Bỏ cả lời chú thích AI tự chèn vào bản nháp để tránh lặp khi CRM ghép ảnh.
+    nonTextTags: media ? undefined : ['script', 'style', 'textarea', 'option', 'xmp', 'figcaption'],
     allowedTags: ['p', 'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'strong', 'em', 'b', 'i', 'a', 'span', 'blockquote', 'table', 'thead', 'tbody',
       'tr', 'th', 'td', 'br', 'hr', 'code', 'pre', ...(media ? ['figure', 'img', 'figcaption'] : [])],
     allowedAttributes: {

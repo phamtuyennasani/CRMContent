@@ -1,19 +1,13 @@
 import { Parser } from 'htmlparser2'
-import { foldSearchText } from '../sites/urls.ts'
-
-/**
- * Chèn 2 ảnh trong bài do hệ thống làm, không nhờ AI (docs/06-tao-anh.md, mục 2):
- * 1. Tìm H2 khớp với phần dàn ý đã chọn, chèn sau đoạn văn đầu tiên của phần đó.
- * 2. H2 đã bị đổi khi viết: lấy H2 cùng thứ tự. Không có thì chèn vào khoảng 1/3 và 2/3 bài.
- * 3. Chỉ chèn sau đoạn văn ở cấp ngoài cùng, không vào trong bảng, danh sách, trích dẫn.
- *    Hai ảnh không nằm cùng một phần nếu bài có từ hai phần trở lên.
- */
+import { foldSearchText, searchTerms } from '../sites/urls.ts'
 
 export interface InlineImage {
   /** Phần trong dàn ý, tính từ 1. */
   sectionIndex: number
+  purpose?: string
   url: string
   alt: string
+  caption?: string | null
   width: number
   height: number
 }
@@ -47,52 +41,110 @@ function topLevelBlocks(html: string): Block[] {
   return blocks
 }
 
-const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-export const figureHtml = (image: Pick<InlineImage, 'url' | 'alt' | 'width' | 'height'>) =>
-  `<figure><img src="${escapeAttribute(image.url)}" alt="${escapeAttribute(image.alt)}" width="${image.width}" height="${image.height}" loading="lazy"></figure>`
+export function figureHtml(image: Pick<InlineImage, 'url' | 'alt' | 'caption' | 'width' | 'height'>) {
+  // Bài cũ chỉ có alt. Lấy mô tả đó khi xuất bài để giữ nguyên dữ liệu đã lưu.
+  const caption = image.caption?.trim() || image.alt.trim()
+  const img = `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt)}" width="${image.width}" height="${image.height}" loading="lazy">`
+  return `<figure>${img}${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ''}</figure>`
+}
 
-export function insertImages(html: string, images: readonly InlineImage[], headings: readonly string[]): string {
-  if (!images.length) return html
+const extraSection = /^(?:\d+ )?(?:mo bai|loi mo dau|ket luan|loi ket|tong ket|hoi dap|(?:cac )?cau hoi thuong gap|faqs?|frequently asked questions|introduction|conclusion)(?: |$)/
+const callToAction = /^(?:xem them|doc them|lien he ngay|dang ky ngay|read more|related articles)(?: |$)/
+
+interface Paragraph {
+  at: number
+  section: number
+  heading: string
+  subheading: string
+  text: string
+}
+
+/** Đọc lại HTML cuối cùng vì khi viết và sửa SEO, tiêu đề và thứ tự các phần có thể thay đổi. */
+function imageParagraphs(html: string) {
   const blocks = topLevelBlocks(html)
-  const h2 = blocks.map((block, index) => ({ block, index })).filter(item => item.block.tag === 'h2')
-  const paragraphs = blocks.map((block, index) => ({ block, index })).filter(item => item.block.tag === 'p')
-  if (!paragraphs.length) return html
-
-  // Phần chứa một khối: số H2 đứng trước nó (0 là phần mở bài).
-  const sectionOf = (blockIndex: number) => h2.filter(item => item.index < blockIndex).length
-  const firstParagraphAfter = (h2Position: number) => {
-    const from = h2[h2Position]!.index
-    const until = h2[h2Position + 1]?.index ?? blocks.length
-    return paragraphs.find(item => item.index > from && item.index < until)
+  const hasHeadings = blocks.some(block => block.tag === 'h2')
+  const paragraphs: Paragraph[] = []
+  let section = 0
+  let heading = ''
+  let subheading = ''
+  for (const [index, block] of blocks.entries()) {
+    if (block.tag === 'h2') {
+      section++
+      heading = foldSearchText(block.text)
+      subheading = ''
+    } else if (block.tag === 'h3' || block.tag === 'h4') {
+      subheading = foldSearchText(block.text)
+    } else if (block.tag === 'p') {
+      if ((hasHeadings && !section) || extraSection.test(heading) || extraSection.test(subheading)) continue
+      const text = foldSearchText(block.text)
+      if (!text || callToAction.test(text)) continue
+      // Không tách lời dẫn khỏi bảng hoặc danh sách ngay sau nó.
+      if (/[:：]\s*$/.test(block.text) && ['table', 'ol', 'ul'].includes(blocks[index + 1]?.tag ?? '')) continue
+      paragraphs.push({ at: block.end + 1, section, heading, subheading, text })
+    }
   }
-  const used = new Set<number>()
-  const usedSections = new Set<number>()
-  const sections = h2.length
+  return paragraphs
+}
 
-  const chosen: { at: number, image: InlineImage }[] = []
-  images.forEach((image, order) => {
+/** Ưu tiên cụm nguyên vẹn. Một từ chung giữa hai cụm dài thường chỉ là chủ đề chung của cả bài. */
+function matchFor(value: string) {
+  const phrase = foldSearchText(value)
+  const terms = searchTerms(value)
+  return (text: string) => {
+    if (!text || !phrase) return 0
+    const padded = ' ' + text + ' '
+    if (padded.includes(' ' + phrase + ' ')) return 1
+    const common = terms.filter(term => padded.includes(' ' + term + ' ')).length
+    return common >= 2 ? common / terms.length : 0
+  }
+}
+
+export function composeInlineImages(html: string, images: readonly InlineImage[], headings: readonly string[]) {
+  const sections = images.map((): number | null => null)
+  if (!images.length) return { html, sections }
+  const paragraphs = imageParagraphs(html)
+  if (!paragraphs.length) return { html, sections }
+
+  const ranked = images.map((image, order) => {
     const wanted = foldSearchText(headings[image.sectionIndex - 1] ?? '')
-    const candidates: (typeof paragraphs[number] | undefined)[] = []
-    const byText = wanted ? h2.findIndex(item => foldSearchText(item.block.text) === wanted) : -1
-    if (byText >= 0) candidates.push(firstParagraphAfter(byText))
-    if (image.sectionIndex - 1 < h2.length) candidates.push(firstParagraphAfter(image.sectionIndex - 1))
-    // Dự phòng: khoảng 1/3 và 2/3 bài.
-    const fraction = (order + 1) / (images.length + 1)
-    candidates.push(paragraphs[Math.min(paragraphs.length - 1, Math.floor(paragraphs.length * fraction))])
-    // Còn trùng thì lấy đoạn đầu của một phần khác chưa có ảnh.
-    for (let position = 0; position < h2.length; position += 1) candidates.push(firstParagraphAfter(position))
-    candidates.push(...paragraphs)
-    const pick = candidates.find(item => item && !used.has(item.index)
-      && (sections < 2 || !usedSections.has(sectionOf(item.index))))
-      ?? candidates.find(item => item && !used.has(item.index))
-    if (!pick) return
-    used.add(pick.index)
-    usedSections.add(sectionOf(pick.index))
-    chosen.push({ at: pick.block.end + 1, image })
+    const topic = matchFor(wanted)
+    const scene = matchFor(image.alt)
+    const purpose = matchFor(image.purpose ?? '')
+    const fallback = Math.floor(paragraphs.length * (order + 1) / (images.length + 1))
+    const candidates = paragraphs.map((p, index) => {
+      // Cảnh trong đoạn và H2 khớp dàn ý là hai tín hiệu chính. Số thứ tự chỉ dùng khi thiếu căn cứ.
+      const title = wanted && wanted === p.heading ? 4 : 2 * topic(p.heading)
+      const context = scene(p.heading) + scene(p.subheading) + topic(p.subheading)
+      const content = 4 * scene(p.text) + 2 * topic(p.text) + purpose(p.text)
+      const score = title + context + content
+      const tie = p.section === image.sectionIndex ? 2 : !score && index === fallback ? 1 : 0
+      return { ...p, score, tie }
+    }).sort((a, b) => b.score - a.score || b.tie - a.tie)
+
+    // Khi hai ảnh cùng nhắm một phần, giữ phần đó cho ảnh khó tìm được vị trí thay thế hơn.
+    const best = candidates[0]!
+    const alternative = candidates.find(p => p.section !== best.section)
+    return { image, order, candidates, priority: best.score - (alternative?.score ?? 0) }
   })
+
+  const usedSections = new Set<number>()
+  const chosen: { at: number, image: InlineImage }[] = []
+  for (const { image, order, candidates } of ranked.sort((a, b) => b.priority - a.priority)) {
+    const pick = candidates.find(p => !usedSections.has(p.section))
+      ?? candidates.find(p => !chosen.some(item => item.at === p.at))
+    if (!pick) continue
+    usedSections.add(pick.section)
+    sections[order] = pick.section || null
+    chosen.push({ at: pick.at, image })
+  }
 
   let result = html
   for (const { at, image } of chosen.sort((a, b) => b.at - a.at)) result = result.slice(0, at) + figureHtml(image) + result.slice(at)
-  return result
+  return { html: result, sections }
+}
+
+export function insertImages(html: string, images: readonly InlineImage[], headings: readonly string[]): string {
+  return composeInlineImages(html, images, headings).html
 }

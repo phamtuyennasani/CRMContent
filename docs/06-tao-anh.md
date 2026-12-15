@@ -6,111 +6,95 @@ Khi viết bài, người dùng tích **"Tạo ảnh cho bài viết"**. Hệ th
 
 ## 1. Nhà cung cấp tạo ảnh
 
-Dùng chung danh sách nhà cung cấp OpenAI Compatible và chung form: tên, Base URL, key. Mỗi nhà cung cấp có hai nhóm model:
+Trong **Nhà cung cấp API**, mở **API tạo ảnh** → **Kết nối API tạo ảnh**. Nhập tên nhà cung cấp, Base URL và API key, bấm **Kết nối** rồi chọn model tạo ảnh. API viết bài và API tạo ảnh dùng hai kết nối tương thích OpenAI độc lập.
 
 | Nhóm | Dùng để | API được gọi |
 |---|---|---|
 | Model viết bài | Dàn ý, viết, dịch, sửa SEO | `POST {base_url}/chat/completions` |
 | Model tạo ảnh | Tạo ảnh | `POST {base_url}/images/generations` |
 
-- Một nhà cung cấp có thể chỉ có model viết, chỉ có model ảnh, hoặc cả hai. Không phải nhập key hai lần.
+- Hai kết nối có thể trùng tên. **Cập nhật API tạo ảnh** chỉ đổi cấu hình ảnh. Nếu giữ Base URL, có thể để trống key để giữ key cũ. Khi đổi Base URL, nhập key cho địa chỉ mới.
+- Nếu có nhiều lựa chọn, chọn **Model tạo ảnh mặc định** rồi bấm **Lưu mặc định**. Khi viết bài, bạn có thể chọn model ảnh khác.
 - Model vẫn lấy từ `/models`. API này không cho biết model nào tạo được ảnh, nên người dùng chọn model vào đúng nhóm.
-- Mỗi model ảnh có thêm **kích thước** (ví dụ `1536x1024`), để trống thì nhà cung cấp tự chọn. Mỗi model hỗ trợ kích thước khác nhau.
+- **Kích thước ảnh yêu cầu từ API** mặc định là `1024x576` khi để trống. Nếu model có yêu cầu riêng, nhập kích thước mà model hỗ trợ. Ảnh CRM lưu cho bài viết luôn theo khung ngang 16:9, tối đa 1024 × 576 px.
 - "Kiểm tra model" với model ảnh sẽ **tạo một ảnh thật và có tính phí**, phải hỏi trước khi chạy.
 - Nơi nào chỉ tạo ảnh qua `/chat/completions` thì chưa hỗ trợ ở bản đầu.
 
-Gửi yêu cầu chỉ gồm `model`, `prompt`, `n: 1` và `size` nếu có. Kết quả nhận cả hai dạng `b64_json` và `url`.
+CRM gửi `model`, `prompt`, `n: 1` và `size`. Khi nhà cung cấp từ chối kích thước mặc định bằng mã 400 hoặc 422 kèm lỗi kích thước, CRM gửi lại một lần không kèm `size`. CRM giữ nguyên kích thước do người dùng nhập. Kết quả nhận cả hai dạng `b64_json` và `url`.
 
 ## 2. Quy trình
 
 | Bước | Việc làm khi có tạo ảnh |
 |---|---|
-| Dàn ý | Cùng lần gọi AI đó, sinh thêm 3 mô tả ảnh (prompt), chữ thay thế (alt) và vị trí. Không thêm lần gọi AI |
-| Viết bài, sửa SEO | Như cũ. AI viết bài không được tự chèn ảnh |
+| Dàn ý | Cùng lần gọi AI đó, tạo mô tả và văn bản thay thế cho 3 ảnh, chọn vị trí và viết chú thích cho 2 ảnh trong bài |
+| Viết bài, sửa SEO | Bước viết nhận số phần, mô tả và chú thích của hai ảnh trong bài. CRM tự chèn ảnh và chú thích khi xuất bài |
 | **Tạo ảnh** (`images`, mới) | Gọi API ảnh 3 lần, lưu file |
 | Hoàn tất | Lưu bài. Mỗi lần xuất bài (webhook, API, xem trước), hệ thống chèn 2 ảnh trong bài và gắn ảnh đại diện từ các ảnh đang có, nên sửa alt, bỏ hay tạo lại ảnh không phải sửa nội dung bài |
 
 **Tạo ảnh sau khi bài đã viết xong**, để bài lỗi không tốn tiền ảnh.
 
-**Chèn ảnh do hệ thống làm, không nhờ AI:**
+**CRM chọn vị trí từ nội dung bài đã viết và sửa SEO** mỗi khi xem trước hoặc xuất bài qua API hay webhook.
 
-1. Tìm H2 khớp với phần mà dàn ý đã chọn. Chèn sau đoạn văn đầu tiên của phần đó.
-2. Nếu H2 đã bị đổi khi viết: lấy H2 ở cùng thứ tự. Không có thì chèn vào khoảng 1/3 và 2/3 bài.
-3. Không chèn vào trong bảng, danh sách, trích dẫn. Hai ảnh không nằm cùng một phần nếu bài có từ hai phần trở lên.
+1. Chỉ xét đoạn văn `p` có nội dung ở cấp ngoài cùng. Bỏ qua đoạn trước H2 đầu tiên, mục hỏi đáp, kết luận, lời kêu gọi hành động và lời dẫn kết thúc bằng dấu hai chấm ngay trước bảng hoặc danh sách. Không đặt ảnh bên trong bảng, danh sách hay trích dẫn.
+2. Đối chiếu mô tả ảnh, tiêu đề và mục tiêu của phần trong dàn ý với H2, tiêu đề phụ và nội dung từng đoạn. Ưu tiên cụm từ khớp trực tiếp và đoạn mô tả rõ cảnh trong ảnh. Chèn ngay sau đoạn đã chọn.
+3. Khi thiếu căn cứ, ưu tiên phần cùng thứ tự trong dàn ý. Nếu bài không có H2 và thiếu dấu hiệu về nội dung, phân bố ảnh gần một phần ba và hai phần ba số đoạn hợp lệ.
+4. Ưu tiên hai phần riêng. Khi hai ảnh cùng phù hợp với một phần, dành phần đó cho ảnh khó chuyển sang vị trí khác hơn. Mỗi đoạn chỉ nhận tối đa một ảnh. Ảnh đại diện vẫn nằm riêng trong trường `Image`.
+5. Tab **Biên tập** hiển thị số phần theo bài hiện tại. CRM giữ nguyên chỉ mục dàn ý và HTML gốc trong cơ sở dữ liệu.
 
-Mã chèn vào bài:
+Mỗi ảnh chèn trong nội dung có một chú thích ngay dưới ảnh.
 
 ```html
-<figure><img src="https://crm.example.com/media/<id>.webp" alt="..." width="1536" height="1024" loading="lazy"></figure>
+<figure>
+  <img src="https://crm.example.com/media/<id>.webp" alt="Người chơi thay dây đàn guitar" width="1024" height="576" loading="lazy">
+  <figcaption>Kiểm tra chốt giữ dây trước khi lên dây đàn.</figcaption>
+</figure>
 ```
 
-Bộ lọc HTML chỉ giữ ảnh có địa chỉ thuộc `/media/` của CRM. Ảnh do AI tự viết vào bài vẫn bị loại. Widget có bộ lọc riêng, cũng phải sửa theo cùng quy tắc.
+CRM và widget giữ thẻ `figcaption` khi hiển thị bài, chỉ giữ ảnh có địa chỉ thuộc `/media/` của CRM. CRM bỏ cả ảnh lẫn chú thích do AI tự chèn vào HTML của bản nháp. Website nhận bài cần cho phép các thẻ `figure`, `img` và `figcaption` khi lọc HTML.
 
 ## 3. Prompt
 
-### 3.1 Thêm vào prompt lập dàn ý
+### 3.1 Chọn cảnh từ nội dung bài
 
-Chỉ thêm đoạn này khi có tạo ảnh:
+Khi bật tạo ảnh, CRM thêm `outlineImagePrompt` trong [prompts.ts](../packages/core/src/writing/prompts.ts) vào yêu cầu lập dàn ý. AI chọn ba cảnh có thể chụp trong đời thực, bám chủ đề, ý định tìm kiếm và độc giả của bài.
 
-```text
-Trả thêm trường images gồm đúng 3 ảnh minh họa cho bài: cover (ảnh đại diện) và inline (mảng đúng 2 ảnh trong bài).
+- Ảnh đại diện giúp người đọc nhận ra chủ đề ngay cả khi thu nhỏ.
+- Hai ảnh trong bài minh họa chi tiết, thao tác hoặc tình huống ở đúng phần đã chọn. AI đối chiếu tiêu đề và mục đích của từng phần, chọn hai phần cách xa nhau và thay đổi góc máy để tránh lặp cảnh.
+- Mỗi prompt là một đoạn tiếng Anh 40–90 từ, đủ nghĩa khi gửi riêng cho API ảnh. Ưu tiên thao tác cụ thể, ánh sáng tại hiện trường, bóng tiếp xúc và bề mặt có dấu vết sử dụng tự nhiên. Chỉ thêm người khi cần để giải thích thao tác. Tránh lặp cảnh tạo dáng bên bàn làm việc.
+- Bố cục ngang 16:9 với chủ thể và thao tác chính ở dải giữa ảnh. Chừa khoảng phía trên và dưới để hạn chế mất chi tiết nếu nhà cung cấp trả về ảnh vuông.
+- Tránh chữ, logo, hình mờ, hoạt hình, đồ họa 3D và hiệu ứng làm mịn quá mức. Không dựng cảnh có thể bị hiểu là bằng chứng về khách hàng, cơ sở hay kết quả điều trị thực tế.
+- Viết `alt` dưới 125 ký tự bằng ngôn ngữ của bài, mô tả đúng cảnh, tránh nhồi từ khóa.
+- Mỗi ảnh trong bài có thêm `caption`. AI viết một câu ngắn bằng ngôn ngữ của bài, tối đa 160 ký tự, giải thích chi tiết đáng chú ý trong ảnh và liên hệ với phần đang đọc. Tránh lặp lại tiêu đề hay văn bản thay thế.
 
-Mỗi ảnh có prompt và alt. Mỗi ảnh trong inline có thêm sectionIndex: số thứ tự của phần trong sections, bắt đầu từ 1.
-
-Chọn nội dung ảnh:
-- cover thể hiện chủ đề chính và nhu cầu của người đọc chỉ trong một cảnh, nhận ra được khi thu nhỏ.
-- Mỗi ảnh inline minh họa một ý cụ thể của đúng phần đó: một vật, thao tác, bước làm hoặc tình huống mà người đọc dễ hiểu hơn khi nhìn thấy. Chọn hai phần khác nhau và cách xa nhau. Bỏ qua phần mở bài, kết luận, hỏi đáp hoặc phần chỉ có số liệu.
-- Ba ảnh là ba cảnh khác nhau, không lặp bố cục hoặc chủ thể chính.
-
-Viết prompt:
-- Bằng tiếng Anh, 40 đến 90 từ, là một đoạn mô tả liền mạch. Nêu lần lượt: chủ thể, hành động hoặc trạng thái, bối cảnh, bố cục và góc nhìn, ánh sáng, màu sắc, phong cách.
-- Mô tả những gì nhìn thấy được, không dùng khái niệm trừu tượng như "thành công" hay "chất lượng cao".
-- Cả 3 prompt dùng cùng phong cách, tông màu và ánh sáng để các ảnh trông cùng một bộ. Chọn phong cách hợp với chủ đề và giọng văn; mặc định là ảnh chụp thực tế tự nhiên.
-- Khi có con người hoặc địa điểm, bối cảnh phải phù hợp với người đọc của bài.
-- Bố cục ngang, chủ thể chính ở giữa, chừa khoảng trống quanh mép.
-
-Không đưa vào prompt:
-- Chữ, số, biểu đồ có nhãn, giao diện phần mềm, logo, nhãn hiệu, hình mờ. Ảnh AI thường viết sai chữ.
-- Người thật có tên, nhân vật có bản quyền, tên nghệ sĩ để bắt chước phong cách.
-- Hình trước/sau điều trị, kết quả cam kết, giấy chứng nhận, hoặc cảnh khiến người đọc tưởng là ảnh chụp sản phẩm, cửa hàng, nhân viên hay khách hàng thật.
-- Dữ kiện không có trong dàn ý.
-
-Viết alt: bằng ngôn ngữ của bài, dưới 125 ký tự, mô tả đúng cảnh trong ảnh. Chỉ dùng từ khóa chính nếu thật sự tự nhiên. Không bắt đầu bằng "Ảnh" hoặc "Hình ảnh".
-```
-
-Cấu trúc trả về:
+AI trả về trường `images` trong dàn ý.
 
 ```json
 {
   "images": {
     "cover": { "prompt": "...", "alt": "..." },
     "inline": [
-      { "sectionIndex": 2, "prompt": "...", "alt": "..." },
-      { "sectionIndex": 4, "prompt": "...", "alt": "..." }
+      { "sectionIndex": 2, "prompt": "...", "alt": "...", "caption": "..." },
+      { "sectionIndex": 4, "prompt": "...", "alt": "...", "caption": "..." }
     ]
   }
 }
 ```
 
-### 3.2 Thêm vào prompt viết bài
+### 3.2 Giữ ảnh khớp với phần được minh họa
 
-```text
-Hệ thống sẽ tự chèn ảnh sau khi bài hoàn tất. Không viết thẻ img hoặc figure, không để chỗ trống cho ảnh, không viết các câu như "xem hình bên dưới". Giữ đúng thứ tự các phần H2 của dàn ý.
-```
+Khi viết bài, `articleImagePrompt` dùng dữ liệu `ảnh_trong_bài` gồm `sectionIndex`, `alt` và `caption` của hai ảnh trong bài. AI giải thích tự nhiên thao tác, chi tiết hoặc tình huống liên quan trong một đoạn văn. Nội dung phải có nghĩa ngay cả khi ảnh không tải được. Tránh chép nguyên chú thích vào đoạn văn.
+
+CRM lưu chú thích dạng văn bản trong `article_images.caption`. Khi bài thay đổi thứ tự các phần, chú thích luôn đi cùng ảnh. Bài cũ chưa có chú thích hoặc ảnh có chú thích rỗng dùng `alt` khi hiển thị và xuất bài. Ảnh đại diện nằm riêng trong `Image`.
 
 ### 3.3 Hoàn thiện trước khi gọi API ảnh
 
-Hệ thống nối thêm câu cố định vào cuối mỗi prompt, vì nhiều API ảnh không có trường loại trừ riêng:
-
-```text
-Horizontal composition. No text, letters, numbers, logos or watermarks anywhere in the image.
-```
+`normalizeImagePlans` nối `imagePromptSuffix` vào từng mô tả, kể cả mô tả dự phòng. Phần này yêu cầu ảnh chụp đời thường 16:9, màu trung thực và cử chỉ tự nhiên. Tránh làm mịn da, hiệu ứng HDR, chữ đọc được và logo.
 
 ### 3.4 Khi AI trả thiếu hoặc sai
 
-- `sectionIndex` sai hoặc trùng: hệ thống tự chọn phần khác.
-- Thiếu prompt, hoặc dàn ý hỏng: dùng prompt mẫu ghép từ tiêu đề bài và tên phần. Không hủy bài vì thiếu prompt ảnh.
-- Giới hạn đầu ra của bước dàn ý tăng từ 2.048 lên 3.072 token để đủ chỗ cho 3 prompt.
+- Nếu `sectionIndex` sai hoặc trùng và có phần khác để chọn, CRM chọn lại phần, thay mô tả, `alt` và chú thích theo phần mới.
+- Với prompt thiếu, ngắn hơn 8 từ hoặc trùng cảnh trước, CRM dùng tiêu đề bài và ý định tìm kiếm cho ảnh đại diện, tiêu đề và mục tiêu của phần cho hai ảnh trong bài. Ba góc chụp dự phòng lần lượt là toàn cảnh, cận cảnh và trung cảnh.
+- Khi bật tạo ảnh, giới hạn đầu ra của bước dàn ý tăng từ 2.048 lên 3.072 token. CRM dùng chính lần lập dàn ý để soạn prompt ảnh.
 
 ## 4. Lỗi tạo ảnh
 
@@ -128,7 +112,8 @@ Trong chi tiết bài, với từng ảnh: xem prompt, sửa prompt rồi tạo 
 
 ## 6. Lưu và gửi ảnh
 
-- File lưu trên đĩa ở `MEDIA_DIR`, chuyển sang WebP, rộng tối đa 1.600px, xóa thông tin ẩn. Database chỉ lưu đường dẫn.
+- Ảnh mới được xoay theo EXIF rồi cắt theo vùng nổi bật để vừa khung 16:9, tối đa 1024 × 576 px. CRM giữ đúng tỷ lệ vật thể và không phóng to ảnh nhỏ. Ví dụ, ảnh 800 × 800 px cho ra ảnh 800 × 450 px.
+- CRM lưu WebP ở `MEDIA_DIR` với chất lượng 80, loại bỏ thông tin ẩn và ghi kích thước thực tế vào cơ sở dữ liệu. Các ảnh đã lưu vẫn giữ nguyên tệp và đường dẫn.
 - CRM và worker phải cùng đọc được thư mục này, tức là chạy cùng máy hoặc dùng chung ổ đĩa. Sao lưu phải gồm cả thư mục này.
 - Ảnh phát công khai tại `{PUBLIC_URL}/media/<id>.webp`.
 - Ảnh tải về từ `url` của nhà cung cấp: chỉ nhận HTTPS công khai, tối đa 20 MB, phải mở được như ảnh thật trước khi lưu.

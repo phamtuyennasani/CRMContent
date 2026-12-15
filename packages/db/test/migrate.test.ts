@@ -41,6 +41,45 @@ describeDb('migrate', () => {
     await expect(migrate(url, dir)).rejects.toThrow(/đã bị sửa/)
   })
 
+  it('tách kết nối cũ dùng chung mà vẫn giữ model, key, giá và cấu hình chỉ dùng cho ảnh', async () => {
+    const url = await emptyDatabase()
+    const dir = await mkdtemp(join(tmpdir(), 'crm-migrations-'))
+    temp.push(dir)
+    for (const file of await readdir(migrationsDir())) {
+      if (file.endsWith('.sql') && file < '0004_') await cp(join(migrationsDir(), file), join(dir, file))
+    }
+    await migrate(url, dir)
+    const db = createDatabase(url)
+    try {
+      await db.insertInto('ai_providers').values(['both', 'photo', 'empty'].map(code => ({
+        code, display_name: code, api_key_encrypted: 'sealed-' + code, base_url: 'https://example.com/v1',
+      }))).execute()
+      await db.insertInto('ai_models').values([
+        { code: 'writer', provider_code: 'both', purpose: 'text', display_name: 'T', upstream_model: 't' },
+        { code: 'cover', provider_code: 'both', purpose: 'image', display_name: 'I', upstream_model: 'i', is_default: 1 },
+        { code: 'other', provider_code: 'photo', purpose: 'image', display_name: 'O', upstream_model: 'o', enabled: 0 },
+      ]).execute()
+      await db.insertInto('model_prices').values({
+        id: 'p', provider_code: 'both', model_code: 'cover', pricing_mode: 'image',
+        effective_at: new Date(), currency: 'USD', image_price: '0.04', usd_to_vnd: '26000',
+      }).execute()
+      await migrate(url)
+      const providers = await db.selectFrom('ai_providers').selectAll().execute()
+      expect(providers).toHaveLength(4)
+      expect(providers.find(p => p.code === 'empty')?.purpose).toBe('text')
+      expect(providers.find(p => p.code === 'photo')?.purpose).toBe('image')
+      expect(providers.find(p => p.code === 'both')?.purpose).toBe('text')
+      const image = providers.find(p => p.display_name === 'both' && p.purpose === 'image')
+      expect(image?.api_key_encrypted).toBe('sealed-both')
+      const models = await db.selectFrom('ai_models').selectAll().execute()
+      expect(models.find(m => m.code === 'writer')?.provider_code).toBe('both')
+      expect(models.find(m => m.code === 'cover')).toMatchObject({ provider_code: image!.code, is_default: 1 })
+      expect((await db.selectFrom('model_prices').selectAll().executeTakeFirstOrThrow()).provider_code).toBe(image!.code)
+      await expect(db.updateTable('ai_models').set({ provider_code: 'both' }).where('code', '=', 'cover').execute())
+        .rejects.toMatchObject({ errno: 1452 })
+    } finally { await db.destroy() }
+  })
+
   it('từ chối database đã có bảng lạ', async () => {
     const url = await emptyDatabase()
     const connection = await createConnection(url)

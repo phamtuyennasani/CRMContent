@@ -134,7 +134,7 @@ function articleFrom(value: unknown): Article {
     article.FocusKeyword = source.FocusKeyword.trim();
   }
   const content = articlePurifier.sanitize(article.Content, {
-    ALLOWED_TAGS: ['p', 'br', 'h2', 'h3', 'h4', 'strong', 'b', 'em', 'i', 'a', 'span', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'hr', 'figure', 'img'],
+    ALLOWED_TAGS: ['p', 'br', 'h2', 'h3', 'h4', 'strong', 'b', 'em', 'i', 'a', 'span', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'hr', 'figure', 'img', 'figcaption'],
     ALLOWED_ATTR: ['href', 'title', 'style', 'scope', 'colspan', 'rowspan', 'src', 'alt', 'width', 'height', 'loading'],
   });
   if (!content.trim()) throw new Error('Kết quả thiếu nội dung bài viết.');

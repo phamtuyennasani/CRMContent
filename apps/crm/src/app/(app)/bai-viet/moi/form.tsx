@@ -192,7 +192,9 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const title = (n: number, label: string) => <><span>{n}</span>{label}</>
   const summary = [
     ['Website', site?.domain], ['Thời điểm', when ? stamp(at) : button], ['Gửi bài', auto ? 'Tự gửi về website' : 'Giữ trong CRM'],
-    ['Model', name], ['Độ dài · ảnh', `${number(length)} từ · ${images ? '3 ảnh' : 'không ảnh'}`],
+    ['Model viết bài', service && model?.provider ? name + ' · ' + model.provider : name],
+    ...(images ? [['Model tạo ảnh', service ? image?.label + ' · ' + image?.provider : options.ownImage]] : []),
+    ['Độ dài · ảnh', `${number(length)} từ · ${images ? '3 ảnh' : 'không ảnh'}`],
   ]
   return <>
     <div className={styles.top}><Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: 'Viết bài mới' }]}
@@ -327,13 +329,13 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
                 description={options.research ? 'AI đọc nguồn mới nhất trước khi viết' : 'Đã tắt trong cài đặt vận hành.'}
                 onChange={e => patch({ research: e.target.checked })}>Dùng dữ liệu tìm kiếm web</Switch>
               {(canImage || (service && !!imageModels.length)) && <Checkbox className={styles.option} checked={images} name="images" disabled={!canImage}
-                description={canImage ? '1 ảnh đại diện và 2 ảnh trong bài' : 'Model ảnh chưa có giá cho gói Credit.'}
+                description={canImage ? '1 ảnh đại diện và 2 ảnh trong bài, tỷ lệ 16:9' : 'Model ảnh chưa có giá cho gói Credit.'}
                 onChange={e => patch({ images: e.target.checked })}>Tạo ảnh cho bài viết</Checkbox>}
             </div>
             {images && (service ? <Field label="Model tạo ảnh">
               <Select name="image" value={image?.code} onChange={e => patch({ image: e.target.value })}>
                 {imageModels.map(m => <option key={m.code} value={m.code} disabled={!m.priced}>
-                  {m.label}{m.total && textHold ? ` · Giữ thêm ${credit(m.total - textHold, 'up')} Credit` : !m.priced && ' · Chưa có giá'}
+                  {m.label} · {m.provider}{m.total && textHold ? ` · Giữ thêm ${credit(m.total - textHold, 'up')} Credit` : !m.priced && ' · Chưa có giá'}
                 </option>)}
               </Select></Field> : <Notice>Model tạo ảnh · {options.ownImage}</Notice>)}
             <Field label={<>Hướng dẫn thêm <span>· tùy chọn</span></>} error={fieldError(/hướng dẫn|yêu cầu bổ sung/i)} counter={number(draft.instructions.length) + '/4.000'}>

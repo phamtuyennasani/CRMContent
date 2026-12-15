@@ -1,6 +1,7 @@
 import 'server-only'
 import {
-  AuthError, ProviderError, UserError, canUse, currentPrice, exchangeRate, getProvider, listPrices, listProviders, unseal,
+  AuthError, ProviderError, UserError, availableModels, canUse, currentPrice, exchangeRate, getProvider, listPrices, listProviders, unseal,
+  type ModelInfo,
 } from '@crm/core'
 import { runtime } from './runtime'
 import { requirePage } from './session'
@@ -8,21 +9,30 @@ import { requirePage } from './session'
 export async function providerData(code?: string) {
   const { env, session } = await requirePage('providers')
   const { db } = await runtime()
-  const providers = await listProviders(db)
-  const selected = providers.find(item => item.code === code) ?? providers[0]
-  const company = canUse(env.mode, session.role, 'pricing')
-  if (!selected) return { providers, provider: null, company }
-  const [detail, key] = await Promise.all([
-    getProvider(db, selected.code),
-    db.selectFrom('ai_providers').select('api_key_encrypted').where('code', '=', selected.code).executeTakeFirstOrThrow(),
+  const [providers, text, image, keys] = await Promise.all([
+    listProviders(db), availableModels(db, 'text'), availableModels(db, 'image'),
+    db.selectFrom('ai_providers').select(['code', 'api_key_encrypted']).execute(),
   ])
-  let suffix = ''
-  try {
-    const secret = unseal(key.api_key_encrypted, env.encryptionKey)
-    if (secret.length > 4) suffix = secret.slice(-4)
-  } catch {
-    // Vẫn cho phép thay key khi không đọc được dữ liệu cũ.
+  const suffixes = new Map<string, string>()
+  for (const row of keys) {
+    try {
+      const secret = unseal(row.api_key_encrypted, env.encryptionKey)
+      if (secret.length > 4) suffixes.set(row.code, secret.slice(-4))
+    } catch {
+      // Vẫn cho phép thay key khi không đọc được dữ liệu cũ.
+    }
   }
+  const connections = providers.map(p => ({ ...p, suffix: suffixes.get(p.code) ?? '' }))
+  const names = new Map(providers.map(p => [p.code, p.name]))
+  const option = (m: ModelInfo) => ({
+    code: m.code, label: m.name + ' · ' + names.get(m.providerCode), isDefault: m.isDefault, missing: m.missing,
+  })
+  const choices = { text: text.map(option), image: image.map(option) }
+  const selected = providers.find(item => item.code === code)
+    ?? providers.find(item => item.code === (text[0] ?? image[0])?.providerCode) ?? providers[0]
+  const company = canUse(env.mode, session.role, 'pricing')
+  if (!selected) return { connections, provider: null, company, choices }
+  const detail = await getProvider(db, selected.code)
   const now = new Date()
   const prices = company ? await listPrices(db, env.mode, { providerCode: selected.code }, now) : []
   const current = new Map(prices.filter(item => item.state === 'current').map(item => [item.modelCode, item]))
@@ -30,9 +40,11 @@ export async function providerData(code?: string) {
     ...model,
     price: current.get(model.code) ?? (prices.length === 2000 ? await currentPrice(db, model.code, now) : null),
   })))
-  return { providers, company, provider: { ...detail, models, suffix } }
+  return { connections, company, choices, provider: { ...detail, models } }
 }
 
+export type ProviderConnection = Awaited<ReturnType<typeof providerData>>['connections'][number]
+export type ModelChoice = Awaited<ReturnType<typeof providerData>>['choices']['text'][number]
 export type Provider = NonNullable<Awaited<ReturnType<typeof providerData>>['provider']>
 export type Model = Provider['models'][number]
 
@@ -41,11 +53,13 @@ export async function pricingData() {
   const { db } = await runtime()
   const [prices, rate, providers, models] = await Promise.all([
     listPrices(db, env.mode), exchangeRate(db),
-    db.selectFrom('ai_providers').select(['code', 'display_name as name']).orderBy('display_name').execute(),
+    db.selectFrom('ai_providers').select(['code', 'display_name as name', 'purpose']).orderBy('display_name').execute(),
     db.selectFrom('ai_models').select(['code', 'provider_code as providerCode', 'purpose', 'upstream_model as upstreamModel'])
       .orderBy('upstream_model').execute(),
   ])
-  return { prices, rate, providers, models }
+  return { prices, rate, providers: providers.map(p => ({
+    code: p.code, name: p.name + (p.purpose === 'image' ? ' · Tạo ảnh' : ' · Viết bài'),
+  })), models }
 }
 
 export type PricingData = Awaited<ReturnType<typeof pricingData>>

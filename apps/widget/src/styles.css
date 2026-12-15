@@ -298,7 +298,7 @@ summary:hover { background: var(--panel); }
 .seo-review p + p, .seo-findings li + li { margin-top: 8px; }
 .seo-findings { padding-left: 20px; margin-bottom: 0; }
 .seo-findings [data-state=warning] strong { color: var(--warning); }
-.cover, .body img.hero { width: 100%; aspect-ratio: 7/3; border-radius: 14px; height: auto; object-fit: cover; }
+.cover, .body img.hero { width: 100%; aspect-ratio: 16/9; border-radius: 14px; height: auto; object-fit: cover; }
 .cover { display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; background: #efebe4; color: #5e5446; font-weight: 500; font-size: 13px; }
 .body > p:first-of-type { font-size: 16px; color: #3a443f; }
 .body { min-width: 0; color: var(--body); font-size: 15px; line-height: 25px; overflow-x: auto; }
@@ -307,6 +307,8 @@ summary:hover { background: var(--panel); }
 .body h3, .body h4 { font-size: 17px; }
 .body h2 + p, .body h3 + p, .body h4 + p { margin-top: 0; }
 .body img { display: block; max-width: 100%; height: auto; border-radius: 14px; }
+.body figure img { margin-inline: auto; }
+.body figcaption { margin-top: 8px; color: var(--sub); font-size: 13px; line-height: 19px; text-align: center; overflow-wrap: anywhere; }
 .body figure:has(.hero[hidden]) { display: none; }
 .body figure:has(.hero[hidden]) + p { margin-top: 0; }
 .body pre { white-space: pre-wrap; }

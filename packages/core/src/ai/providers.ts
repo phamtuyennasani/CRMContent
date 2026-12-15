@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { ER_DUP_ENTRY, mysqlErrno, withTransaction, type Database, type Tx } from '@crm/db'
 import { seal, unseal } from '../crypto.ts'
 import { notFound, UserError } from '../errors.ts'
+import { defaultImageSize } from '../media/image-size.ts'
 import { checkApiKey, generateImage, imageSizePattern, listModels, normalizeBaseUrl, ProviderError, testChatModel, type Connection } from './openai.ts'
 import type { FetchPolicy, Resolver } from './public-fetch.ts'
 
@@ -29,6 +30,7 @@ export type ProviderStatus = 'active' | 'disabled' | 'key_error' | 'error'
 
 export interface ProviderSummary {
   code: string
+  purpose: Purpose
   name: string
   baseUrl: string
   enabled: boolean
@@ -127,7 +129,7 @@ async function recordCheck<T>(ctx: AiContext, code: string, work: () => Promise<
 
 export async function listProviders(db: Database): Promise<ProviderSummary[]> {
   const rows = await db.selectFrom('ai_providers as p')
-    .select(['p.code', 'p.display_name', 'p.base_url', 'p.enabled', 'p.last_error_code', 'p.last_checked_at',
+    .select(['p.code', 'p.purpose', 'p.display_name', 'p.base_url', 'p.enabled', 'p.last_error_code', 'p.last_checked_at',
       'p.max_concurrency', 'p.requests_per_minute', 'p.tokens_per_minute'])
     .select(eb => [
       eb.selectFrom('ai_models').select(eb.fn.countAll<number>().as('n')).whereRef('provider_code', '=', 'p.code').where('purpose', '=', 'text').where('enabled', '=', 1).as('text_models'),
@@ -135,7 +137,7 @@ export async function listProviders(db: Database): Promise<ProviderSummary[]> {
     ])
     .orderBy('p.display_name').execute()
   return rows.map(row => ({
-    code: row.code, name: row.display_name, baseUrl: row.base_url, enabled: row.enabled === 1, status: statusOf(row),
+    code: row.code, purpose: row.purpose, name: row.display_name, baseUrl: row.base_url, enabled: row.enabled === 1, status: statusOf(row),
     lastErrorCode: row.last_error_code, lastCheckedAt: row.last_checked_at,
     enabledModels: { text: Number(row.text_models ?? 0), image: Number(row.image_models ?? 0) },
     limits: { maxConcurrency: row.max_concurrency, requestsPerMinute: row.requests_per_minute, tokensPerMinute: row.tokens_per_minute },
@@ -151,6 +153,7 @@ export async function getProvider(db: Database, code: string): Promise<ProviderS
 }
 
 export interface ConnectInput {
+  purpose?: Purpose
   name: string
   baseUrl: string
   apiKey: string
@@ -161,16 +164,18 @@ export interface ConnectInput {
  * để không có nhà cung cấp sai địa chỉ hay sai key nằm trong hệ thống.
  */
 export async function connectProvider(ctx: AiContext, input: ConnectInput): Promise<{ code: string, models: string[] }> {
+  const purpose = input.purpose ?? 'text'
+  if (purpose !== 'text' && purpose !== 'image') throw new UserError('invalid_input', 'Chọn loại API.')
   const name = nameOf(input.name)
   const connection = { baseUrl: normalizeBaseUrl(input.baseUrl, ctx.policy), apiKey: checkApiKey(input.apiKey) }
-  if (await ctx.db.selectFrom('ai_providers').select('code').where('display_name', '=', name).executeTakeFirst()) {
+  if (await ctx.db.selectFrom('ai_providers').select('code').where('purpose', '=', purpose).where('display_name', '=', name).executeTakeFirst()) {
     throw new UserError('conflict', `Đã có nhà cung cấp tên "${name}".`)
   }
   const models = await listModels(connection, ctx)
   const code = randomUUID()
   try {
     await ctx.db.insertInto('ai_providers').values({
-      code, display_name: name, base_url: connection.baseUrl, api_key_encrypted: seal(connection.apiKey, ctx.encryptionKey),
+      code, purpose, display_name: name, base_url: connection.baseUrl, api_key_encrypted: seal(connection.apiKey, ctx.encryptionKey),
       enabled: 1, last_error_code: null, last_checked_at: new Date(),
     }).execute()
   } catch (error) {
@@ -183,7 +188,7 @@ export async function connectProvider(ctx: AiContext, input: ConnectInput): Prom
 export interface ProviderUpdate {
   name?: string
   baseUrl?: string
-  /** Bỏ trống để giữ key cũ. */
+  /** Có thể bỏ trống để giữ key cũ nếu Base URL không đổi. */
   apiKey?: string
   enabled?: boolean
   limits?: Partial<ProviderLimits>
@@ -211,18 +216,23 @@ export async function updateProvider(ctx: AiContext, code: string, update: Provi
 
   const newBase = update.baseUrl !== undefined ? normalizeBaseUrl(update.baseUrl, ctx.policy) : row.base_url
   const newKey = update.apiKey?.trim() ? checkApiKey(update.apiKey) : undefined
-  if (newBase !== row.base_url || newKey) {
-    const connection = { baseUrl: newBase, apiKey: newKey ?? unseal(row.api_key_encrypted, ctx.encryptionKey) }
-    const models = await listModels(connection, ctx)
-    await markSeen(ctx.db, code, models)
+  if (newBase !== row.base_url && !newKey) {
+    throw new UserError('invalid_input', 'Nhập API key cho Base URL mới để tránh gửi key cũ đến địa chỉ khác.')
+  }
+  let models: string[] | undefined
+  if (newKey) {
+    models = await listModels({ baseUrl: newBase, apiKey: newKey }, ctx)
     values.base_url = newBase
-    if (newKey) values.api_key_encrypted = seal(newKey, ctx.encryptionKey)
+    values.api_key_encrypted = seal(newKey, ctx.encryptionKey)
     values.last_error_code = null
     values.last_checked_at = new Date()
   }
   if (!Object.keys(values).length) return
   try {
-    await ctx.db.updateTable('ai_providers').set(values).where('code', '=', code).execute()
+    await withTransaction(ctx.db, async tx => {
+      await tx.updateTable('ai_providers').set(values).where('code', '=', code).execute()
+      if (models) await markSeen(tx, code, models)
+    })
   } catch (error) {
     if (mysqlErrno(error) === ER_DUP_ENTRY) throw new UserError('conflict', `Đã có nhà cung cấp tên "${String(values.display_name)}".`)
     throw error
@@ -230,7 +240,7 @@ export async function updateProvider(ctx: AiContext, code: string, update: Provi
 }
 
 /** Cập nhật dấu "Không còn trong danh sách". Không tự tắt hay xóa model. */
-async function markSeen(db: Database, code: string, listed: string[]) {
+async function markSeen(db: Database | Tx, code: string, listed: string[]) {
   const now = new Date()
   const seen = new Set(listed)
   const saved = await db.selectFrom('ai_models').select(['code', 'upstream_model', 'missing_since']).where('provider_code', '=', code).execute()
@@ -240,7 +250,7 @@ async function markSeen(db: Database, code: string, listed: string[]) {
   if (gone.length) await db.updateTable('ai_models').set({ missing_since: now }).where('code', 'in', gone).execute()
 }
 
-/** "Kiểm tra kết nối" và "Cập nhật model": lấy lại /models, trả về danh sách kèm model đã chọn. */
+/** "Kiểm tra kết nối" và "Chọn model" lấy lại /models, trả về danh sách kèm model đã chọn. */
 export async function refreshModels(ctx: AiContext, code: string): Promise<ListedModel[]> {
   const row = await providerRow(ctx.db, code)
   const listed = await recordCheck(ctx, code, () => listModels(connectionOf(row, ctx.encryptionKey), ctx))
@@ -267,7 +277,7 @@ async function promoteDefault(tx: Tx, purpose: Purpose) {
 }
 
 export interface AddModelsOptions {
-  /** Chỉ dùng cho model ảnh, ví dụ 1536x1024. Bỏ trống để nhà cung cấp tự chọn. */
+  /** Kích thước yêu cầu từ API. Bỏ trống để dùng khung ảnh mặc định của CRM. */
   imageSize?: string | null
 }
 
@@ -282,9 +292,10 @@ export async function addModels(ctx: AiContext, providerCode: string, purpose: P
   const imageSize = purpose === 'image' ? checkImageSize(options.imageSize) : null
 
   const row = await providerRow(ctx.db, providerCode)
+  if (row.purpose !== purpose) throw new UserError('invalid_input', 'Loại model không khớp với loại API đã kết nối.')
   const listed = new Set(await recordCheck(ctx, providerCode, () => listModels(connectionOf(row, ctx.encryptionKey), ctx)))
   const unknown = wanted.filter(id => !listed.has(id))
-  if (unknown.length) throw new UserError('invalid_input', `Nhà cung cấp không còn liệt kê: ${unknown.slice(0, 5).join(', ')}. Bấm "Cập nhật model" rồi chọn lại.`)
+  if (unknown.length) throw new UserError('invalid_input', `Nhà cung cấp không còn liệt kê ${unknown.slice(0, 5).join(', ')}. Bấm "Chọn model" để tải lại danh sách.`)
 
   return withTransaction(ctx.db, async tx => {
     // Khóa dòng nhà cung cấp để hai lần lưu cùng lúc không sinh trùng mã.
@@ -317,7 +328,7 @@ export async function addModels(ctx: AiContext, providerCode: string, purpose: P
 
 function checkImageSize(value: string | null | undefined): string | null {
   const size = value?.trim().toLowerCase() || null
-  if (size && !imageSizePattern.test(size)) throw new UserError('invalid_input', 'Kích thước ảnh có dạng rộng x cao, ví dụ 1536x1024.')
+  if (size && !imageSizePattern.test(size)) throw new UserError('invalid_input', `Kích thước ảnh có dạng rộng x cao, ví dụ ${defaultImageSize}.`)
   return size
 }
 
