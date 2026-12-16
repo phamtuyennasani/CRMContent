@@ -115,7 +115,7 @@ function CustomerFields({ customer, options }: EditorProps) {
     </div>}
     {options.images && <>
       <input type="hidden" name="imageOption" value="1" />
-      <Switch name="images" checked={images} onChange={e => setImages(e.target.checked)} className={`${styles.toggle} ${styles.images}`}
+      <Switch name="images" checked={images} onChange={e => setImages(e.target.checked)} className={styles.toggle}
         description={kind === 'credits' ? 'Mỗi ảnh trừ Credit theo giá ảnh của model (Bảng giá).' : 'Dùng model ảnh của công ty, tính riêng với lượt viết bài.'}>
         Cho phép tạo ảnh
       </Switch>

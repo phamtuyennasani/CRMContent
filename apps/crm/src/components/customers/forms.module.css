@@ -16,8 +16,6 @@
   color: var(--ink);
 }
 .toggle small { line-height: 16px; }
-.toggle.images { background: var(--bg-card); border: 1px solid var(--line-strong); align-items: start; }
-.toggle.images small { line-height: 18px; }
 .plans { margin: 0; border: 0; border-top: 1px solid var(--line-neutral); padding: 18px 0 0; }
 .plans legend { float: left; margin-bottom: 22px; padding: 0; color: var(--ink); font: var(--type-label-bold); }
 .choices { clear: both; display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
