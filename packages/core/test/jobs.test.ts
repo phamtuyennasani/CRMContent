@@ -19,7 +19,8 @@ import { addPrice } from '../src/ai/pricing.ts'
 import { addModels, connectProvider, setDefaultModel, type AiContext } from '../src/ai/providers.ts'
 import { createCustomer } from '../src/customers/customers.ts'
 import type { Plan } from '../src/customers/plan.ts'
-import { creditsForVnd } from '../src/customers/quota.ts'
+import { creditsForVnd, imageBalance } from '../src/customers/quota.ts'
+import { customerResearchKeys, researchAccess, researchChoices, saveCustomerResearchKeys } from '../src/customers/research.ts'
 import { cancelJob, createJob, customerLeadMs, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
 import { composeArticle, deleteJob, getJob, listJobs, rewriteJob } from '../src/jobs/manage.ts'
 import { jobCostVnd } from '../src/jobs/cost.ts'
@@ -425,6 +426,52 @@ describeDb('viết bài', () => {
     expect(await row(again.jobId)).toMatchObject({ image_cover: 0, inline_images: 1 })
   })
 
+  it('hạn mức ảnh: gói theo số bài có N ảnh/tháng, trừ đúng số ảnh tạo được, hết thì từ chối', async () => {
+    await db.updateTable('customers').set({ image_monthly_limit: 4 }).where('id', '=', customerId).execute()
+    fake.image = body => body.prompt.includes('changing steel strings') ? { status: 400, error: 'content policy' } : undefined
+    const { jobId } = await job({ generateImages: true })
+    expect((await reservations(jobId)).map(r => [r.charge_key, r.quota_mode, r.status, Number(r.amount)]))
+      .toEqual(expect.arrayContaining([['article', 'articles', 'reserved', 1], ['images', 'images', 'reserved', 3]]))
+    expect(await imageBalance(db, 'company', customerId)).toMatchObject({ limit: 4, reserved: 3, remaining: 1 })
+    expect(await runNext()).toBe('ready')
+    // 1 ảnh bị từ chối: chỉ trừ 2 ảnh.
+    const images = (await reservations(jobId)).find(r => r.charge_key === 'images')!
+    expect({ status: images.status, amount: Number(images.amount) }).toEqual({ status: 'used', amount: 2 })
+    expect(await imageBalance(db, 'company', customerId)).toMatchObject({ used: 2, remaining: 2 })
+    await expect(job({ generateImages: true })).rejects.toMatchObject({ apiCode: 'images_exhausted' })
+    const two = await job({ generateImages: true, images: { cover: true, inline: 1 } })
+    await cancelJob(db, admin, two.jobId)
+    expect((await reservations(two.jobId)).find(r => r.charge_key === 'images')).toMatchObject({ status: 'released' })
+    // Không giới hạn số ảnh: không giữ hạn mức ảnh. Không được tạo ảnh: từ chối.
+    await db.updateTable('customers').set({ image_monthly_limit: null }).where('id', '=', customerId).execute()
+    const free = await job({ generateImages: true })
+    expect((await reservations(free.jobId)).map(r => r.charge_key)).toEqual(['article'])
+    await db.updateTable('customers').set({ allow_images: 0 }).where('id', '=', customerId).execute()
+    await expect(job({ generateImages: true })).rejects.toMatchObject({ apiCode: 'images_not_allowed' })
+    // Chế độ single: chủ website tự dùng API của CRM, không xét quyền ảnh.
+    const single = await job({ generateImages: true }, { ...admin, mode: 'single' })
+    expect(await row(single.jobId)).toMatchObject({ generate_images: 1, image_model_code: imageModel })
+  })
+
+  it('gói Credit: bài viết bằng key riêng, ảnh bằng API của công ty trừ Credit theo giá ảnh', async () => {
+    const day = new Date(Date.now() - 86_400_000)
+    await addPrice(db, 'company', { modelCode: imageModel, effectiveAt: day, mode: 'image', currency: 'VND', imagePrice: '500', usdToVnd: '26000' })
+    const credits = await customer({ kind: 'credits', dailyLimit: 5000, monthlyLimit: 50000, creditValueVnd: 1, ...terms })
+    await saveConnection({ db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }, 'company', credits, 'u1',
+      { name: 'Key', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'text', model: 'gpt-4o-mini' })
+    const site = await createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId: credits, name: 'K', domain: 'k.vn' })
+    const actor: Actor = { mode: 'company', role: 'customer', customerId: credits }
+    // Chưa có key ảnh riêng: theo nguồn viết là key riêng thì báo thiếu key ảnh; chọn ảnh của công ty thì giữ Credit cho ảnh.
+    await expect(job({ siteId: site, key: { source: 'own' }, generateImages: true }, actor)).rejects.toThrow(/key tạo ảnh riêng/)
+    const { jobId } = await job({ siteId: site, key: { source: 'own' }, generateImages: true, imageSource: 'service' }, actor)
+    expect(await row(jobId)).toMatchObject({ key_mode: 'own', quota_mode: null, image_provider_code: expect.not.stringMatching(/^own$/) })
+    const [hold] = await reservations(jobId)
+    expect({ mode: hold!.quota_mode, status: hold!.status, amount: Number(hold!.amount) }).toEqual({ mode: 'credits', status: 'reserved', amount: 1500 })
+    expect(await runNext()).toBe('ready')
+    const [settled] = await reservations(jobId)
+    expect({ status: settled!.status, amount: Number(settled!.amount) }).toEqual({ status: 'used', amount: 1500 })
+  })
+
   it('ảnh bị từ chối không làm hỏng bài; ảnh lỗi mạng thử lại tối đa 3 lần', async () => {
     let tries = 0
     fake.image = body => {
@@ -631,7 +678,7 @@ describeDb('viết bài', () => {
   const setRuntime = (values: Record<string, unknown>) =>
     db.insertInto('settings').values({ section: 'runtime', settings: JSON.stringify(values) }).onDuplicateKeyUpdate({ settings: JSON.stringify(values) }).execute()
 
-  it('nghiên cứu web: nguồn vào dàn ý và bài; lần thử sau dùng lại; tắt trong Cài đặt thì bỏ qua', async () => {
+  it('nghiên cứu web: nguồn vào dàn ý và bài; lần thử sau dùng lại; tắt trong Cài đặt hoặc khách chưa được dùng thì bỏ qua', async () => {
     let searches = 0
     const search = createServer((_request, response) => {
       searches += 1
@@ -641,6 +688,14 @@ describeDb('viết bài', () => {
     await new Promise<void>(done => search.listen(0, '127.0.0.1', done))
     try {
       writer.research = { endpoint: `http://127.0.0.1:${(search.address() as AddressInfo).port}/html/`, policy: { allowPrivate: true } }
+      // Khách chưa được dùng API tìm kiếm của công ty và chưa có key riêng: không tìm.
+      await setRuntime({ researchProvider: 'duckduckgo' })
+      const blocked = await createJob(db, admin, { siteId, keyword: 'đàn guitar', length: 1000, autoDeliver: false, key: { source: 'service' } }, undefined, { useResearch: true })
+      expect(await runNext()).toBe('ready')
+      expect(searches).toBe(0)
+      expect((await db.selectFrom('job_progress').select('research_review').where('job_id', '=', blocked.jobId).executeTakeFirstOrThrow()).research_review)
+        .toMatchObject({ status: 'disabled' })
+      await db.updateTable('customers').set({ allow_research: 1 }).execute()
       failStage = { stage: 'outline', status: 503, times: 1 }
       const { jobId } = await createJob(db, admin, { siteId, keyword: 'đàn guitar', length: 1000, autoDeliver: false, key: { source: 'service' } }, undefined, { useResearch: true })
       fake.requests.length = 0
@@ -654,7 +709,7 @@ describeDb('viết bài', () => {
       }
 
       // Tắt nghiên cứu trong Cài đặt: không tìm, prompt không có nghiên cứu.
-      await setRuntime({ researchEnabled: false })
+      await setRuntime({ researchEnabled: false, researchProvider: 'duckduckgo' })
       const second = await createJob(db, admin, { siteId, keyword: 'dây đàn', length: 1000, autoDeliver: false, key: { source: 'service' } }, undefined, { useResearch: true })
       expect(await runNext()).toBe('ready')
       expect(searches).toBe(1)
@@ -664,6 +719,33 @@ describeDb('viết bài', () => {
     } finally {
       await new Promise(done => search.close(done))
     }
+  })
+
+  it('quyền tìm kiếm web: single theo Cài đặt; company theo key riêng của khách hoặc công ty cho dùng', async () => {
+    await setRuntime({ researchProvider: 'tavily' })
+    expect(await researchAccess(db, 'single', customerId)).toEqual({ available: false, source: null })
+    expect(await researchAccess(db, 'company', customerId)).toEqual({ available: false, source: null })
+    await setRuntime({ researchProvider: 'duckduckgo' })
+    expect(await researchAccess(db, 'single', customerId)).toEqual({ available: true, source: 'company' })
+    // Công ty có cấu hình nhưng chưa cho khách dùng.
+    expect(await researchAccess(db, 'company', customerId)).toEqual({ available: false, source: null })
+    await db.updateTable('customers').set({ allow_research: 1 }).where('id', '=', customerId).execute()
+    expect(await researchAccess(db, 'company', customerId)).toEqual({ available: true, source: 'company' })
+    expect(await researchChoices(db, encryptionKey, 'company', customerId)).toEqual([{ provider: 'duckduckgo' }])
+    // Key riêng của khách được ưu tiên, kể cả khi công ty không cho dùng key của công ty.
+    await db.updateTable('customers').set({ allow_research: 0 }).where('id', '=', customerId).execute()
+    await expect(saveCustomerResearchKeys(db, 'company', encryptionKey, customerId, { brave: 'co khoang trang' })).rejects.toMatchObject({ code: 'invalid_input' })
+    await saveCustomerResearchKeys(db, 'company', encryptionKey, customerId, { brave: 'brave-key-12345' })
+    expect((await db.selectFrom('customers').select('research_keys_encrypted').where('id', '=', customerId).executeTakeFirstOrThrow()).research_keys_encrypted)
+      .not.toContain('brave-key')
+    expect(await customerResearchKeys(db, 'company', encryptionKey, customerId)).toEqual({ keys: { tavily: false, brave: true }, companyAllowed: false })
+    expect(await researchAccess(db, 'company', customerId)).toEqual({ available: true, source: 'customer' })
+    expect((await researchChoices(db, encryptionKey, 'company', customerId))[0]).toMatchObject({ provider: 'brave', apiKey: 'brave-key-12345' })
+    await saveCustomerResearchKeys(db, 'company', encryptionKey, customerId, { clear: ['brave'] })
+    expect(await researchAccess(db, 'company', customerId)).toEqual({ available: false, source: null })
+    // Tắt nghiên cứu trong Cài đặt: không ai dùng được.
+    await setRuntime({ researchEnabled: false, researchProvider: 'duckduckgo' })
+    expect(await researchAccess(db, 'single', customerId)).toEqual({ available: false, source: null })
   })
 
   it('số lần thử viết và thời gian chờ AI theo Cài đặt → Vận hành', async () => {

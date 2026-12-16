@@ -36,3 +36,5 @@
   .key { padding: 18px; }
 }
 @media (width < 1080px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+.research { display: grid; gap: 12px; margin-top: 12px; }
+.stored { display: inline-flex; align-items: center; gap: 4px; }

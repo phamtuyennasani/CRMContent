@@ -29,6 +29,10 @@ export interface CustomerInput {
   plan: Plan
   /** "Cho phép tạo ảnh" bằng model ảnh của công ty. Mặc định bật. */
   allowImages?: boolean
+  /** Số ảnh mỗi tháng bằng model ảnh của công ty (gói không phải Credit). null: không giới hạn. undefined: giữ nguyên. */
+  imageMonthlyLimit?: number | null
+  /** Cho dùng API tìm kiếm của công ty. undefined: giữ nguyên. */
+  allowResearch?: boolean
   /** undefined: giữ nguyên. null: xóa tài khoản đăng nhập. */
   login?: CustomerLoginInput | null
 }
@@ -46,6 +50,8 @@ export interface CustomerDetail {
   notes: string | null
   plan: Plan
   allowImages: boolean
+  imageMonthlyLimit: number | null
+  allowResearch: boolean
   login: CustomerLogin | null
   balance: Balance
   sites: number
@@ -130,6 +136,18 @@ async function saveLogin(tx: Tx, customerId: string, login: CustomerLoginInput |
   }
 }
 
+/** Số ảnh mỗi tháng và quyền dùng API tìm kiếm của công ty. */
+function grants(input: CustomerInput) {
+  const limit = input.imageMonthlyLimit
+  if (limit !== undefined && limit !== null && !(Number.isInteger(limit) && limit >= 1 && limit <= 1_000_000)) {
+    throw new UserError('invalid_input', 'Số ảnh mỗi tháng phải là số nguyên từ 1 đến 1.000.000, bỏ trống nếu không giới hạn.')
+  }
+  return {
+    ...(limit !== undefined ? { image_monthly_limit: limit } : {}),
+    ...(input.allowResearch !== undefined ? { allow_research: input.allowResearch ? 1 : 0 } : {}),
+  }
+}
+
 export async function createCustomer(db: Database, mode: CrmMode, input: CustomerInput): Promise<string> {
   requireCompany(mode, 'Quản lý khách hàng')
   const info = parseContact(input)
@@ -137,7 +155,7 @@ export async function createCustomer(db: Database, mode: CrmMode, input: Custome
   const id = randomUUID()
   await withTransaction(db, async tx => {
     await checkModels(tx, models)
-    await tx.insertInto('customers').values({ id, ...info, ...columns, allow_images: input.allowImages === false ? 0 : 1 }).execute()
+    await tx.insertInto('customers').values({ id, ...info, ...columns, ...grants(input), allow_images: input.allowImages === false ? 0 : 1 }).execute()
     await saveModels(tx, id, models)
     if (input.login) await saveLogin(tx, id, input.login, info.name)
   })
@@ -154,7 +172,7 @@ export async function updateCustomer(db: Database, mode: CrmMode, id: string, in
     const current = await tx.selectFrom('customers').select('id').where('id', '=', id).forUpdate().executeTakeFirst()
     if (!current) throw notFound('khách hàng')
     await checkModels(tx, models)
-    await tx.updateTable('customers').set({ ...info, ...columns, ...(input.allowImages === undefined ? {} : { allow_images: input.allowImages ? 1 : 0 }) })
+    await tx.updateTable('customers').set({ ...info, ...columns, ...grants(input), ...(input.allowImages === undefined ? {} : { allow_images: input.allowImages ? 1 : 0 }) })
       .where('id', '=', id).execute()
     await saveModels(tx, id, models)
     if (input.login !== undefined) await saveLogin(tx, id, input.login, info.name)
@@ -198,6 +216,7 @@ export async function getCustomer(db: Database, mode: CrmMode, id: string, at = 
   const { sites, articles } = await counts(db, [id])
   return {
     id, name: row.name, email: row.email, phone: row.phone, notes: row.notes, plan: balance.plan, allowImages: row.allow_images === 1,
+    imageMonthlyLimit: row.image_monthly_limit, allowResearch: row.allow_research === 1,
     login: login ? { username: login.username, enabled: login.enabled === 1 } : null, balance,
     sites: sites.get(id) ?? 0, articles: articles.get(id) ?? 0, createdAt: row.created_at,
   }

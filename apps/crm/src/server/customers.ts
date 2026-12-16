@@ -1,7 +1,8 @@
 import 'server-only'
 import { notFound } from 'next/navigation'
 import {
-  AuthError, ProviderError, UserError, availableModels, companyImagesAvailable, customerBalance,
+  AuthError, ProviderError, UserError, availableModels, companyImagesAvailable, customerBalance, runtimeSettings, customerResearchKeys,
+  customerImageGrant, imageBalance,
   getCustomer, listConnections, listCustomers, monthlyRemaining, planLabel, planOf, quotaHistory,
   type CustomerListItem, type Plan,
 } from '@crm/core'
@@ -30,8 +31,10 @@ export async function planOwner() {
 export async function customerOptions() {
   await requirePage('customers')
   const { db } = await runtime()
-  const [models, images] = await Promise.all([availableModels(db, 'text'), companyImagesAvailable(db)])
-  return { models: models.map(({ code, name }) => ({ code, name })), images, labels: planLabel }
+  const [models, images, settings] = await Promise.all([availableModels(db, 'text'), companyImagesAvailable(db), runtimeSettings(db)])
+  // Công ty đã cấu hình công cụ tìm kiếm thì mới có quyền "Cho dùng API tìm kiếm của công ty".
+  const research = settings.researchEnabled && (settings.researchProvider === 'duckduckgo' || settings.researchKeyNames.length > 0)
+  return { models: models.map(({ code, name }) => ({ code, name })), images, research, labels: planLabel }
 }
 
 export type CustomerOptions = Awaited<ReturnType<typeof customerOptions>>
@@ -154,14 +157,18 @@ function usageHistory(db: Database, customerId: string, page: number) {
 }
 
 export async function ownPlan(page: number) {
-  const { customerId } = await planOwner()
-  const { db } = await runtime()
-  const [customer, balance, connections, history, models] = await Promise.all([
+  const { customerId, mode } = await planOwner()
+  const { db, env } = await runtime()
+  const [customer, balance, connections, history, models, research, settings, imageGrant, images] = await Promise.all([
     db.selectFrom('customers').select('name').where('id', '=', customerId).executeTakeFirstOrThrow(),
     customerBalance(db, customerId),
     listConnections(db, customerId),
     usageHistory(db, customerId, page),
     availableModels(db, 'text'),
+    customerResearchKeys(db, mode, env.encryptionKey, customerId),
+    runtimeSettings(db),
+    customerImageGrant(db, mode, customerId),
+    imageBalance(db, mode, customerId),
   ])
   const plan = balance.plan
   const priced = plan.kind === 'credits' ? await db.selectFrom('model_prices').select('model_code').distinct()
@@ -171,5 +178,9 @@ export async function ownPlan(page: number) {
     if (plan.kind === 'credits') return priced.some(row => row.model_code === model.code)
     return plan.kind === 'unlimited'
   }).map(model => model.name)
-  return { customer, balance, connections, history, allowed }
+  const companyResearch = settings.researchProvider === 'duckduckgo' || settings.researchKeyNames.length > 0
+  return {
+    customer, balance, connections, history, allowed, imageGrant: imageGrant.kind, images,
+    research: { ...research, companyAllowed: research.companyAllowed && companyResearch, enabled: settings.researchEnabled },
+  }
 }

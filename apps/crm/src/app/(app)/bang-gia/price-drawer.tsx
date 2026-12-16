@@ -118,6 +118,7 @@ export function PriceDrawer({ data, initial, copy, provider, close, saved }: Pro
             <div className={styles.estimate} role="status"><Calculator />
               <span>{Number.isFinite(cost) && cost >= 0
                 ? (image ? 'Một ảnh' : 'Bài dùng 6.000 token In và 4.000 token Out') + ' tốn khoảng ' + number(Math.round(cost)) + ' ₫.'
+                  + (image ? ` Khách gói Credit bị trừ ${number(Math.round(cost))} Credit mỗi ảnh khi 1 Credit = 1 ₫.` : '')
                 : 'Nhập giá để xem chi phí ước tính.'}
                 {currency === 'USD' && rate && <small>1 USD = {rate} ₫</small>}
               </span>

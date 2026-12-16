@@ -76,6 +76,14 @@ export const view = `
               <span>Tạo ảnh cho bài viết<small class="image-note">1 ảnh đại diện và 2 ảnh trong bài</small></span>
             </label>
           </div>
+          <div class="image-source" hidden>
+            <strong>Nguồn ảnh</strong>
+            <div class="image-sources" role="group" aria-label="Nguồn ảnh">
+              <button type="button" value="service">Ảnh của CRM</button>
+              <button type="button" value="connection">Key đã lưu trong CRM</button>
+              <button type="button" value="web">Key trên website</button>
+            </div>
+          </div>
         </div>
       </div>
       <footer><small class="quote"></small><button type="submit" class="primary submit">Viết ngay${icons.next}</button></footer>

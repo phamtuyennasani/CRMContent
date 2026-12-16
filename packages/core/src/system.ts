@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { withTransaction, type Database } from '@crm/db'
+import { withTransaction, type Database, type Tx } from '@crm/db'
 import { seal, unseal } from './crypto.ts'
 import type { CrmMode } from './mode.ts'
 
@@ -77,6 +77,12 @@ export async function applyMode(db: Database, mode: CrmMode): Promise<ModeChange
     if (previous !== mode) await tx.updateTable('system_meta').set({ content: mode }).where('name', '=', modeName).execute()
     return { previous, current: mode }
   })
+}
+
+/** Chế độ đang ghi trong database (worker đã kiểm khớp với env khi khởi động). */
+export async function crmMode(db: Database | Tx): Promise<CrmMode> {
+  const row = await db.selectFrom('system_meta').select('content').where('name', '=', modeName).executeTakeFirst()
+  return row?.content === 'company' ? 'company' : 'single'
 }
 
 /** Worker phải chạy cùng chế độ với CRM. */

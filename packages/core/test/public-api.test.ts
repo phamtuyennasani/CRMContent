@@ -290,7 +290,7 @@ describeDb('API /v1 tương thích bản cũ', () => {
       expect(await widget('OPTIONS', '/previews', { token: null, headers: { 'access-control-request-method': 'POST', 'access-control-request-headers': 'x-site-proof' } })).toMatchObject({ status: 403 })
       const models = await widget('GET', '/models')
       expect(models).toMatchObject({ status: 200, headers: { 'Access-Control-Allow-Origin': origin }, body: {
-        crm_mode: 'company', service: { quota_mode: 'articles', data: [{ model }], image_model: null }, connections: [], connection_images: false, research: false,
+        crm_mode: 'company', service: { quota_mode: 'articles', data: [{ model }] }, connections: [], images: { service: null, connection: false }, research: false,
       } })
     })
 
@@ -306,15 +306,15 @@ describeDb('API /v1 tương thích bản cũ', () => {
       expect(await widget('GET', `/previews/${(server.body as { job_id: string }).job_id}`)).toMatchObject({ status: 404 })
     })
 
-    it('key riêng lưu trong CRM qua connection_id, kèm key ảnh mặc định', async () => {
+    it('key riêng lưu trong CRM qua connection_id; ảnh bằng key ảnh lưu trong CRM', async () => {
       const ai = { db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }
       const connection = await saveConnection(ai, 'company', customerId, 'u1', { name: 'Key', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'text', model: 'gpt-4o-mini' })
       await saveConnection(ai, 'company', customerId, 'u1', { name: 'Ảnh', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'image', model: 'gpt-image-1' })
       const models = await widget('GET', '/models')
-      expect(models.body).toMatchObject({ connections: [{ id: connection, name: 'Key', model: 'gpt-4o-mini' }], connection_images: true })
+      expect(models.body).toMatchObject({ connections: [{ id: connection, name: 'Key', model: 'gpt-4o-mini' }], images: { connection: true } })
       expect(await widget('POST', '/previews', { body: writing({ key_mode: 'own', connection_id: crypto.randomUUID(), model: 'gpt-4o-mini' }), idem: 'k1' }))
         .toMatchObject({ status: 403, body: { error: { code: 'widget_key_forbidden' } } })
-      const created = await widget('POST', '/previews', { body: writing({ key_mode: 'own', connection_id: connection, model: 'gpt-4o-mini', generate_images: true }), idem: 'k2' })
+      const created = await widget('POST', '/previews', { body: writing({ key_mode: 'own', connection_id: connection, model: 'gpt-4o-mini', generate_images: true, image_source: 'connection' }), idem: 'k2' })
       expect(created.status).toBe(202)
       expect(await db.selectFrom('jobs').select(['key_mode', 'image_model_code']).where('id', '=', (created.body as { job_id: string }).job_id).executeTakeFirst())
         .toEqual({ key_mode: 'own', image_model_code: 'gpt-image-1' })
@@ -324,8 +324,16 @@ describeDb('API /v1 tương thích bản cũ', () => {
       const web = { key_mode: 'own', base_url: 'https://api.openai.com/v1', api_key: 'sk-website', model: 'gpt-4.1-mini' }
       expect(await widget('POST', '/previews', { body: writing({ ...web, generate_images: true }), idem: 'w1' }))
         .toMatchObject({ status: 422, body: { error: { code: 'images_not_available' } } })
-      expect(await widget('POST', '/previews', { body: writing({ image_api_key: 'sk-image', image_model: 'gpt-image-1', generate_images: true }), idem: 'w2' }))
+      expect(await widget('POST', '/previews', { body: writing({ image_api_key: 'sk-image', image_model: 'gpt-image-1', generate_images: true, image_source: 'service' }), idem: 'w2' }))
         .toMatchObject({ status: 400, body: { error: { code: 'connection_conflict' } } })
+      // Nguồn ảnh độc lập với nguồn viết: viết bằng hạn mức của CRM, ảnh bằng key của website.
+      const mixed = await widget('POST', '/previews', { body: writing({ generate_images: true, image_source: 'web', image_base_url: 'https://api.openai.com/v1', image_api_key: 'sk-image', image_model: 'gpt-image-1' }), idem: 'w4' })
+      expect(mixed.status).toBe(202)
+      const mixedId = (mixed.body as { job_id: string }).job_id
+      expect(await db.selectFrom('jobs').select(['key_mode', 'image_model_code', 'image_provider_code']).where('id', '=', mixedId).executeTakeFirst())
+        .toEqual({ key_mode: 'service', image_model_code: 'gpt-image-1', image_provider_code: 'own' })
+      expect(await db.selectFrom('quota_reservations').select(['charge_key', 'quota_mode']).where('job_id', '=', mixedId).execute())
+        .toEqual([{ charge_key: 'article', quota_mode: 'articles' }])
       const created = await widget('POST', '/previews', { body: writing({ ...web, generate_images: true, image_api_key: 'sk-image', image_model: 'gpt-image-1' }), idem: 'w3' })
       expect(created.status).toBe(202)
       const job = await db.selectFrom('jobs').select(['key_mode', 'model_code', 'image_model_code', 'image_connection_encrypted'])

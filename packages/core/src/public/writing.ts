@@ -1,12 +1,12 @@
 import { createHmac } from 'node:crypto'
 import { z } from 'zod'
 import type { Database, Tx } from '@crm/db'
-import { digest, seal, unseal } from '../crypto.ts'
+import { seal, unseal } from '../crypto.ts'
 import type { CrmMode } from '../mode.ts'
 import { normalizeBaseUrl } from '../ai/openai.ts'
 import { availableModels } from '../ai/providers.ts'
 import { planActive, planOf, type Plan } from '../customers/plan.ts'
-import { creditQuote, customerBalance, maxInlineImages } from '../customers/quota.ts'
+import { creditQuote, customerBalance, customerImageGrant, maxInlineImages } from '../customers/quota.ts'
 import { createJob, type CreateOptions, type CreatedJob, type JobLink } from '../jobs/create.ts'
 import { composeArticle } from '../jobs/manage.ts'
 import { contentIdSchema } from '../sites/catalog.ts'
@@ -122,10 +122,13 @@ export interface SiteWriteOptions {
   mode: 'scheduled' | 'preview'
   scheduledAt?: Date
   link?: JobLink
-  /** Widget: nguồn gọi, key riêng đã lưu trong CRM (kèm key ảnh mặc định nếu có) hoặc key ảnh website gửi kèm. */
+  /** Widget: nguồn gọi, key viết riêng đã lưu trong CRM, và nguồn ảnh biên tập viên chọn. */
   widgetOrigin?: string
-  widgetConnection?: { id: string, sealed: string, model: string, image?: { sealed: string, model: string } }
-  ownImage?: { sealed: string, model: string }
+  widgetConnection?: { id: string, sealed: string, model: string }
+  /** Key ảnh website gửi kèm hoặc key ảnh khách lưu trong CRM. */
+  ownImage?: { sealed: string, model: string, id: string }
+  /** Ảnh bằng API của công ty (Credit, hạn mức ảnh, hoặc chế độ single). */
+  serviceImages?: boolean
   guard: (tx: Tx) => Promise<void>
 }
 
@@ -146,14 +149,13 @@ export async function createSiteJob(ctx: PublicContext, writing: Writing, option
   if (options.widgetConnection && options.widgetConnection.model !== writing.model) {
     throw new ApiError(403, 'widget_key_forbidden', 'Quyền dùng key CRM đã thay đổi. Mở lại widget để cập nhật.')
   }
-  const image = options.widgetConnection?.image ?? options.ownImage
   const ownConnection = keyMode === 'own'
-    ? { sealed: options.widgetConnection?.sealed ?? sealOwnConnection(writing, ctx.encryptionKey), model: writing.model, ...(image ? { image } : {}) }
+    ? { sealed: options.widgetConnection?.sealed ?? sealOwnConnection(writing, ctx.encryptionKey), model: writing.model }
     : undefined
   const { api_key: _key, keyAI: _keyAI, ...fingerprint } = writing
   const requestHash = createHmac('sha256', ctx.encryptionKey).update(JSON.stringify({
     writing: fingerprint, key: writing.api_key ?? writing.keyAI ?? null, mode: options.mode, scheduledAt: options.scheduledAt?.toISOString() ?? null,
-    link: options.link ?? null, widgetKey: options.widgetConnection?.id ?? null, imageKey: options.ownImage?.sealed ? digest(options.ownImage.sealed) : null,
+    link: options.link ?? null, widgetKey: options.widgetConnection?.id ?? null, imageKey: options.ownImage?.id ?? null, serviceImages: options.serviceImages ?? null,
   })).digest('hex')
   const expected = writing.expected_quota
   const createOptions: CreateOptions = {
@@ -166,16 +168,18 @@ export async function createSiteJob(ctx: PublicContext, writing: Writing, option
     ...(options.link ? { link: options.link } : {}),
     ...(options.widgetOrigin ? { widgetOrigin: options.widgetOrigin } : {}),
     ...(ownConnection ? { ownConnection } : {}),
+    ...(options.ownImage ? { ownImage: { sealed: options.ownImage.sealed, model: options.ownImage.model } } : {}),
     ...(expected ? { expectedQuota: expected.mode === 'credits'
       ? { mode: 'credits' as const, creditValueVnd: expected.credit_value_vnd, creditHold: expected.credit_hold } : { mode: 'articles' as const } } : {}),
   }
   if (expected && keyMode !== 'service') throw new ApiError(409, 'quota_changed', 'Gói viết bài hoặc mức tạm giữ đã thay đổi. Mở lại biểu mẫu để xác nhận.')
-  return createJob(ctx.db, { mode: 'company', role: 'admin', customerId: options.site.customerId }, {
+  return createJob(ctx.db, { mode: ctx.mode, role: 'admin', customerId: options.site.customerId }, {
     siteId: options.site.id, keyword: writing.keyword, tone: writing.tone, style: writing.style, length: writing.length,
     instructions: writing.instructions ?? null, locale: writing.locale ?? writing.languages?.source ?? 'vi',
     scheduleAt: options.scheduledAt ?? null, autoDeliver: options.mode === 'scheduled', clientRequestId: options.clientRequestId,
     key: keyMode === 'own' ? { source: 'own' } : { source: 'service', model: writing.model },
-    ...(writing.generate_images ? { generateImages: true } : {}), ...(writing.image_model ? { imageModel: writing.image_model } : {}),
+    ...(writing.generate_images ? { generateImages: true } : {}), ...(writing.image_model && !options.ownImage ? { imageModel: writing.image_model } : {}),
+    ...(options.serviceImages ? { imageSource: 'service' as const } : {}),
     ...(writing.generate_images && (writing.image_cover !== undefined || writing.inline_images !== undefined)
       ? { images: { ...(writing.image_cover !== undefined ? { cover: writing.image_cover } : {}), ...(writing.inline_images !== undefined ? { inline: writing.inline_images } : {}) } } : {}),
   }, now, createOptions)
@@ -255,10 +259,11 @@ export async function jobResult(ctx: PublicContext, row: JobView): Promise<{ sta
 /** Mã nhà cung cấp theo kiểu bản cũ: nhà cung cấp tương thích OpenAI có tiền tố openai-compatible-. */
 const legacyProvider = (code: string) => /^[0-9a-f-]{36}$/.test(code) ? `openai-compatible-${code}` : code
 
-export async function modelsFor(db: Database, customerId: string) {
-  const { plan, allowImages } = await planFor(db, customerId)
+export async function modelsFor(db: Database, mode: CrmMode, customerId: string) {
+  const { plan } = await planFor(db, customerId)
+  const grant = await customerImageGrant(db, mode, customerId)
   const providers = new Map((await db.selectFrom('ai_providers').select(['code', 'display_name']).execute()).map(row => [row.code, row.display_name]))
-  const images = plan.kind !== 'own' && allowImages ? await availableModels(db, 'image') : []
+  const images = grant.kind !== 'none' ? await availableModels(db, 'image') : []
   const imageModel = images.find(model => model.isDefault) ?? images[0]
   let text = await availableModels(db, 'text')
   if (plan.kind === 'articles') text = text.filter(model => plan.models.includes(model.code))
@@ -271,15 +276,15 @@ export async function modelsFor(db: Database, customerId: string) {
     if (plan.kind !== 'credits') { data.push(base); continue }
     const quote = await creditQuote(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, textModel: model.code })
     if (!quote) continue
-    // Mức giữ khi bật "Tạo ảnh cho bài viết" (model ảnh mặc định, 3 ảnh), để widget gửi đúng expected_quota.
-    const withImages = imageModel
+    // Mức giữ khi bật "Tạo ảnh cho bài viết" bằng ảnh của công ty (model ảnh mặc định, 3 ảnh), để widget gửi đúng expected_quota.
+    const withImages = imageModel && grant.kind === 'credits'
       ? await creditQuote(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, textModel: model.code, imageModel: imageModel.code })
       : null
     data.push({ ...base, ...quote, ...(withImages ? { image_credit_hold: withImages.credit_hold, image_credit_holds: withImages.credit_holds } : {}) })
   }
   data.sort((a, b) => a.display_name.localeCompare(b.display_name) || a.model.localeCompare(b.model))
   return {
-    plan, data,
+    plan, data, grant,
     imageModels: images.map(model => ({ model: model.code, display_name: model.name, is_default: model.isDefault })),
   }
 }

@@ -57,7 +57,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       </StatusBadge> : <StatusBadge status="neutral">Chưa có tài khoản</StatusBadge>}
       {[customer.email, customer.phone].filter(Boolean).join(' · ')}
     </DetailHeader>
-    <PlanSummary balance={customer.balance} modelsByCode={new Map(options.models.map(model => [model.code, model.name]))} />
+    <PlanSummary balance={customer.balance} modelsByCode={new Map(options.models.map(model => [model.code, model.name]))}
+      grants={{ images: customer.allowImages, imageMonthlyLimit: customer.imageMonthlyLimit, research: customer.allowResearch }} />
     {!customer.balance.active && <Notice tone="warning">Gói chưa có hiệu lực hoặc đã hết hạn.</Notice>}
     {customer.notes && <p className={styles.notes}><strong>Ghi chú</strong> · {customer.notes}</p>}
     <div className={common.tabs}><Tabs items={sections} current={selected} label="Chi tiết khách hàng" /></div>

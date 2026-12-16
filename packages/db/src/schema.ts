@@ -221,18 +221,30 @@ export interface Customers {
    * Được tạo ảnh bằng model của công ty. Chỉ có tác dụng khi đã cài model ảnh
    */
   allow_images: Generated<number>;
+  /**
+   * Được dùng API tìm kiếm của công ty
+   */
+  allow_research: Generated<number>;
   created_at: Generated<Date>;
   credit_value_vnd: number | null;
   daily_limit: number | null;
   email: string | null;
   ends_at: Date | null;
   id: string;
+  /**
+   * Số ảnh mỗi tháng bằng API của công ty khi allow_images. NULL: không giới hạn. Gói Credit trừ Credit theo giá ảnh
+   */
+  image_monthly_limit: number | null;
   key_mode: Generated<"own" | "service">;
   max_length: number | null;
   monthly_limit: number | null;
   name: string;
   notes: string | null;
   phone: string | null;
+  /**
+   * API key Tavily/Brave riêng của khách, mã hóa
+   */
+  research_keys_encrypted: string | null;
   /**
    * unlimited: dùng key của CRM, không giữ hạn mức
    */
@@ -513,7 +525,7 @@ export interface QuotaReservations {
    * Ngày theo giờ Việt Nam của giờ hẹn
    */
   quota_day: Date;
-  quota_mode: "articles" | "credits";
+  quota_mode: "articles" | "credits" | "images";
   reconciled: Generated<number>;
   reported_vnd: Decimal | null;
   settled_at: Date | null;

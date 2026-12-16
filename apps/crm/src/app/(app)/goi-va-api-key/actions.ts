@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import {
-  deleteConnection, previewConnection, replaceConnection, routes, saveConnection, setDefaultConnection,
+  deleteConnection, previewConnection, replaceConnection, routes, saveConnection, saveCustomerResearchKeys, setDefaultConnection,
   testConnection, UserError,
 } from '@crm/core'
 import { aiContext } from '@/server/ai'
@@ -27,6 +27,22 @@ export async function connectionAction(id: string | null, data: FormData) {
   }
   revalidatePath(routes.plan)
   revalidatePath(routes.websites, 'layout')
+  return {}
+}
+
+/** Lưu hoặc xóa key Tavily/Brave riêng của khách. */
+export async function researchKeysAction(input: { tavily?: string, brave?: string, clear?: ('tavily' | 'brave')[] }) {
+  const { mode, customerId } = await planOwner()
+  const { db, env } = await runtime()
+  try {
+    const clear = Array.isArray(input?.clear) ? input.clear.filter(name => name === 'tavily' || name === 'brave') : []
+    await saveCustomerResearchKeys(db, mode, env.encryptionKey, customerId, {
+      ...(typeof input?.tavily === 'string' ? { tavily: input.tavily } : {}), ...(typeof input?.brave === 'string' ? { brave: input.brave } : {}), clear,
+    })
+  } catch (error) {
+    return formError(error)
+  }
+  revalidatePath(routes.plan)
   return {}
 }
 

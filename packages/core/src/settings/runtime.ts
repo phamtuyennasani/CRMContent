@@ -55,9 +55,9 @@ export interface RuntimeSettings extends Operations, Retention {
   researchKeyNames: ApiProvider[]
 }
 
-type ApiProvider = Exclude<ResearchProvider, 'duckduckgo'>
-const apiProviders: ApiProvider[] = ['tavily', 'brave']
-type StoredKeys = Partial<Record<ApiProvider, string>>
+export type ApiProvider = Exclude<ResearchProvider, 'duckduckgo'>
+export const apiProviders: ApiProvider[] = ['tavily', 'brave']
+export type StoredKeys = Partial<Record<ApiProvider, string>>
 
 const rateScale = 6
 /** Dòng maintenance_locks giữ lịch dọn dữ liệu. */
@@ -120,7 +120,7 @@ export interface RuntimeView {
 }
 
 /** API key Tavily/Brave nằm chung một chuỗi mã hóa ở cột secret_encrypted của dòng runtime. */
-function openKeys(secret: string | null | undefined, key: Buffer | undefined): StoredKeys | null {
+export function openKeys(secret: string | null | undefined, key: Buffer | undefined): StoredKeys | null {
   if (!secret) return {}
   if (!key) return null
   try {

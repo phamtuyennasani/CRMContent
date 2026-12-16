@@ -41,7 +41,14 @@ export async function saveCustomerAction(id: string | null, data: FormData) {
       name: field(data, 'name'), email: field(data, 'email'), phone: field(data, 'phone'), notes: field(data, 'notes'),
       plan: planInput(data),
     }
-    if (data.has('imageOption')) input.allowImages = data.has('images')
+    if (data.has('imageOption')) {
+      input.allowImages = data.has('images')
+      // Gói Credit trừ Credit theo giá ảnh nên không có số ảnh/tháng.
+      const limit = field(data, 'imageMonthly')
+      input.imageMonthlyLimit = !input.allowImages || field(data, 'plan') === 'credits' || !limit ? null
+        : /^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(limit) ? Number(limit.replaceAll('.', '')) : NaN
+    }
+    if (data.has('researchOption')) input.allowResearch = data.has('research')
     if (data.has('username')) input.login = {
       username: field(data, 'username'), enabled: data.has('login'), password: field(data, 'password'),
     }

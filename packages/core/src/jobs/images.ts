@@ -1,5 +1,5 @@
 import { withTransaction, type Database, type Tx } from '@crm/db'
-import { imageCreditHold, reserveQuota } from '../customers/quota.ts'
+import { imageCreditHold, imageGrantOf, reserveImages, reserveQuota } from '../customers/quota.ts'
 import { planActive, planOf } from '../customers/plan.ts'
 import { notFound, UserError } from '../errors.ts'
 import { ownProviderCode, type Actor } from './create.ts'
@@ -85,9 +85,8 @@ export async function regenerateImage(db: Database, actor: Actor, jobId: string,
     if (image.status === 'queued' || image.status === 'generating') throw new UserError('conflict', 'Ảnh đang được tạo lại.')
     if (image.status === 'removed') throw new UserError('conflict', 'Ảnh đã bỏ khỏi bài. Đưa ảnh lại vào bài trước khi tạo lại.')
     if (image.regenerate_count >= maxImageRegenerations) throw new UserError('not_allowed', `Mỗi ảnh tạo lại được tối đa ${maxImageRegenerations} lần.`)
-    const customer = await tx.selectFrom('customers').select(['allow_images', 'key_mode', 'quota_mode', 'daily_limit', 'monthly_limit', 'credit_value_vnd',
-      'max_length', 'starts_at', 'ends_at']).where('id', '=', job.customer_id).forUpdate().executeTakeFirstOrThrow()
-    if (actor.mode === 'company' && !customer.allow_images) throw new UserError('not_allowed', 'Khách hàng chưa được phép tạo ảnh.', 'images_not_allowed')
+    const customer = await tx.selectFrom('customers').select(['allow_images', 'image_monthly_limit', 'key_mode', 'quota_mode', 'daily_limit', 'monthly_limit',
+      'credit_value_vnd', 'max_length', 'starts_at', 'ends_at']).where('id', '=', job.customer_id).forUpdate().executeTakeFirstOrThrow()
 
     const count = image.regenerate_count + 1
     let held: string | null = null
@@ -103,13 +102,16 @@ export async function regenerateImage(db: Database, actor: Actor, jobId: string,
         .select(['m.enabled', 'p.enabled as provider_enabled']).where('m.code', '=', job.image_model_code).executeTakeFirst()
       if (!model?.enabled || !model.provider_enabled) throw new UserError('not_available', `Model ảnh "${job.image_model_code}" đã tắt. Bật lại model để tạo lại ảnh.`, 'model_unavailable')
       const plan = planOf(customer, [])
-      if (plan.kind === 'own') throw new UserError('not_allowed', 'Gói của khách chỉ dùng API key riêng nên không tạo lại ảnh bằng key hệ thống.')
-      if (!planActive(plan, now)) throw new UserError('not_allowed', 'Gói của khách đã hết hạn.')
-      if (plan.kind === 'credits') {
-        const credit = await imageCreditHold(tx, { creditValueVnd: plan.creditValueVnd, imageModel: job.image_model_code, at: now })
+      if (plan.kind !== 'own' && !planActive(plan, now)) throw new UserError('not_allowed', 'Gói của khách đã hết hạn.')
+      const grant = imageGrantOf(actor.mode, customer, now)
+      if (grant.kind === 'none') throw new UserError('not_allowed', 'Khách hàng chưa được cấp quyền tạo ảnh bằng API của công ty.', 'images_not_allowed')
+      if (grant.kind === 'credits') {
+        const credit = await imageCreditHold(tx, { creditValueVnd: grant.creditValueVnd, imageModel: job.image_model_code, at: now })
         const reservation = await reserveQuota(tx, { customerId: job.customer_id, jobId, chargeKey: imageChargeKey(imageId, count), when: now, keyMode: 'service', credit })
         held = reservation?.amount ?? null
       }
+      // Hạn mức ảnh: mỗi lần tạo lại tính 1 ảnh, tạo không được thì hoàn.
+      if (grant.kind === 'quota') await reserveImages(tx, actor.mode, { customerId: job.customer_id, jobId, count: 1, when: now, chargeKey: imageChargeKey(imageId, count) })
     }
     await tx.updateTable('article_images').set({
       prompt: value, status: 'queued', regenerate_count: count, attempt_count: 0, available_at: now, error_code: null, error_message: null,
@@ -144,6 +146,6 @@ export async function clearOwnImageKey(tx: Tx, jobId: string): Promise<void> {
 /** Số Credit đang giữ cho lần tạo lại hiện tại của từng ảnh. */
 export async function imageHolds(db: Database, jobId: string): Promise<Record<string, string>> {
   const rows = await db.selectFrom('quota_reservations').select(['charge_key', 'amount'])
-    .where('job_id', '=', jobId).where('charge_key', 'like', 'image:%').where('status', '=', 'reserved').execute()
+    .where('job_id', '=', jobId).where('charge_key', 'like', 'image:%').where('quota_mode', '=', 'credits').where('status', '=', 'reserved').execute()
   return Object.fromEntries(rows.map(row => [row.charge_key.split(':')[1]!, String(row.amount)]))
 }

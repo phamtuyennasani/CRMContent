@@ -212,6 +212,7 @@ export interface RewriteInput {
   /** Bỏ trống: giữ lựa chọn ảnh của bài gốc. */
   images?: ImageOptions
   imageModel?: string
+  imageSource?: CreateJobInput['imageSource']
   instructions?: string | null
   scheduleAt?: Date | null
 }
@@ -222,7 +223,7 @@ export interface RewriteInput {
  */
 export async function rewriteJob(db: Database, actor: Actor, jobId: string, input: RewriteInput, now = new Date()): Promise<CreatedJob> {
   let query = db.selectFrom('jobs').select(['id', 'site_id', 'group_id', 'status', 'keyword', 'tone', 'style', 'target_words', 'locale', 'key_mode', 'model_code', 'generate_images',
-    'image_cover', 'inline_images']).where('id', '=', jobId)
+    'image_cover', 'inline_images', 'image_provider_code']).where('id', '=', jobId)
   if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
   const job = await query.executeTakeFirst()
   if (!job) throw notFound('bài viết')
@@ -234,6 +235,8 @@ export async function rewriteJob(db: Database, actor: Actor, jobId: string, inpu
     scheduleAt: input.scheduleAt ?? null, autoDeliver: input.autoDeliver,
     key: input.key ?? (job.key_mode === 'own' ? { source: 'own' } : { source: 'service', model: job.model_code }),
     generateImages: input.generateImages ?? Boolean(job.generate_images), ...(input.imageModel ? { imageModel: input.imageModel } : {}),
+    // Giữ nguồn ảnh của bài gốc khi ảnh tạo bằng API của công ty.
+    ...(input.imageSource ? { imageSource: input.imageSource } : job.image_provider_code && job.image_provider_code !== 'own' ? { imageSource: 'service' as const } : {}),
     ...(input.images ? { images: input.images } : job.generate_images ? { images: { cover: Boolean(job.image_cover), inline: job.inline_images } } : {}),
   }, now, { link: job.status === 'ready' ? { groupId: job.group_id, sourceJobId: job.id } : { groupId: job.group_id, retryOfJobId: job.id } })
 }

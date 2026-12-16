@@ -104,9 +104,9 @@ export function Ledger({ items, customerId }: { items: LedgerRow[], customerId: 
     <Table className={`${common.table} ${styles.table}`}>
       <thead><tr><th>Bài</th><th>Ngày tính</th><th className="num">Số lượng</th><th className="num">Chi phí thật</th><th>Trạng thái</th></tr></thead>
       <tbody>{items.map(row => <tr key={row.id} data-current={row.id === active?.id}>
-        <td><strong>{row.keyword ?? 'Bài đã xóa'}</strong><small>{row.domain}{row.chargeKey !== 'article' && ' · Tạo lại ảnh'}</small></td>
+        <td><strong>{row.keyword ?? 'Bài đã xóa'}</strong><small>{row.domain}{row.chargeKey === 'images' ? ' · Ảnh của bài' : row.chargeKey !== 'article' && ' · Tạo lại ảnh'}</small></td>
         <td>{day(row.day)}</td>
-        <td className="num" title={unit(row.unit)}>{number(row.amount)}{row.unit === 'articles' && ' bài'}</td>
+        <td className="num" title={unit(row.unit)}>{number(row.amount)}{row.unit === 'articles' ? ' bài' : row.unit === 'images' && ' ảnh'}</td>
         <td className="num">{row.actualVnd != null ? vnd(row.actualVnd) :
           row.pendingReason === 'missing_usage' ? <small>Thiếu dữ liệu</small> : '—'}</td>
         <td><div className={styles.state}><Status row={row} />

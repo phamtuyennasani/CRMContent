@@ -2,7 +2,7 @@ import { sql, withTransaction, type Tx } from '@crm/db'
 import { z } from 'zod'
 import { consume } from '../rate-limit.ts'
 import { planActive, planOf } from '../customers/plan.ts'
-import { creditHold, reserveQuota } from '../customers/quota.ts'
+import { creditHold, imageBalance, imageCreditHold, reserveQuota } from '../customers/quota.ts'
 import { refundCanceled } from '../jobs/create.ts'
 import { availableModels } from '../ai/providers.ts'
 import { contentIdSchema } from '../sites/catalog.ts'
@@ -12,7 +12,7 @@ import { ApiError, apiNotFound, errorResponse, iso, json, readBody, type PublicR
 import { authenticateSite, lockSite, toAuthedSite, type AuthedSite } from './site-auth.ts'
 import { widgetOrigin } from './widget-access.ts'
 import { digest } from '../crypto.ts'
-import { runtimeSettings } from '../settings/runtime.ts'
+import { researchAccess } from '../customers/research.ts'
 import {
   createSiteJob, jobQuery, jobResult, jobStatus, jobSummary, keyModeOf, languageSummary, articleIdentity, modelsFor, sealOwnConnection, sealWebImage,
   usageFor, widgetQuota, writingFields, type JobView, type PublicContext, type SiteWriteOptions, type Writing,
@@ -114,7 +114,7 @@ async function getArticleResult(ctx: PublicContext, request: PublicRequest, jobI
 
 async function listModels(ctx: PublicContext, request: PublicRequest) {
   const site = await authenticateSite(ctx.db, request)
-  const { plan, data, imageModels } = await modelsFor(ctx.db, site.customerId)
+  const { plan, data, imageModels } = await modelsFor(ctx.db, ctx.mode, site.customerId)
   return json(200, {
     key_mode: keyModeOf(plan), data, ...(imageModels.length ? { image_models: imageModels } : {}),
     ...await widgetQuota(ctx.db, site.customerId, false),
@@ -124,7 +124,7 @@ async function listModels(ctx: PublicContext, request: PublicRequest) {
 async function usage(ctx: PublicContext, request: PublicRequest) {
   const site = await authenticateSite(ctx.db, request)
   const { date } = z.object({ date: periodSchema.optional() }).parse(queryOf(request))
-  const { data } = await modelsFor(ctx.db, site.customerId)
+  const { data } = await modelsFor(ctx.db, ctx.mode, site.customerId)
   return json(200, await usageFor(ctx.db, site.customerId, date ? dayStart(date) : new Date(), data.map(model => model.model)))
 }
 
@@ -241,7 +241,7 @@ async function patchSchedule(ctx: PublicContext, request: PublicRequest, jobId: 
       providerCode = model.providerCode
       if (plan.kind === 'credits') {
         credit = await creditHold(tx, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, words: writing.length, textModel: model.code,
-          imageModel: job.generate_images ? job.image_model_code : null, images: (job.image_cover ? 1 : 0) + job.inline_images, at: when })
+          imageModel: job.generate_images && job.image_provider_code !== 'own' ? job.image_model_code : null, images: (job.image_cover ? 1 : 0) + job.inline_images, at: when })
       }
       // Giữ lại hạn mức theo giờ, model và độ dài mới. Lỗi thì transaction trả về như cũ.
       await tx.deleteFrom('quota_reservations').where('job_id', '=', job.id).where('charge_key', '=', 'article').where('status', '=', 'reserved').execute()
@@ -445,24 +445,30 @@ async function savedConnections(ctx: PublicContext, customerId: string) {
   }
 }
 
-async function researchAvailable(ctx: PublicContext) {
-  const settings = await runtimeSettings(ctx.db)
-  return settings.researchEnabled && (settings.researchProvider === 'duckduckgo' || settings.researchKeyNames.length > 0)
-}
-
 async function widgetModels(ctx: PublicContext, request: PublicRequest, site: WidgetSite) {
   await widgetLimit(ctx, request, site, 'read', 120)
-  const { plan, data, imageModels } = await modelsFor(ctx.db, site.customerId)
+  const { plan, data, imageModels, grant } = await modelsFor(ctx.db, ctx.mode, site.customerId)
   const saved = await savedConnections(ctx, site.customerId)
   const image = imageModels.find(model => model.is_default) ?? imageModels[0]
+  // Ảnh bằng API của công ty: gói Credit trừ theo giá ảnh, gói khác theo số ảnh/tháng, chế độ single không trừ.
+  let serviceImages: Record<string, unknown> | null = null
+  if (image && grant.kind !== 'none') {
+    if (grant.kind === 'credits') {
+      // Giá ảnh có thể chưa nhập: khi đó không cho tạo ảnh bằng Credit.
+      const one = await imageCreditHold(ctx.db, { creditValueVnd: grant.creditValueVnd, imageModel: image.model }).catch(() => null)
+      const three = one && await imageCreditHold(ctx.db, { creditValueVnd: grant.creditValueVnd, imageModel: image.model, images: 3 })
+      if (one && three) serviceImages = { model: image.model, kind: 'credits', credit_per_image: Number(one.amount), credit_hold: Number(three.amount) }
+    } else if (grant.kind === 'quota') {
+      const balance = await imageBalance(ctx.db, ctx.mode, site.customerId)
+      serviceImages = { model: image.model, kind: 'quota', remaining: balance?.remaining ?? null, limit: balance?.limit ?? null }
+    } else serviceImages = { model: image.model, kind: 'free' }
+  }
   return json(200, {
     crm_mode: ctx.mode,
-    service: plan.kind === 'own' ? null : {
-      ...await widgetQuota(ctx.db, site.customerId, true), data, image_model: image?.model ?? null,
-    },
+    service: plan.kind === 'own' ? null : { ...await widgetQuota(ctx.db, site.customerId, true), quota_mode: plan.kind, data },
     connections: saved.text.map(row => ({ id: row.id, name: row.name, model: row.model })),
-    connection_images: Boolean(saved.image),
-    research: await researchAvailable(ctx),
+    images: { service: serviceImages, connection: Boolean(saved.image) },
+    research: (await researchAccess(ctx.db, ctx.mode, site.customerId)).available,
   })
 }
 
@@ -473,27 +479,32 @@ const widgetWriting = writingFields.extend({
   /** Key tạo ảnh website gửi kèm (apiImageLocal), dùng cùng key viết của website. */
   image_base_url: httpsUrl.optional(),
   image_api_key: z.string().trim().min(1).max(2048).regex(/^[^\r\n\u0000]+$/).optional(),
+  /** Nguồn ảnh biên tập viên chọn: API của công ty, key ảnh lưu trong CRM, hoặc apiImageLocal của website. */
+  image_source: z.enum(['service', 'connection', 'web']).optional(),
 }).strict()
 
 async function widgetCreate(ctx: PublicContext, request: PublicRequest, site: WidgetSite) {
   await widgetLimit(ctx, request, site, 'write', 12)
-  const { connection_id, image_base_url, image_api_key, ...writing } = widgetWriting.parse(readBody(request, widgetBodyLimit))
-  const sentKey = Boolean(writing.base_url || writing.api_key || writing.keyAI || writing.provider)
-  if ((image_base_url || image_api_key) && (!sentKey || writing.key_mode !== 'own')) {
-    throw new ApiError(400, 'connection_conflict', 'Key tạo ảnh của website chỉ dùng cùng key viết bài của website.')
-  }
+  const { connection_id, image_base_url, image_api_key, image_source, ...writing } = widgetWriting.parse(readBody(request, widgetBodyLimit))
+  const saved = connection_id || image_source === 'connection' ? await savedConnections(ctx, site.customerId) : null
   let connection: SiteWriteOptions['widgetConnection']
   if (connection_id) {
-    const saved = await savedConnections(ctx, site.customerId)
-    const row = saved.text.find(item => item.id === connection_id)
+    const row = saved!.text.find(item => item.id === connection_id)
     if (!row) throw new ApiError(403, 'widget_key_forbidden', 'API key trong CRM đã thay đổi. Mở lại widget để cập nhật.')
-    connection = { id: row.id, sealed: row.connection_encrypted, model: row.model,
-      ...(saved.image ? { image: { sealed: saved.image.connection_encrypted, model: saved.image.model } } : {}) }
+    connection = { id: row.id, sealed: row.connection_encrypted, model: row.model }
   }
-  const ownImage = image_base_url || image_api_key ? sealWebImage(writing, image_base_url, image_api_key, ctx.encryptionKey) : undefined
+  const imageSource = writing.generate_images ? image_source ?? (image_api_key ? 'web' : 'service') : undefined
+  if ((image_base_url || image_api_key) && imageSource !== 'web') throw new ApiError(400, 'connection_conflict', 'Chỉ gửi key tạo ảnh khi chọn ảnh bằng key của website.')
+  let ownImage: SiteWriteOptions['ownImage']
+  if (imageSource === 'web') ownImage = { ...sealWebImage(writing, image_base_url, image_api_key, ctx.encryptionKey), id: digest(`web:${image_api_key}`) }
+  if (imageSource === 'connection') {
+    if (!saved!.image) throw new ApiError(403, 'widget_key_forbidden', 'Khách hàng chưa có API key tạo ảnh trong CRM. Mở lại widget để cập nhật.')
+    ownImage = { sealed: saved!.image.connection_encrypted, model: saved!.image.model, id: saved!.image.id }
+  }
   const created = await createSiteJob(ctx, writing, {
     site, clientRequestId: requestId(request), mode: 'preview', widgetOrigin: site.origin,
     ...(connection ? { widgetConnection: connection } : {}), ...(ownImage ? { ownImage } : {}),
+    ...(imageSource === 'service' ? { serviceImages: true } : {}),
     guard: tx => lockSite(tx, site).then(() => undefined),
   })
   return json(202, await summaryOf(ctx, created.jobId))

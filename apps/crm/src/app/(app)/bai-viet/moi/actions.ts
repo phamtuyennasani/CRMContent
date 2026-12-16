@@ -81,6 +81,11 @@ export async function submitArticle(form: FormData): Promise<{ id?: string, erro
     if (source !== 'service' && (env.mode !== 'company' || (companyAdmin && (source !== 'once' || site.key_mode !== 'own')))) {
       throw new UserError('not_allowed', 'Không thể sử dụng key riêng của khách hàng.')
     }
+    const rawImageSource = form.has('imageCover') || form.has('imageInline') ? field('imageSource') : ''
+    const imageSource: 'service' | 'own' | null = rawImageSource === 'service' || rawImageSource === 'own' ? rawImageSource : null
+    if (rawImageSource && (!imageSource || (imageSource === 'own' && (env.mode !== 'company' || companyAdmin)))) {
+      throw new UserError('not_allowed', 'Không thể sử dụng key ảnh riêng của khách hàng.')
+    }
     const options: CreateOptions = { useResearch: form.has('research'), publishAt: field('timing') === 'publish' }
     if (companyAdmin && field('analysis')) options.keywordAnalysisId = field('analysis')
     const content = {
@@ -101,7 +106,8 @@ export async function submitArticle(form: FormData): Promise<{ id?: string, erro
     const input = {
       ...content, siteId, clientRequestId: field('request'), autoDeliver: form.has('auto'), scheduleAt: schedule(field('when')),
       key: source === 'service' ? { source: 'service' as const, model } : { source: 'own' as const, connectionId: model },
-      ...imageChoice(form), ...(field('image') && source === 'service' ? { imageModel: field('image') } : {}),
+      ...imageChoice(form), ...(field('image') && imageSource === 'service' ? { imageModel: field('image') } : {}),
+      ...(imageSource ? { imageSource } : {}),
     }
     if (field('scheduled') && !input.scheduleAt) throw new UserError('invalid_input', 'Chọn ngày giờ hẹn.')
     options.requestHash = createHmac('sha256', env.encryptionKey)

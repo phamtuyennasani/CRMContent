@@ -342,7 +342,7 @@ function localModels(value: unknown): string[] {
   return [...new Set(list.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean))];
 }
 
-/** Key AI của website. Key ảnh chỉ dùng cùng key viết của website, không trộn với hạn mức hay key của CRM. */
+/** Key AI của website. Key ảnh (apiImageLocal) dùng độc lập với nguồn viết; thiếu base_url thì lấy của apiContentLocal. */
 function websiteKeys(config: Config) {
   const text = config.apiContentLocal;
   const apiKey = typeof text?.api_key === 'string' ? text.api_key.trim() : '';
@@ -353,7 +353,7 @@ function websiteKeys(config: Config) {
   const imageKey = typeof image?.api_key === 'string' ? image.api_key.trim() : '';
   const imageModel = typeof image?.model === 'string' ? image.model.trim() : '';
   const imageBase = typeof image?.base_url === 'string' && image.base_url.trim() ? image.base_url.trim() : web?.base_url;
-  const webImage = web && imageKey && imageModel && imageBase ? { api_key: imageKey, base_url: imageBase, model: imageModel } : undefined;
+  const webImage = imageKey && imageModel && imageBase ? { api_key: imageKey, base_url: imageBase, model: imageModel } : undefined;
   return { web, webImage };
 }
 
@@ -507,8 +507,10 @@ function mount(config: Config) {
   let hasService = false;
   let serviceOptions: HTMLOptionElement[] = [];
   let connections: { id: string; name: string; model: string }[] = [];
+  // Nguồn ảnh độc lập với nguồn viết: API ảnh của CRM (Credit, số ảnh/tháng, hoặc single), key ảnh lưu trong CRM, apiImageLocal.
   let connectionImages = false;
-  let serviceImage: string | undefined;
+  let serviceImages: { model: string; kind: 'credits' | 'quota' | 'free'; credit_hold?: number; remaining?: number | null } | undefined;
+  let imagePick: Source | undefined;
   let researchAvailable = false;
   let source: Source = 'service';
   const picked: Partial<Record<Source, string>> = {};
@@ -527,6 +529,8 @@ function mount(config: Config) {
   const imageOption = select<HTMLLabelElement>('.image-option');
   const imageToggle = select<HTMLInputElement>('.image-toggle');
   const imageNote = select<HTMLElement>('.image-note');
+  const imageSourceRow = select<HTMLElement>('.image-source');
+  const imageButtons = Array.from(form.querySelectorAll<HTMLButtonElement>('.image-sources button'));
   for (const value of toneOptions) tone.add(new Option(value, value))
   for (const value of styleOptions) style.add(new Option(value, value))
   const languageNames = new Intl.DisplayNames(['vi'], { type: 'language' })
@@ -681,24 +685,47 @@ function mount(config: Config) {
     else select<HTMLElement>('.edit').focus()
   }
 
-  /** Model ảnh của nguồn đang chọn: CRM, key ảnh mặc định lưu trong CRM, hoặc apiImageLocal của website. */
-  function imageSource() {
-    return source === 'service' ? serviceImage : source === 'connection' ? (connectionImages ? 'connection' : undefined) : webImage?.model;
+  function imageSources(): Source[] {
+    return [...(serviceImages ? ['service' as const] : []), ...(connectionImages ? ['connection' as const] : []), ...(webImage ? ['web' as const] : [])];
+  }
+
+  /** Nguồn ảnh biên tập viên chọn; chưa chọn thì theo nguồn viết nếu có, không thì nguồn ảnh đầu tiên. */
+  function imageSource(): Source | undefined {
+    const list = imageSources();
+    if (imagePick && list.includes(imagePick)) return imagePick;
+    return list.includes(source) ? source : list[0];
+  }
+
+  /** Số ảnh còn được tạo tháng này (hạn mức ảnh). undefined: không giới hạn. */
+  function imageLimit() {
+    return imageSource() === 'service' && serviceImages?.kind === 'quota' && serviceImages.remaining != null ? serviceImages.remaining : undefined;
   }
 
   function wantsImages() {
-    return Boolean(imageSource()) && !imageOption.hidden && imageToggle.checked;
+    return Boolean(imageSource()) && !imageOption.hidden && imageToggle.checked && imageLimit() !== 0;
   }
 
-  function modelHold(id: string, images = wantsImages()) {
+  function modelHold(id: string, images = wantsImages() && imageSource() === 'service') {
     const words = editedLength ? Number(wordCount.value) : Math.min(defaultLength, credits?.max_length ?? 2500);
     const row = holds.get(id);
     return creditHoldAt(images && row?.images ? row.images : row, words);
   }
 
   function showImageNote() {
-    const extra = creditValue && keyMode === 'service' ? (modelHold(model.value, true) ?? 0) - (modelHold(model.value, false) ?? 0) : 0;
-    imageNote.textContent = creditValue && extra > 0 ? `3 ảnh · giữ thêm ${format(extra)} Credit` : '1 ảnh đại diện và 2 ảnh trong bài';
+    const picked = imageSource()
+    const limit = imageLimit()
+    const extra = picked === 'service' && creditValue && keyMode === 'service' ? (modelHold(model.value, true) ?? 0) - (modelHold(model.value, false) ?? 0)
+      : picked === 'service' && serviceImages?.kind === 'credits' ? serviceImages.credit_hold ?? 0 : 0;
+    imageNote.textContent = limit === 0 ? 'Đã hết lượt tạo ảnh tháng này'
+      : limit !== undefined ? `${limit < 3 ? `${limit} ảnh` : '3 ảnh'} · còn ${format(limit)} ảnh tháng này`
+      : extra > 0 ? `3 ảnh · ${keyMode === 'service' ? 'giữ thêm' : 'giữ'} ${format(extra)} Credit` : '1 ảnh đại diện và 2 ảnh trong bài';
+    imageToggle.disabled = limit === 0
+    for (const button of imageButtons) {
+      if (button.value === 'service') button.textContent = crmMode === 'single' ? 'Key trong CRM' : 'Ảnh của gói'
+      button.hidden = !imageSources().includes(button.value as Source)
+      button.setAttribute('aria-pressed', String(button.value === picked))
+    }
+    imageSourceRow.hidden = imageOption.hidden || !imageToggle.checked || imageSources().length < 2
   }
 
   function insufficientCredit() {
@@ -741,7 +768,11 @@ function mount(config: Config) {
       : source === 'connection' ? 'Phí AI tính vào key đã lưu trong CRM, không trừ hạn mức.' : 'Phí AI tính vào key của website, không trừ hạn mức.'
     if (own) {
       quote.title = ''
-      quote.textContent = 'Tính vào key riêng của bạn, không trừ hạn mức.'
+      // Ảnh vẫn có thể dùng API của CRM: gói Credit giữ Credit cho ảnh, gói khác trừ số ảnh tháng này.
+      const imageCredit = wantsImages() && imageSource() === 'service' && serviceImages?.kind === 'credits' ? serviceImages.credit_hold : undefined
+      const imageQuota = wantsImages() && imageLimit() !== undefined
+      quote.textContent = imageCredit ? `Bài tính vào key riêng; ảnh giữ ${format(imageCredit)} Credit.`
+        : imageQuota ? 'Bài tính vào key riêng; ảnh trừ vào số ảnh tháng này.' : 'Tính vào key riêng của bạn, không trừ hạn mức.'
       warning.hidden = true
       return
     }
@@ -902,7 +933,7 @@ function mount(config: Config) {
     fixedModel.hidden = !catalogReady || !single
     select('.fixed-model span').textContent = source === 'connection' ? connections.find(item => item.id === model.value)?.model ?? '' : model.value
     modelLabel.hidden = !catalogReady || single
-    imageOption.hidden = !catalogReady || !imageSource()
+    imageOption.hidden = !catalogReady || !imageSources().length
     researchOption.hidden = !catalogReady || !researchAvailable
     showImageNote()
     if (!own && creditValue) showCreditBalance()
@@ -911,8 +942,19 @@ function mount(config: Config) {
     updateSubmit();
   }
   imageToggle.onchange = () => {
+    showImageNote()
     if (creditValue && keyMode === 'service') showCreditBalance()
+    else showBalance()
     updateSubmit()
+  }
+  for (const button of imageButtons) {
+    button.onclick = () => {
+      imagePick = button.value as Source
+      showImageNote()
+      if (creditValue && keyMode === 'service') showCreditBalance()
+      else showBalance()
+      updateSubmit()
+    }
   }
   ownKeyToggle.onchange = () => {
     setStatus()
@@ -977,9 +1019,9 @@ function mount(config: Config) {
     serviceOptions = [];
     connections = [];
     connectionImages = false;
-    serviceImage = undefined;
+    serviceImages = undefined;
     researchAvailable = false;
-    imageOption.hidden = researchOption.hidden = true;
+    imageOption.hidden = researchOption.hidden = imageSourceRow.hidden = true;
     serviceProblem = '';
     quote.textContent = 'Đang kiểm tra nguồn viết bài…'
     ownKeyOption.hidden = true;
@@ -996,7 +1038,14 @@ function mount(config: Config) {
       researchAvailable = response.research === true;
       connections = Array.isArray(response.connections) ? response.connections.filter((row: { id?: unknown; name?: unknown; model?: unknown } | null) =>
         typeof row?.id === 'string' && row.id && typeof row.name === 'string' && typeof row.model === 'string' && row.model) : [];
-      connectionImages = response.connection_images === true;
+      const images = response.images && typeof response.images === 'object' ? response.images : {};
+      connectionImages = images.connection === true;
+      const company = images.service;
+      serviceImages = company && typeof company.model === 'string' && company.model.trim() && ['credits', 'quota', 'free'].includes(company.kind) ? {
+        model: company.model, kind: company.kind,
+        ...(Number.isFinite(company.credit_hold) ? { credit_hold: Number(company.credit_hold) } : {}),
+        ...(company.kind === 'quota' ? { remaining: Number.isFinite(company.remaining) ? Number(company.remaining) : null } : {}),
+      } : undefined;
       const service = response.service;
       if (service) {
         if (!Array.isArray(service.data)) throw new Error('invalid_models');
@@ -1010,7 +1059,6 @@ function mount(config: Config) {
             creditValue = service.credit_value_vnd;
           }
         }
-        serviceImage = typeof service.image_model === 'string' && service.image_model.trim() ? service.image_model : undefined;
         serviceOptions = service.data.map((row: { model?: unknown; display_name?: unknown; provider_display_name?: unknown; credit_hold?: unknown; credit_holds?: CreditQuote['credit_holds'];
           image_credit_hold?: unknown; image_credit_holds?: CreditQuote['credit_holds'] } | null) => {
           if (typeof row?.model !== 'string' || !row.model.trim() ||
@@ -1327,7 +1375,8 @@ function mount(config: Config) {
       for (const locale of languages.targets) {
         if (drafts.has(locale)) continue;
         // Bản dịch dùng lại ảnh của bản gốc: không tạo ảnh, giữ Credit như bài không ảnh.
-        const { generate_images: _images, image_model: _imageModel, image_api_key: _imageKey, image_base_url: _imageBase, ...request } = originalRequest
+        const { generate_images: _images, image_model: _imageModel, image_api_key: _imageKey, image_base_url: _imageBase, image_source: _imageSource,
+          image_cover: _cover, inline_images: _inline, ...request } = originalRequest
         const quota = request.expected_quota as { mode?: string } | undefined
         if (quota?.mode === 'credits') request.expected_quota = { ...quota, credit_hold: modelHold(String(request.model), false) }
         const body = JSON.stringify({ ...request, locale, use_research: false,
@@ -1543,9 +1592,13 @@ function mount(config: Config) {
       setStatus('Hãy nhập đủ thông tin bài viết.', true);
       return;
     }
-    const images = !wantsImages() ? {} : source === 'service' ? { generate_images: true, image_model: serviceImage }
-      : source === 'connection' ? { generate_images: true }
-        : { generate_images: true, image_model: webImage!.model, image_api_key: webImage!.api_key, image_base_url: webImage!.base_url }
+    const pickedImage = imageSource()
+    const limit = imageLimit()
+    // Hạn mức ảnh còn ít hơn 3: tạo ảnh đại diện và số ảnh trong bài còn lại.
+    const count = limit !== undefined && limit < 3 ? { image_cover: true, inline_images: limit - 1 } : {}
+    const images = !wantsImages() ? {} : pickedImage === 'service' ? { generate_images: true, image_source: 'service', image_model: serviceImages!.model, ...count }
+      : pickedImage === 'connection' ? { generate_images: true, image_source: 'connection' }
+        : { generate_images: true, image_source: 'web', image_model: webImage!.model, image_api_key: webImage!.api_key, image_base_url: webImage!.base_url }
     try {
       const expected = keyMode !== 'service' ? undefined : creditValue ?
         { mode: 'credits', credit_value_vnd: creditValue, credit_hold: modelHold(model.value) } :

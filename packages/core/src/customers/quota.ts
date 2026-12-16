@@ -15,7 +15,7 @@ import { articleLength, planActive, planOf, type Plan, type PlanColumns } from '
  * Số lượng tính bằng phần trăm (cent) để không sai số: 1 bài = 100, 2,5 Credit = 250.
  */
 
-export type QuotaUnit = 'articles' | 'credits'
+export type QuotaUnit = 'articles' | 'credits' | 'images'
 
 export interface CreditHold {
   /** Số Credit giữ trước, dạng thập phân 2 chữ số. */
@@ -139,6 +139,85 @@ export async function releaseQuota(tx: Tx, jobId: string): Promise<number> {
   return Number(result.numUpdatedRows)
 }
 
+// ---------------------------------------------------------------------------
+// Quyền tạo ảnh bằng API của công ty
+// ---------------------------------------------------------------------------
+
+/**
+ * none: không được tạo ảnh bằng API của công ty. free: chế độ single (chủ website tự trả).
+ * credits: gói Credit, mỗi ảnh trừ Credit theo giá ảnh của model. quota: số ảnh mỗi tháng (null: không giới hạn).
+ */
+export type ImageGrant = { kind: 'none' } | { kind: 'free' } | { kind: 'credits', creditValueVnd: number } | { kind: 'quota', limit: number | null }
+
+export function imageGrantOf(mode: CrmMode, customer: PlanColumns & { allow_images: number, image_monthly_limit: number | null }, at = new Date()): ImageGrant {
+  if (mode === 'single') return { kind: 'free' }
+  if (!customer.allow_images) return { kind: 'none' }
+  const plan = planOf(customer, [])
+  if (plan.kind !== 'own' && !planActive(plan, at)) return { kind: 'none' }
+  if (plan.kind === 'credits') return { kind: 'credits', creditValueVnd: plan.creditValueVnd }
+  return { kind: 'quota', limit: customer.image_monthly_limit }
+}
+
+const imageColumns = [...planColumnNames, 'allow_images', 'image_monthly_limit'] as const
+
+export async function customerImageGrant(db: Database | Tx, mode: CrmMode, customerId: string, at = new Date()): Promise<ImageGrant> {
+  const row = await db.selectFrom('customers').select(imageColumns).where('id', '=', customerId).executeTakeFirst()
+  if (!row) throw notFound('khách hàng')
+  return imageGrantOf(mode, row, at)
+}
+
+export interface ImageBalance { limit: number, used: number, reserved: number, remaining: number, resetsAt: Date }
+
+/** Số ảnh còn lại tháng này của khách có hạn mức ảnh. null: không có hạn mức ảnh. */
+export async function imageBalance(db: Database | Tx, mode: CrmMode, customerId: string, at = new Date()): Promise<ImageBalance | null> {
+  const grant = await customerImageGrant(db, mode, customerId, at)
+  if (grant.kind !== 'quota' || grant.limit === null) return null
+  const sum = (await totals(db, [customerId], 'images', at)).get(customerId) ?? empty
+  return {
+    limit: grant.limit, used: sum.monthUsed / 100, reserved: sum.monthReserved / 100,
+    remaining: left(grant.limit, sum.monthUsed, sum.monthReserved) / 100, resetsAt: periodsOf(at).monthResetsAt,
+  }
+}
+
+/**
+ * Giữ số ảnh trong hạn mức ảnh tháng này (gói không phải Credit). Gọi trong transaction tạo bài hoặc tạo lại ảnh.
+ * Trả null khi không giới hạn số ảnh.
+ */
+export async function reserveImages(tx: Tx, mode: CrmMode, input: { customerId: string, jobId: string, count: number, when: Date, chargeKey?: string }): Promise<Reservation | null> {
+  const row = await tx.selectFrom('customers').select(imageColumns).where('id', '=', input.customerId).forUpdate().executeTakeFirst()
+  if (!row) throw notFound('khách hàng')
+  const grant = imageGrantOf(mode, row, input.when)
+  if (grant.kind === 'none') throw new UserError('not_allowed', 'Khách hàng chưa được cấp quyền tạo ảnh bằng API của công ty.', 'images_not_allowed')
+  if (grant.kind !== 'quota' || grant.limit === null || input.count <= 0) return null
+  const amount = input.count * 100
+  const sum = (await totals(tx, [input.customerId], 'images', input.when)).get(input.customerId) ?? empty
+  const remaining = left(grant.limit, sum.monthUsed, sum.monthReserved)
+  if (amount > remaining) {
+    throw new UserError('quota_exhausted', remaining > 0
+      ? `Tháng này chỉ còn ${(remaining / 100).toLocaleString('vi-VN')} ảnh, cần ${input.count.toLocaleString('vi-VN')} ảnh. Bớt số ảnh hoặc bỏ chọn tạo ảnh.`
+      : 'Đã hết lượt tạo ảnh tháng này. Bỏ chọn tạo ảnh hoặc dùng key tạo ảnh riêng.', 'images_exhausted')
+  }
+  const id = randomUUID()
+  const day = periodsOf(input.when).day
+  await tx.insertInto('quota_reservations').values({
+    id, customer_id: input.customerId, job_id: input.jobId, charge_key: input.chargeKey ?? 'images', quota_mode: 'images',
+    quota_day: dateValue(day), status: 'reserved', amount: fromCents(amount), monthly_limit: grant.limit,
+  }).execute()
+  return { id, unit: 'images', amount: fromCents(amount), day }
+}
+
+/** Chốt hạn mức ảnh: trừ đúng số ảnh đã tạo được, hoàn phần còn lại. */
+export async function finishImageQuota(tx: Tx, jobId: string, used: number, chargeKey = 'images'): Promise<void> {
+  const hold = await tx.selectFrom('quota_reservations').select(['id', 'amount'])
+    .where('job_id', '=', jobId).where('charge_key', '=', chargeKey).where('quota_mode', '=', 'images').where('status', '=', 'reserved')
+    .forUpdate().executeTakeFirst()
+  if (!hold) return
+  const amount = Math.min(Math.max(0, used) * 100, cents(hold.amount))
+  await tx.updateTable('quota_reservations').set({
+    status: amount > 0 ? 'used' : 'released', amount: fromCents(amount), held_amount: hold.amount, settled_at: new Date(),
+  }).where('id', '=', hold.id).execute()
+}
+
 /** Đồng → Credit, làm tròn 2 chữ số; tiêu bất kỳ khoản nào cũng tính tối thiểu 0,01 Credit. */
 export function creditsForVnd(vnd: string, creditValueVnd: number): number {
   const exact = parseDecimal(vnd, 12, 20)
@@ -253,13 +332,13 @@ export async function creditHoldsByImages(db: Database | Tx, input: {
   return Array.from({ length: max }, (_, i) => holdCredits(prices, input.creditValueVnd, words, i + 1))
 }
 
-/** Credit giữ trước cho một lần tạo lại ảnh: giá đúng 1 ảnh của model, làm tròn lên. */
-export async function imageCreditHold(db: Database | Tx, input: { creditValueVnd: number, imageModel: string, at?: Date }): Promise<CreditHold> {
+/** Credit giữ trước cho ảnh tạo bằng API của công ty (tạo lại 1 ảnh, hoặc ảnh của bài viết bằng key riêng): giá ảnh × số ảnh, làm tròn lên. */
+export async function imageCreditHold(db: Database | Tx, input: { creditValueVnd: number, imageModel: string, at?: Date, images?: number }): Promise<CreditHold> {
   const price = await currentPrice(db as Database, input.imageModel, input.at ?? new Date())
   if (!price || price.mode !== 'image') {
     throw new UserError('not_allowed', `Model ảnh "${input.imageModel}" chưa có giá nên không tạo lại ảnh được với gói Credit.`, 'credit_price_unavailable')
   }
-  const vnd = parseDecimal(priceCost(price, { images: 1 }).vndExact, 12, 20)!
+  const vnd = parseDecimal(priceCost(price, { images: input.images ?? 1 }).vndExact, 12, 20)!
   const value = BigInt(input.creditValueVnd) * 10n ** 12n
   const credits = (vnd + value - 1n) / value
   return { amount: fromCents(Number(credits > 0n ? credits : 1n) * 100), usdToVnd: price.usdToVnd }

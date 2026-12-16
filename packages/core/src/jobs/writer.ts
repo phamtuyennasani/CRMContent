@@ -6,7 +6,7 @@ import { chatJson, generateImage, ProviderError, type ChatResult, type Connectio
 import { costColumns, currentPrice, type Usage } from '../ai/pricing.ts'
 import { providerBusy } from '../ai/providers.ts'
 import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
-import { finishArticleQuota, seoPasses, settleCredits } from '../customers/quota.ts'
+import { finishArticleQuota, finishImageQuota, seoPasses, settleCredits } from '../customers/quota.ts'
 import { MediaError, storeImage } from '../media/media.ts'
 import { selectLinkCandidates } from '../sites/catalog.ts'
 import { cleanArticle, InvalidArticle, linksOf, sameLinks } from '../writing/article.ts'
@@ -16,9 +16,11 @@ import {
 } from '../writing/prompts.ts'
 import { researchWith, type ResearchReview } from '../writing/research.ts'
 import { evaluateSeo, SEO_LIMITS, slugify, type SeoFinding, type SeoReport } from '../writing/seo.ts'
-import { researchKeys, researchOrder, runtimeSettings, type RuntimeSettings } from '../settings/runtime.ts'
+import { runtimeSettings, type RuntimeSettings } from '../settings/runtime.ts'
 import { finishCanceled, ownProviderCode } from './create.ts'
 import { jobCostVnd } from './cost.ts'
+import { researchChoices } from '../customers/research.ts'
+import { crmMode } from '../system.ts'
 import { clearOwnImageKey, imageChargeKey } from './images.ts'
 
 /**
@@ -258,7 +260,8 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
   // 6. Hoàn tất: trừ hạn mức, tạo lệnh gửi webhook nếu bật tự gửi.
   const finish = async (): Promise<{ outcome: RunOutcome }> => {
     job = await loadJob(db, jobId)
-    const actualVnd = job.quota_mode === 'credits' ? await jobCostVnd(db, jobId) : null
+    // Gói Credit: chi phí AI bằng key hệ thống (bài viết bằng key riêng thì chỉ có ảnh).
+    const actualVnd = await jobCostVnd(db, jobId)
     const now = new Date()
     await withTransaction(db, async tx => {
       // Khóa dòng job: yêu cầu dừng ghi trước thì bài bị hủy; bài xong trước thì yêu cầu dừng bị từ chối.
@@ -270,7 +273,12 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       }).where('id', '=', jobId).where('lease_token', '=', leaseToken).where('status', '=', 'writing').executeTakeFirst()
       if (!Number(done.numUpdatedRows)) throw new LeaseLost()
       if (job.quota_mode === 'articles') await finishArticleQuota(tx, jobId, 'used')
-      if (job.quota_mode === 'credits') await settleCredits(tx, jobId, actualVnd)
+      await settleCredits(tx, jobId, actualVnd)
+      // Hạn mức ảnh: trừ đúng số ảnh tạo được bằng API của công ty.
+      if (job.generate_images && job.image_provider_code !== ownProviderCode) {
+        const made = await tx.selectFrom('article_images').select(eb => eb.fn.countAll<number>().as('n')).where('job_id', '=', jobId).where('status', '=', 'ready').executeTakeFirstOrThrow()
+        await finishImageQuota(tx, jobId, Number(made.n))
+      }
       if (job.auto_deliver) await queueDelivery(tx, job, 'article.ready', now)
       await emit(tx, job.customer_id, 'job', jobId)
     })
@@ -416,8 +424,10 @@ async function researchStep(ctx: WriterContext, job: Job, settings: RuntimeSetti
   await renew('research')
   const { endpoint, tavilyEndpoint, braveEndpoint, policy } = ctx.research
   const endpoints = { duckduckgo: endpoint, tavily: tavilyEndpoint, brave: braveEndpoint }
-  const choices = researchOrder(settings.researchProvider, await researchKeys(ctx.db, ctx.encryptionKey))
+  // Key riêng của khách trước; key của công ty chỉ khi chế độ single hoặc công ty cho khách dùng.
+  const choices = (await researchChoices(ctx.db, ctx.encryptionKey, await crmMode(ctx.db), job.customer_id))
     .map(choice => endpoints[choice.provider] ? { ...choice, endpoint: endpoints[choice.provider]! } : choice)
+  if (!choices.length) return { status: 'disabled', query: job.keyword, checkedAt: new Date().toISOString(), sources: [] }
   return researchWith(job.keyword, choices, {
     locale: job.locale, timeoutMs: settings.researchTimeoutSeconds * 1000, maxResults: settings.researchMaxResults,
     ...(policy ? { policy } : {}), ...(ctx.resolve ? { resolve: ctx.resolve } : {}),
@@ -652,6 +662,7 @@ export async function runImage(ctx: WriterContext, claim: ImageClaim): Promise<I
       .where('id', '=', row.id).where('lease_token', '=', claim.leaseToken).where('status', '=', 'generating').executeTakeFirst()
     // Chi phí đã phát sinh vẫn chốt dù ảnh đã bị hủy hay bài đã đổi.
     await settleCredits(tx, job.id, actualVnd, chargeKey)
+    await finishImageQuota(tx, job.id, mediaId ? 1 : 0, chargeKey)
     await clearOwnImageKey(tx, job.id)
     await emit(tx, job.customer_id, 'job', job.id)
     return !Number(done.numUpdatedRows) ? 'lost' : mediaId ? 'ready' : 'failed'
@@ -677,6 +688,7 @@ export async function recoverExpiredImages(ctx: WriterContext, now = new Date())
       }).where('id', '=', row.id).where('lease_token', '=', row.lease_token!).where('status', '=', 'generating').executeTakeFirst()
       if (!Number(updated.numUpdatedRows)) return false
       await settleCredits(tx, row.job_id, actualVnd, chargeKey)
+      await finishImageQuota(tx, row.job_id, 0, chargeKey)
       await clearOwnImageKey(tx, row.job_id)
       const job = await tx.selectFrom('jobs').select('customer_id').where('id', '=', row.job_id).executeTakeFirstOrThrow()
       await emit(tx, job.customer_id, 'job', row.job_id)
@@ -702,7 +714,7 @@ async function settleFailure(ctx: WriterContext, jobId: string, leaseToken: stri
   const now = new Date()
   const { writerMaxAttempts } = await runtimeSettings(ctx.db)
   const retry = error.retryable && job.attempt_count < writerMaxAttempts
-  const actualVnd = !retry && job.quota_mode === 'credits' ? await jobCostVnd(ctx.db, jobId) : null
+  const actualVnd = !retry ? await jobCostVnd(ctx.db, jobId) : null
   const outcome = await withTransaction(ctx.db, async (tx): Promise<RunOutcome> => {
     let query = tx.updateTable('jobs').set(retry ? {
       status: 'queued', writing_stage: null, lease_token: null, lease_expires_at: null,
@@ -719,7 +731,8 @@ async function settleFailure(ctx: WriterContext, jobId: string, leaseToken: stri
       await tx.deleteFrom('articles').where('job_id', '=', jobId).execute()
       await tx.deleteFrom('article_images').where('job_id', '=', jobId).where('status', '<>', 'ready').execute()
       if (job.quota_mode === 'articles') await finishArticleQuota(tx, jobId, 'released')
-      if (job.quota_mode === 'credits') await settleCredits(tx, jobId, actualVnd)
+      await settleCredits(tx, jobId, actualVnd)
+      await finishImageQuota(tx, jobId, 0)
       if (job.auto_deliver) await queueDelivery(tx, job, 'article.failed', now)
     }
     await emit(tx, job.customer_id, 'job', jobId)

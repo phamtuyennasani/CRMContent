@@ -194,6 +194,24 @@ describeDb('sửa từng ảnh của bài', () => {
     expect(articleHold.status).toBe('used')
   })
 
+  it('hạn mức ảnh: mỗi lần tạo lại tính 1 ảnh, lỗi thì hoàn, hết lượt thì từ chối', async () => {
+    const { jobId, customerId, images } = await readyArticle()
+    await db.updateTable('customers').set({ image_monthly_limit: 5 }).where('id', '=', customerId).execute()
+    const cover = images[0]!
+    const charge = (n: number) => db.selectFrom('quota_reservations').select(['quota_mode', 'status', 'amount']).where('charge_key', '=', imageChargeKey(cover.id, n)).executeTakeFirstOrThrow()
+    // Bài đã có 3 ảnh trước khi đặt hạn mức: không tính. Còn 5.
+    await regenerateImage(db, admin, jobId, cover.id, newPrompt)
+    expect(await charge(1)).toMatchObject({ quota_mode: 'images', status: 'reserved' })
+    expect(await drawNext()).toBe('ready')
+    expect(await charge(1)).toMatchObject({ status: 'used' })
+    fake.image = () => ({ status: 400, error: 'content policy' })
+    await regenerateImage(db, admin, jobId, cover.id, newPrompt)
+    expect(await drawNext()).toBe('failed')
+    expect(await charge(2)).toMatchObject({ status: 'released' })
+    await db.updateTable('customers').set({ image_monthly_limit: 1 }).where('id', '=', customerId).execute()
+    await expect(regenerateImage(db, admin, jobId, cover.id, newPrompt)).rejects.toMatchObject({ code: 'quota_exhausted' })
+  })
+
   it('worker dừng giữa chừng: giữ ảnh cũ, báo lỗi, chốt Credit chờ đối soát', async () => {
     const { jobId, images } = await readyArticle()
     const cover = images[0]!

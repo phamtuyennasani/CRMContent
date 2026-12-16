@@ -15,6 +15,7 @@ type Props = { scope: Scope, initial: WriterOptions, siteId: string, request: st
 const tones = ['Thân thiện', 'Chuyên nghiệp', 'Tư vấn', 'Thuyết phục', 'Trang trọng', 'Hài hước']
 const formats = ['Hướng dẫn', 'SEO', 'Chuyên gia', 'Kể chuyện', 'Danh sách', 'Tin tức']
 const modes = { service: 'Hạn mức của gói', saved: 'Key đã lưu', once: 'Nhập key cho bài này' }
+const imageModes = { service: 'API tạo ảnh của CRM', own: 'Key ảnh đã lưu' }
 const offline = 'Chưa nhận được xác nhận. Giữ nguyên nội dung và bấm lại, hệ thống sẽ không tạo bài trùng.'
 
 function Balance({ data, admin, at }: { data: WriterOptions, admin: boolean, at: Date }) {
@@ -42,7 +43,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const defaultState = {
     site: siteId, customer: initial.customer, request, keyword, locale, scheduled: false, when: '', auto: false,
     timing: 'publish', model: initial.model, length: String(Math.min(1200, initialLimit ?? 2500)), tone: 'Thân thiện', style: 'SEO',
-    research: initial.research, cover: false, inline: false, inlineCount: '2', image: '', instructions: '', source: 'service',
+    research: initial.research, cover: false, inline: false, inlineCount: '2', image: '', imageSource: '', instructions: '', source: 'service',
   }
   const [draft, setDraft] = useState(defaultState)
   const [linked, setLinked] = useState(Boolean(analysis))
@@ -85,23 +86,34 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const selected = service ? model?.code : source === 'saved' ? key?.id : models.includes(draft.model) ? draft.model : models[0]
   const name = service ? model?.label : source === 'saved' ? key?.model : selected
   const image = imageModels.find(m => m.code === draft.image && m.priced) ?? imageModels.find(m => m.priced)
-  const canImage = service ? !!image : source === 'saved' && !!options.ownImage
+  // Nguồn ảnh độc lập với nguồn viết: API tạo ảnh của CRM (theo quyền ảnh của khách) hoặc key ảnh khách đã lưu.
+  const imageSources = [...(imageModels.length ? ['service'] as const : []), ...(options.ownImage ? ['own'] as const : [])]
+  const imageSource = imageSources.find(s => s === draft.imageSource) ?? (source !== 'service' && options.ownImage ? 'own' : imageSources[0])
+  const serviceImage = imageSource === 'service'
+  const canImage = serviceImage ? !!image : imageSource === 'own'
   const maxInline = options.maxInlineImages
   const inlineCount = Math.min(maxInline, Math.max(1, Number(draft.inlineCount) || 1))
   const imageTotal = (draft.cover ? 1 : 0) + (draft.inline ? inlineCount : 0)
   const images = canImage && imageTotal > 0
   const textHold = model?.quote?.credit_holds.find(t => length <= t.through)?.amount
-  const holdFor = (m: typeof image) => m?.holds?.[Math.max(1, imageTotal) - 1]
-  const hold = credits ? images ? holdFor(image) : textHold : service && plan?.kind === 'articles' ? 1 : null
+  const holdFor = (m: typeof image) => service ? m?.holds?.[Math.max(1, imageTotal) - 1] : m?.imageHolds?.[Math.max(1, imageTotal) - 1]
+  // Gói Credit: ảnh của CRM trừ Credit theo giá ảnh, kể cả khi bài viết bằng key riêng.
+  const imageCredits = plan?.kind === 'credits' && images && serviceImage
+  const hold = credits ? images && serviceImage ? holdFor(image) : textHold : imageCredits ? holdFor(image)
+    : service && plan?.kind === 'articles' ? 1 : null
+  const holdCredits = credits || imageCredits
+  const imageQuota = images && serviceImage ? options.imageQuota : null
   const quoteModel = service ? model?.code ?? '' : ''
   const quoteKey = JSON.stringify([draft.customer, when, tier, quoteModel])
   const [quoted, setQuoted] = useState(JSON.stringify([initial.customer, '', 1200, initial.model]))
   const changing = !single && quoteKey !== quoted
   const insufficient = hold && balance?.month && (hold > balance.month.remaining || (balance.day && hold > balance.day.remaining))
+  const noImages = imageQuota && imageTotal > imageQuota.remaining
   const problem = quoteError || (!site ? 'Chọn website để nhận bài.' : service && balance && !balance.active ? 'Ngày viết nằm ngoài thời hạn gói.'
     : !selected ? service ? 'Chưa có model viết bài phù hợp.' : 'Kết nối API key và chọn model viết bài.'
-    : credits && !hold ? 'Model chưa có giá. Hãy chọn model khác.'
-    : insufficient ? 'Không đủ hạn mức. Chọn model khác, giảm độ dài hoặc đổi nguồn thanh toán.' : '')
+    : holdCredits && !hold ? 'Model chưa có giá. Hãy chọn model khác.'
+    : insufficient ? 'Không đủ hạn mức. Chọn model khác, giảm độ dài hoặc đổi nguồn thanh toán.'
+    : noImages ? imageQuota.remaining > 0 ? `Tháng này chỉ còn ${number(imageQuota.remaining)} ảnh. Bớt số ảnh hoặc bỏ chọn tạo ảnh.` : 'Đã hết lượt tạo ảnh tháng này.' : '')
 
   function clear(...names: string[]) {
     setFields(current => Object.fromEntries(Object.entries(current).filter(([name]) => !names.includes(name))))
@@ -230,7 +242,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const summary = [
     ['Website', site?.domain], ['Thời điểm', when ? stamp(at) : button], ['Gửi bài', auto ? 'Tự gửi về website' : 'Giữ trong CRM'],
     ['Model viết bài', service && model?.provider ? name + ' · ' + model.provider : name],
-    ...(images ? [['Model tạo ảnh', service ? image?.label + ' · ' + image?.provider : options.ownImage]] : []),
+    ...(images ? [['Model tạo ảnh', serviceImage ? image?.label + ' · ' + image?.provider : options.ownImage]] : []),
     ['Độ dài · ảnh', `${number(length)} từ · ${images ? [draft.cover && '1 ảnh đại diện', draft.inline && `${inlineCount} ảnh trong bài`].filter(Boolean).join(' + ') : 'không ảnh'}`],
   ]
   return <>
@@ -241,6 +253,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
       <input type="hidden" name="request" value={draft.request} />
       <input type="hidden" name="customer" value={draft.customer} />
       <input type="hidden" name="source" value={source} />
+      {images && <input type="hidden" name="imageSource" value={imageSource} />}
       <input type="hidden" name="plan" value={plan?.kind ?? ''} />
       {credits && <><input type="hidden" name="rate" value={plan.creditValueVnd} /><input type="hidden" name="hold" value={hold ?? ''} /></>}
       <div className={styles.steps}>
@@ -360,10 +373,15 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
                 <Chip selected={draft[k] === option} key={option} onClick={() => patch({ [k]: option })}>{option}</Chip>)}
             </fieldset>)}
             <Switch className={styles.option} name="research" disabled={!options.research} checked={options.research && draft.research}
-              description={options.research ? 'AI đọc nguồn mới nhất trước khi viết' : 'Đã tắt trong cài đặt vận hành.'}
+              description={options.research ? 'AI đọc nguồn mới nhất trước khi viết' : 'Chưa có API tìm kiếm cho khách hàng này.'}
               onChange={e => patch({ research: e.target.checked })}>Dùng dữ liệu tìm kiếm web</Switch>
-            {(canImage || (service && !!imageModels.length)) && <fieldset className={styles.images} disabled={!canImage}>
-              <legend>Tạo ảnh cho bài viết <span>· tỷ lệ 16:9{!canImage && ' · model ảnh chưa có giá cho gói Credit'}</span></legend>
+            {imageSources.length > 1 && <fieldset className={styles.images}>
+              <legend>Nguồn ảnh</legend>
+              <div className={styles.sources}>{imageSources.map(s => <Chip key={s} selected={imageSource === s} onClick={() => patch({ imageSource: s })}>{imageModes[s]}</Chip>)}</div>
+            </fieldset>}
+            {imageSources.length > 0 && <fieldset className={styles.images} disabled={!canImage}>
+              <legend>Tạo ảnh cho bài viết <span>· tỷ lệ 16:9{!canImage && ' · model ảnh chưa có giá cho gói Credit'}
+                {serviceImage && options.imageQuota && ` · còn ${number(options.imageQuota.remaining)}/${number(options.imageQuota.limit)} ảnh tháng này`}</span></legend>
               <div className={styles.pair}>
                 <Checkbox className={styles.imageOption} name="imageCover" checked={canImage && draft.cover}
                   description="1 ảnh ở đầu bài, website dùng làm ảnh đại diện" onChange={e => patch({ cover: e.target.checked })}>Ảnh đại diện</Checkbox>
@@ -384,10 +402,10 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
                 </div>
               </div>
             </fieldset>}
-            {images && (service ? <Field label="Model tạo ảnh">
+            {images && (serviceImage ? <Field label="Model tạo ảnh">
               <Select name="image" value={image?.code} onChange={e => patch({ image: e.target.value })}>
                 {imageModels.map(m => <option key={m.code} value={m.code} disabled={!m.priced}>
-                  {m.label} · {m.provider}{holdFor(m) && textHold ? ` · Giữ thêm ${credit(holdFor(m)! - textHold, 'up')} Credit` : !m.priced && ' · Chưa có giá'}
+                  {m.label} · {m.provider}{holdFor(m) && (credits ? textHold : true) ? ` · Giữ thêm ${credit(holdFor(m)! - (credits ? textHold ?? 0 : 0), 'up')} Credit` : !m.priced && ' · Chưa có giá'}
                 </option>)}
               </Select></Field> : <Notice>Model tạo ảnh · {options.ownImage}</Notice>)}
             <Field label={<>Hướng dẫn thêm <span>· tùy chọn</span></>} error={fieldError(/hướng dẫn|yêu cầu bổ sung/i)} counter={number(draft.instructions.length) + '/4.000'}>
@@ -399,8 +417,10 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
       <Card title="Tóm tắt" className={styles.summary}>
         {summary.map(([label, content]) => <div className={styles.row} key={label}><span>{label}</span><b>{content || '—'}</b></div>)}
         {!single && <div className={styles.hold}>
-          {changing ? 'Đang tính hạn mức…' : hold != null ? <>Sẽ giữ trước<strong>{credits ? credit(hold, 'up') : number(hold)} {credits ? 'Credit' : 'bài'}</strong>
-            {credits && 'Chỉ trừ chi phí AI phát sinh, phần dư được hoàn lại.'}</> : service ? plan?.kind === 'unlimited' ? 'Không giới hạn' : 'Chưa có báo giá' : 'Key riêng · Không trừ hạn mức'}
+          {changing ? 'Đang tính hạn mức…' : hold != null ? <>Sẽ giữ trước<strong>{holdCredits ? credit(hold, 'up') : number(hold)} {holdCredits ? 'Credit' : 'bài'}{imageQuota ? ` + ${number(imageTotal)} ảnh` : ''}</strong>
+            {holdCredits && (credits ? 'Chỉ trừ chi phí AI phát sinh, phần dư được hoàn lại.' : 'Bài viết bằng key riêng, Credit chỉ dùng cho ảnh.')}</>
+            : imageQuota ? <>Sẽ giữ trước<strong>{number(imageTotal)} ảnh</strong>Chỉ trừ ảnh tạo được.</>
+            : service ? plan?.kind === 'unlimited' ? 'Không giới hạn' : 'Chưa có báo giá' : 'Key riêng · Không trừ hạn mức'}
         </div>}
         {(error || (!changing && problem)) && <Notice tone="error">{error || problem}
           {quoteError && <Button variant="secondary" size={32} onClick={() => setQuoted('')}>Thử lại</Button>}</Notice>}

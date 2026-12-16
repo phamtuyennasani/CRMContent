@@ -67,6 +67,11 @@ export function validateCustomer(data: FormData, hasLogin: boolean): FieldErrors
     if (!credits && !data.getAll('models').length) errors.models = 'Chọn ít nhất một model cho gói theo số bài.'
   }
 
+  if (data.has('images') && kind !== 'credits' && text('imageMonthly')) {
+    const parsed = integer(text('imageMonthly'), 'Số ảnh mỗi tháng', 1, 1_000_000)
+    if ('error' in parsed) errors.imageMonthly = parsed.error
+  }
+
   if (kind !== 'own') {
     if (text('maxLength')) {
       const parsed = integer(text('maxLength'), 'Độ dài tối đa', lengthRange.min, lengthRange.max)
@@ -94,6 +99,7 @@ const fields: [RegExp, string][] = [
   [/^(?:Credit|Số bài) mỗi ngày/, 'daily'],
   [/^Giá trị 1 Credit/, 'value'],
   [/^Độ dài tối đa/, 'maxLength'],
+  [/^Số ảnh mỗi tháng/, 'imageMonthly'],
   [/^Ngày hiệu lực/, 'start'],
   [/^Ngày hết hạn/, 'end'],
   [/^(?:Chọn ít nhất một model|Tối đa 100 model|Model không tồn tại)/, 'models'],

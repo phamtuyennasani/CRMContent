@@ -16,7 +16,7 @@ export { credit as balance } from '@/components/articles/format'
 export const vnd = (value: number | string) => `${Math.round(Number(value)).toLocaleString('vi-VN')} ₫`
 // Chi phí USD của từng lần gọi AI thường rất nhỏ, giữ tối đa 6 chữ số thập phân.
 export const usd = (value: number | string) => Number(value).toLocaleString('vi-VN', { maximumFractionDigits: 6 })
-export const unit =(kind: Plan['kind']) => kind === 'credits' ? 'Credit' : 'bài'
+export const unit = (kind: Plan['kind'] | 'images') => kind === 'credits' ? 'Credit' : kind === 'images' ? 'ảnh' : 'bài'
 export const day = (iso: string) => iso.split('-').reverse().join('/')
 
 // Ngày nhập tay dạng dd/mm/yyyy (nhận cả d/m/yyyy, dấu . hoặc -). Trả về yyyy-mm-dd, hoặc null nếu không phải ngày có thật.

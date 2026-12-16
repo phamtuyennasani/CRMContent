@@ -44,6 +44,7 @@ function CustomerFields({ customer, options }: EditorProps) {
   const plan = customer?.plan
   const [kind, setKind] = useState<Plan['kind']>(plan?.kind ?? 'credits')
   const [login, setLogin] = useState(customer ? !!customer.login?.enabled : true)
+  const [images, setImages] = useState(customer?.allowImages ?? true)
   const limited = plan?.kind === 'credits' || plan?.kind === 'articles' ? plan : null
   const terms = plan?.kind === 'own' ? null : plan
   const selected = plan?.kind === 'articles' ? plan.models : []
@@ -112,11 +113,21 @@ function CustomerFields({ customer, options }: EditorProps) {
           defaultValue={{ from: terms?.startsAt ? date(terms.startsAt) : '', to: terms?.endsAt ? date(lastDay(terms.endsAt)) : '' }} />
       </Field>
     </div>}
-    {options.images && kind !== 'own' && <>
+    {options.images && <>
       <input type="hidden" name="imageOption" value="1" />
-      <Switch name="images" defaultChecked={customer?.allowImages ?? true} className={`${styles.toggle} ${styles.images}`}
-        description={kind === 'credits' ? 'Ảnh tính thêm Credit theo giá model ảnh.' : kind === 'articles' ? 'Không trừ thêm lượt viết khi tạo ảnh.' : 'Dùng model ảnh của công ty.'}>
+      <Switch name="images" checked={images} onChange={e => setImages(e.target.checked)} className={`${styles.toggle} ${styles.images}`}
+        description={kind === 'credits' ? 'Mỗi ảnh trừ Credit theo giá ảnh của model (Bảng giá).' : 'Dùng model ảnh của công ty, tính riêng với lượt viết bài.'}>
         Cho phép tạo ảnh
+      </Switch>
+      {images && kind !== 'credits' && <Field label="Số ảnh mỗi tháng" hint="Bỏ trống nếu không giới hạn. Ảnh lỗi không bị trừ." error={errors.imageMonthly}>
+        <IntegerInput name="imageMonthly" value={customer?.imageMonthlyLimit ?? null} suffix="ảnh" />
+      </Field>}
+    </>}
+    {options.research && <>
+      <input type="hidden" name="researchOption" value="1" />
+      <Switch name="research" defaultChecked={customer?.allowResearch ?? false} className={styles.toggle}
+        description="Bật “Dùng dữ liệu tìm kiếm web” bằng API tìm kiếm công ty đã nhập. Khách vẫn có thể tự nhập key tìm kiếm riêng.">
+        Cho dùng API tìm kiếm của công ty
       </Switch>
     </>}
     <Field label="Ghi chú"><Textarea name="notes" maxLength={4000} rows={2} placeholder="Ghi chú nội bộ" defaultValue={customer?.notes ?? ''} /></Field>

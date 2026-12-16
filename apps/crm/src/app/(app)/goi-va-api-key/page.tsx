@@ -7,6 +7,7 @@ import { day, number, pageNumber, unit, type Query } from '@/components/customer
 import { KeyActions, KeyEditor } from '@/components/customers/connections'
 import { Pages, writePath } from '@/components/customers/records'
 import { PlanSummary } from '@/components/customers/summary'
+import { ResearchKeys } from '@/components/customers/research-keys'
 import { ownPlan } from '@/server/customers'
 import { featureMetadata } from '@/server/session'
 import styles from './plan.module.css'
@@ -27,7 +28,7 @@ function Usage({ item }: { item: History[number] }) {
 
 export default async function Page({ searchParams }: { searchParams: Promise<Query> }) {
   const page = pageNumber(await searchParams)
-  const { customer, balance, connections, history, allowed } = await ownPlan(page)
+  const { customer, balance, connections, history, allowed, research, imageGrant, images } = await ownPlan(page)
   return <>
     <Topbar items={[{ label: customer.name, href: routes.articles }, { label: 'Gói & API key' }]}
       actions={<ButtonLink href={writePath} icon={<Plus />}>Viết bài</ButtonLink>} />
@@ -56,7 +57,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
         </Card>)}
         {!connections.length && <EmptyState title="Chưa có API key riêng" icon={<KeyLight />}
           description="Thêm key và chọn model viết bài hoặc tạo ảnh." />}
-        <Notice tone="warning" icon={<Alert16 />}>Key không hiện lại sau khi lưu. Thay hoặc xóa key thì phải cấp quyền lại cho widget trên website.</Notice>
+        <Notice tone="warning" icon={<Alert16 />}>Key không hiện lại sau khi lưu. Widget trên website dùng ngay key mặc định mới.</Notice>
+        <Card className={styles.key}>
+          <header><div><h3>Tạo ảnh bằng API của công ty</h3>
+            <p>{imageGrant === 'none' ? 'Chưa được cấp. Thêm key tạo ảnh riêng để tạo ảnh cho bài viết.'
+              : imageGrant === 'credits' ? 'Mỗi ảnh trừ Credit theo giá ảnh của model.'
+              : images ? `Còn ${number(images.remaining)}/${number(images.limit)} ảnh tháng này · đang giữ ${number(images.reserved)}.` : 'Không giới hạn số ảnh.'}</p>
+          </div></header>
+        </Card>
+        <ResearchKeys keys={research.keys} companyAllowed={research.companyAllowed} enabled={research.enabled} />
       </section>
       <Card className={styles.history} title="Lịch sử sử dụng">
         {history.length ? <Table>
@@ -65,7 +74,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
             const iso = item.quota_day ? dayOf(item.quota_day) : vietnamDay(item.scheduled_at ?? item.created_at)
             return <tr key={`${item.id}-${item.charge_key}`}>
               <td>{item.keyword ? <Link href={`${routes.articles}/${item.id}`}>{item.keyword}</Link> : 'Bài đã xóa'}
-                {item.charge_key?.startsWith('image:') && ' · Tạo lại ảnh'}</td>
+                {item.charge_key === 'images' ? ' · Ảnh của bài' : item.charge_key?.startsWith('image:') && ' · Tạo lại ảnh'}</td>
               <td><time dateTime={iso} title={day(iso)}>{day(iso).slice(0, 5)}</time></td>
               <td><Usage item={item} /></td>
             </tr>

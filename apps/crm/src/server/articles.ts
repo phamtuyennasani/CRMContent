@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation'
 import {
   availableModels, canUse, creditHoldsByImages, creditQuote, maxInlineImages, currentPrice, customerBalance, evaluateSeoFields, seoReportVersion, getDelivery, getJob,
   jobCostVnd, listConnections, readyMaxAttempts, deliverySettings, imageCreditHold, imageHolds, maxImageRegenerations, planOf, ownProviderCode, listJobs, mediaPrefix, runtimeSettings, sanitizeArticleContent,
-  startOfVietnamDay, UserError, type Actor, type JobStatus, type DeliveryStatus, type Outline, type ResearchReview, type SeoReport,
+  startOfVietnamDay, UserError, customerImageGrant, imageBalance, researchAccess, type Actor, type JobStatus, type DeliveryStatus, type Outline, type ResearchReview, type SeoReport,
 } from '@crm/core'
 import { sql, type Database } from '@crm/db'
 import { isDay, shiftDay, value, type Params } from '@/components/articles/format'
@@ -230,12 +230,13 @@ export async function writerOptions(ctx: Context, customer: string, at: Date, wo
   const id = actor.customerId || customer
   const company = actor.mode === 'company'
   if (!id || (!ctx.companyAdmin && actor.customerId && actor.customerId !== customer)) throw new UserError('not_found', 'Chọn khách hàng.')
-  const [balance, owner, connections, providers, text, images, settings] = await Promise.all([
+  const [balance, grant, connections, providers, text, images, research, imageQuota] = await Promise.all([
     company ? customerBalance(db, id, at) : null,
-    db.selectFrom('customers').select('allow_images').where('id', '=', id).executeTakeFirst(),
+    customerImageGrant(db, actor.mode, id, at),
     actor.customerId ? listConnections(db, actor.customerId) : [],
     db.selectFrom('ai_providers').select(['code', 'display_name']).where('enabled', '=', 1).execute(),
-    availableModels(db, 'text'), availableModels(db, 'image'), runtimeSettings(db),
+    availableModels(db, 'text'), availableModels(db, 'image'), researchAccess(db, actor.mode, id),
+    imageBalance(db, actor.mode, id, at),
   ])
   const plan = balance?.plan
   const names = new Map(providers.map(p => [p.code, p.display_name]))
@@ -244,15 +245,20 @@ export async function writerOptions(ctx: Context, customer: string, at: Date, wo
     quote: plan?.kind === 'credits' ? await creditQuote(db, { ...plan, textModel: m.code, at }) : null,
   })))
   const selected = models.find(m => m.code === model) ?? models.find(m => plan?.kind !== 'credits' || m.quote) ?? models[0]
-  const imageModels = await Promise.all((!company || (owner?.allow_images && plan?.kind !== 'own') ? images : []).map(async m => {
-    const priced = plan?.kind !== 'credits' || (await currentPrice(db, m.code, at))?.mode === 'image'
-    // Mức giữ theo số ảnh: holds[i] là tổng Credit giữ khi tạo i + 1 ảnh.
+  // Ảnh bằng API của công ty: theo quyền ảnh của khách (gói Credit trừ theo giá ảnh, gói khác theo số ảnh/tháng).
+  const imageModels = await Promise.all((grant.kind !== 'none' ? images : []).map(async m => {
+    const priced = grant.kind !== 'credits' || (await currentPrice(db, m.code, at))?.mode === 'image'
+    // holds[i]: tổng Credit giữ khi viết bằng hạn mức kèm i + 1 ảnh. imageHolds[i]: chỉ Credit của i + 1 ảnh (bài viết bằng key riêng).
     const holds = plan?.kind === 'credits' && selected?.quote && priced
       ? await creditHoldsByImages(db, { ...plan, textModel: selected.code, imageModel: m.code, words, at }) : null
-    return { code: m.code, label: m.name, provider: names.get(m.providerCode), priced, holds }
+    const imageHolds = plan?.kind === 'credits' && priced
+      ? await Promise.all(Array.from({ length: maxInlineImages + 1 }, async (_, i) =>
+        Number((await imageCreditHold(db, { creditValueVnd: plan.creditValueVnd, imageModel: m.code, images: i + 1, at })).amount))) : null
+    return { code: m.code, label: m.name, provider: names.get(m.providerCode), priced, holds, imageHolds }
   }))
   return {
-    customer: id, balance, models, imageModels, maxInlineImages, model: selected?.code ?? '', research: settings.researchEnabled,
+    customer: id, balance, models, imageModels, maxInlineImages, model: selected?.code ?? '', research: research.available,
+    imageQuota: imageQuota ? { remaining: imageQuota.remaining, limit: imageQuota.limit } : null,
     keys: connections.filter(c => c.purpose === 'text').map(({ id, name, model, isDefault }) => ({ id, name, model, isDefault })),
     ownImage: connections.find(c => c.purpose === 'image' && c.isDefault)?.model,
   }

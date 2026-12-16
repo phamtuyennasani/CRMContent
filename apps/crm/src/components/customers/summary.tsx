@@ -27,8 +27,9 @@ function Period({ label, period, monthly, inverse = false }: {
   </div>
 }
 
-export function PlanSummary({ balance, allowed, modelsByCode }: {
+export function PlanSummary({ balance, allowed, modelsByCode, grants }: {
   balance: Balance, allowed?: string[], modelsByCode?: Map<string, string>
+  grants?: { images: boolean, imageMonthlyLimit: number | null, research: boolean }
 }) {
   const { plan, month, day } = balance
   const label = unit(plan.kind)
@@ -61,6 +62,9 @@ export function PlanSummary({ balance, allowed, modelsByCode }: {
         <div><dt>Độ dài tối đa</dt><dd>{plan.kind !== 'own' && plan.maxLength ? `${number(plan.maxLength)} từ` : 'Theo hệ thống'}</dd></div>
         <div><dt>Hiệu lực</dt><dd>{validity(plan)}</dd></div>
         {plan.kind === 'credits' && <div><dt>1 Credit</dt><dd>{vnd(plan.creditValueVnd)}</dd></div>}
+        {grants && <div><dt>Tạo ảnh bằng API công ty</dt><dd>{!grants.images ? 'Không' : plan.kind === 'credits' ? 'Trừ Credit theo giá ảnh'
+          : grants.imageMonthlyLimit ? `${number(grants.imageMonthlyLimit)} ảnh/tháng` : 'Không giới hạn'}</dd></div>}
+        {grants && <div><dt>API tìm kiếm công ty</dt><dd>{grants.research ? 'Được dùng' : 'Không'}</dd></div>}
       </dl>
     </Card>
   </div>

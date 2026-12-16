@@ -52,7 +52,7 @@ export async function readProgress({ db, actor }: Context, id: string): Promise<
     db.selectFrom('ai_calls').select(['stage', 'status', 'requested_at', 'finished_at'])
       .where('job_id', '=', id).orderBy('requested_at').execute(),
     job.generate_images ? db.selectFrom('article_images').select(['status']).where('job_id', '=', id).where('status', '!=', 'removed').execute() : [],
-    db.selectFrom('quota_reservations').select(['quota_mode', 'status', 'amount', 'held_amount']).where('job_id', '=', id).execute(),
+    db.selectFrom('quota_reservations').select(['quota_mode', 'status', 'amount', 'held_amount']).where('job_id', '=', id).where('charge_key', '=', 'article').execute(),
     job.status === 'ready' ? db.selectFrom('articles').select(['seo_score', 'content']).where('job_id', '=', id).executeTakeFirst() : undefined,
     job.status === 'queued' ? db.selectFrom('jobs').select(eb => eb.fn.countAll().as('n')).where('status', '=', 'queued')
       .where(eb => eb.or([eb('available_at', '<', job.available_at), eb.and([eb('available_at', '=', job.available_at), eb('id', '<', job.id)])]))

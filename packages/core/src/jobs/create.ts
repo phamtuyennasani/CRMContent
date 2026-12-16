@@ -6,7 +6,10 @@ import { digest } from '../crypto.ts'
 import { notFound, UserError } from '../errors.ts'
 import type { CrmMode, Role } from '../mode.ts'
 import { articleLength, planActive, planOf, type Plan } from '../customers/plan.ts'
-import { creditHold, defaultImageOptions, imageCount, maxInlineImages, releaseQuota, reserveQuota, settleCredits, type CreditHold, type ImageOptions } from '../customers/quota.ts'
+import {
+  creditHold, defaultImageOptions, imageCount, imageCreditHold, imageGrantOf, maxInlineImages, releaseQuota, reserveImages, reserveQuota, settleCredits,
+  type CreditHold, type ImageGrant, type ImageOptions,
+} from '../customers/quota.ts'
 import { languageTag, type LanguageConfig, type TranslationSource } from '../writing/languages.ts'
 import { jobCostVnd } from './cost.ts'
 import { keywordBrief } from '../keywords/service.ts'
@@ -44,6 +47,8 @@ export interface CreateJobInput {
   images?: Partial<ImageOptions>
   /** Model ảnh của hệ thống; bỏ trống dùng model mặc định. */
   imageModel?: string
+  /** Nguồn ảnh: API của công ty, hoặc key ảnh riêng mặc định của khách. Bỏ trống: theo nguồn viết bài. */
+  imageSource?: 'service' | 'own'
   /** Idempotency-Key. Gửi lại cùng mã và cùng nội dung thì trả về bài cũ. */
   clientRequestId?: string
 }
@@ -67,7 +72,9 @@ export interface CreateOptions {
   keywordAnalysisId?: string
   link?: JobLink
   /** Kết nối AI đã mã hóa: key riêng website gửi kèm yêu cầu, hoặc key CRM cho widget dùng. */
-  ownConnection?: { sealed: string, model: string, image?: { sealed: string, model: string } }
+  ownConnection?: { sealed: string, model: string }
+  /** Key tạo ảnh đã mã hóa: website gửi kèm, hoặc key ảnh khách lưu trong CRM cho widget dùng. */
+  ownImage?: { sealed: string, model: string }
   /** Dấu vân tay yêu cầu, để so khi gửi lại cùng Idempotency-Key. Bỏ trống: tự tính. */
   requestHash?: string
   /** Ghi PublishAt khi tự gửi bài lên lịch. Mặc định có; API /v1 không ghi (website tự quyết lịch đăng). */
@@ -128,7 +135,10 @@ interface Resolved {
   modelCode: string
   connection: string | null
   image: { providerCode: string, modelCode: string, connection: string | null } | null
+  /** Credit giữ trước: bài viết bằng hạn mức (kèm ảnh nếu có), hoặc chỉ ảnh khi bài viết bằng key riêng. */
   credit: CreditHold | undefined
+  /** Số ảnh giữ trong hạn mức ảnh tháng này. */
+  imageQuota: number
 }
 
 async function resolveKeys(db: Database, actor: Actor, customerId: string, input: CreateJobInput, words: number, when: Date, options: CreateOptions,
@@ -137,64 +147,75 @@ async function resolveKeys(db: Database, actor: Actor, customerId: string, input
   const models = (await db.selectFrom('customer_models').select('model_code').where('customer_id', '=', customerId).execute()).map(row => row.model_code)
   const plan: Plan = planOf(customer, models)
 
+  // 1. Nguồn viết bài.
+  let text: Pick<Resolved, 'keyMode' | 'quotaMode' | 'providerCode' | 'modelCode' | 'connection'>
+  let ownText = false
   if (options.ownConnection) {
-    // Bài viết bằng key riêng thì ảnh cũng dùng key riêng đi kèm, không trộn với key của CRM.
-    const own = options.ownConnection.image
-    if (input.generateImages && !own) throw new UserError('not_available', 'Chưa có API key tạo ảnh riêng. Thêm key tạo ảnh hoặc bỏ chọn "Tạo ảnh".', 'images_not_available')
-    const image = input.generateImages && own ? { providerCode: ownProviderCode, modelCode: own.model, connection: own.sealed } : null
-    return { keyMode: 'own', quotaMode: null, providerCode: ownProviderCode, modelCode: options.ownConnection.model, connection: options.ownConnection.sealed, image, credit: undefined }
-  }
-
-  if (input.key.source === 'own') {
+    text = { keyMode: 'own', quotaMode: null, providerCode: ownProviderCode, modelCode: options.ownConnection.model, connection: options.ownConnection.sealed }
+  } else if (input.key.source === 'own') {
     if (actor.mode !== 'company') throw new UserError('not_available', 'Key riêng chỉ có ở chế độ công ty.')
     let query = db.selectFrom('customer_ai_connections').select(['id', 'model', 'connection_encrypted'])
       .where('customer_id', '=', customerId).where('purpose', '=', 'text')
     query = input.key.connectionId ? query.where('id', '=', input.key.connectionId) : query.where('is_default', '=', 1)
     const connection = await query.executeTakeFirst()
     if (!connection) throw new UserError('not_available', 'Khách hàng chưa có API key riêng để viết bài. Thêm key ở "Gói & API key".', 'key_required')
-    let image: Resolved['image'] = null
-    if (input.generateImages) {
-      // Bài viết bằng key riêng thì ảnh cũng dùng key riêng, không trộn với key của công ty.
+    text = { keyMode: 'own', quotaMode: null, providerCode: ownProviderCode, modelCode: connection.model, connection: connection.connection_encrypted }
+    ownText = true
+  } else {
+    if (plan.kind === 'own') throw new UserError('not_allowed', 'Gói của khách chỉ dùng API key riêng. Chọn key riêng hoặc đổi gói.', 'service_not_allowed')
+    if (!planActive(plan, when)) throw new UserError('not_allowed', 'Ngày viết nằm ngoài thời hạn gói.', 'package_inactive')
+    if (plan.maxLength !== null && words > plan.maxLength) {
+      throw new UserError('not_allowed', `Gói hiện tại cho phép tối đa ${plan.maxLength.toLocaleString('vi-VN')} từ mỗi bài.`, 'length_limit', { max_length: plan.maxLength })
+    }
+    const available = await availableModels(db, 'text')
+    if (!available.length) throw new UserError('not_available', 'Chưa có model viết bài nào đang bật. Thêm nhà cung cấp API và chọn model trước.', 'model_unavailable')
+    const wanted = input.key.model
+    const model = wanted ? available.find(item => item.code === wanted) : available.find(item => item.isDefault) ?? available[0]
+    if (!model) throw new UserError('not_available', 'Model này không tồn tại hoặc đang tắt.', 'model_unavailable', { model: wanted })
+    if (plan.kind === 'articles' && !plan.models.includes(model.code)) throw new UserError('not_allowed', 'Gói hiện tại chưa được dùng model này.', 'model_not_allowed')
+    text = { keyMode: 'service', quotaMode: plan.kind, providerCode: model.providerCode, modelCode: model.code, connection: null }
+  }
+
+  // 2. Nguồn ảnh: key ảnh website hoặc widget gửi kèm, key ảnh riêng lưu trong CRM, hoặc API của công ty.
+  let image: Resolved['image'] = null
+  let grant: ImageGrant = { kind: 'none' }
+  const imageTotal = images ? imageCount(images) : 0
+  if (input.generateImages) {
+    const source = options.ownImage ? 'sealed' : input.imageSource ?? (ownText ? 'own' : 'service')
+    if (source === 'sealed') {
+      image = { providerCode: ownProviderCode, modelCode: options.ownImage!.model, connection: options.ownImage!.sealed }
+    } else if (source === 'own') {
+      if (actor.mode !== 'company') throw new UserError('not_available', 'Key riêng chỉ có ở chế độ công ty.')
       const own = await db.selectFrom('customer_ai_connections').select(['model', 'connection_encrypted'])
         .where('customer_id', '=', customerId).where('purpose', '=', 'image').where('is_default', '=', 1).executeTakeFirst()
       if (!own) throw new UserError('not_available', 'Chưa có API key tạo ảnh riêng. Thêm key tạo ảnh hoặc bỏ chọn "Tạo ảnh".', 'images_not_available')
       image = { providerCode: ownProviderCode, modelCode: own.model, connection: own.connection_encrypted }
+    } else {
+      grant = imageGrantOf(actor.mode, customer, when)
+      if (grant.kind === 'none') throw new UserError('not_allowed', 'Khách hàng chưa được cấp quyền tạo ảnh bằng API của công ty.', 'images_not_allowed')
+      const available = await availableModels(db, 'image')
+      if (!available.length) throw new UserError('not_available', 'Chưa cài model tạo ảnh.', 'images_not_available')
+      const picked = input.imageModel ? available.find(item => item.code === input.imageModel) : available.find(item => item.isDefault) ?? available[0]
+      if (!picked) throw new UserError('not_available', 'Model ảnh này không tồn tại hoặc đang tắt.', 'model_unavailable', { model: input.imageModel })
+      image = { providerCode: picked.providerCode, modelCode: picked.code, connection: null }
     }
-    return { keyMode: 'own', quotaMode: null, providerCode: ownProviderCode, modelCode: connection.model, connection: connection.connection_encrypted, image, credit: undefined }
   }
+  const serviceImage = image && !image.connection ? image : null
 
-  if (plan.kind === 'own') throw new UserError('not_allowed', 'Gói của khách chỉ dùng API key riêng. Chọn key riêng hoặc đổi gói.', 'service_not_allowed')
-  if (!planActive(plan, when)) throw new UserError('not_allowed', 'Ngày viết nằm ngoài thời hạn gói.', 'package_inactive')
-  if (plan.maxLength !== null && words > plan.maxLength) {
-    throw new UserError('not_allowed', `Gói hiện tại cho phép tối đa ${plan.maxLength.toLocaleString('vi-VN')} từ mỗi bài.`, 'length_limit', { max_length: plan.maxLength })
+  // 3. Hạn mức: Credit của bài (kèm ảnh của công ty), Credit chỉ cho ảnh, hoặc số ảnh tháng này.
+  let credit: CreditHold | undefined
+  if (text.keyMode === 'service' && plan.kind === 'credits') {
+    credit = await creditHold(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, words, textModel: text.modelCode,
+      imageModel: serviceImage?.modelCode ?? null, ...(images ? { images: imageTotal } : {}), at: when })
+  } else if (serviceImage && grant.kind === 'credits') {
+    credit = await imageCreditHold(db, { creditValueVnd: grant.creditValueVnd, imageModel: serviceImage.modelCode, images: imageTotal, at: when })
   }
-  const text = await availableModels(db, 'text')
-  if (!text.length) throw new UserError('not_available', 'Chưa có model viết bài nào đang bật. Thêm nhà cung cấp API và chọn model trước.', 'model_unavailable')
-  const wanted = input.key.model
-  const model = wanted ? text.find(item => item.code === wanted) : text.find(item => item.isDefault) ?? text[0]
-  if (!model) throw new UserError('not_available', 'Model này không tồn tại hoặc đang tắt.', 'model_unavailable', { model: wanted })
-  if (plan.kind === 'articles' && !plan.models.includes(model.code)) throw new UserError('not_allowed', 'Gói hiện tại chưa được dùng model này.', 'model_not_allowed')
-
-  let image: Resolved['image'] = null
-  if (input.generateImages) {
-    if (actor.mode === 'company' && !customer.allow_images) throw new UserError('not_allowed', 'Khách hàng chưa được phép tạo ảnh.', 'images_not_allowed')
-    const images = await availableModels(db, 'image')
-    if (!images.length) throw new UserError('not_available', 'Chưa cài model tạo ảnh.', 'images_not_available')
-    const picked = input.imageModel ? images.find(item => item.code === input.imageModel) : images.find(item => item.isDefault) ?? images[0]
-    if (!picked) throw new UserError('not_available', 'Model ảnh này không tồn tại hoặc đang tắt.', 'model_unavailable', { model: input.imageModel })
-    image = { providerCode: picked.providerCode, modelCode: picked.code, connection: null }
-  }
-
-  const credit = plan.kind === 'credits'
-    ? await creditHold(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, words, textModel: model.code, imageModel: image?.modelCode ?? null,
-      ...(images ? { images: imageCount(images) } : {}), at: when })
-    : undefined
   const expected = options.expectedQuota
-  if (expected && (expected.mode !== plan.kind
+  if (expected && text.keyMode === 'service' && (expected.mode !== plan.kind
     || (expected.mode === 'credits' && plan.kind === 'credits' && (expected.creditValueVnd !== plan.creditValueVnd || expected.creditHold !== Number(credit?.amount))))) {
     throw new UserError('conflict', 'Gói viết bài hoặc mức tạm giữ đã thay đổi. Mở lại biểu mẫu để xác nhận.', 'quota_changed')
   }
-  return { keyMode: 'service', quotaMode: plan.kind, providerCode: model.providerCode, modelCode: model.code, connection: null, image, credit }
+  return { ...text, image, credit, imageQuota: serviceImage && grant.kind === 'quota' && grant.limit !== null ? imageTotal : 0 }
 }
 
 async function emit(tx: Tx, customerId: string, jobId: string) {
@@ -266,6 +287,7 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
   const clientRequestId = values.clientRequestId ?? randomUUID()
   const requestHash = options.requestHash ?? digest(JSON.stringify([values.keyword, values.tone, values.style, values.length, values.instructions, values.locale,
     at?.toISOString() ?? null, input.autoDeliver, input.key, Boolean(input.generateImages), input.imageModel ?? null, options.link ?? null,
+    ...(input.imageSource ? [input.imageSource] : []),
     ...(options.keywordAnalysisId ? [options.keywordAnalysisId] : []),
     // Chỉ thêm khi khác mặc định, để mã của các yêu cầu cũ không đổi.
     ...(images && (images.cover !== defaultImageOptions.cover || images.inline !== defaultImageOptions.inline) ? [images] : [])]))
@@ -325,7 +347,11 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
       if (!group.hasOriginal && !translation && values.locale === group.originalLocale) {
         await tx.updateTable('article_groups').set({ original_job_id: jobId }).where('id', '=', group.groupId).execute()
       }
-      await reserveQuota(tx, { customerId: site.customer_id, jobId, when, keyMode: resolved.keyMode, ...(resolved.credit ? { credit: resolved.credit } : {}) })
+      // Bài viết bằng key riêng nhưng ảnh dùng Credit của công ty: chỉ giữ Credit cho ảnh.
+      if (resolved.keyMode === 'service' || resolved.credit) {
+        await reserveQuota(tx, { customerId: site.customer_id, jobId, when, keyMode: 'service', ...(resolved.credit ? { credit: resolved.credit } : {}) })
+      }
+      if (resolved.imageQuota) await reserveImages(tx, actor.mode, { customerId: site.customer_id, jobId, count: resolved.imageQuota, when })
       await emit(tx, site.customer_id, jobId)
       return { jobId, status, replayed: false }
     })
@@ -337,8 +363,9 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
 
 /** Trả hạn mức của bài bị hủy trước khi viết xong. Bài đang chờ thử lại có thể đã tốn tiền AI: gói Credit trừ phần đã tiêu. */
 export async function refundCanceled(tx: Tx, job: { id: string, quota_mode: string | null, attempt_count: number }) {
-  if (job.quota_mode === 'credits' && job.attempt_count > 0) await settleCredits(tx, job.id, await jobCostVnd(tx, job.id))
-  else await releaseQuota(tx, job.id)
+  // Khoản Credit (của bài, hoặc chỉ của ảnh) trừ phần AI đã chạy; hạn mức số bài và số ảnh hoàn lại.
+  if (job.attempt_count > 0) await settleCredits(tx, job.id, await jobCostVnd(tx, job.id))
+  await releaseQuota(tx, job.id)
 }
 
 /**
