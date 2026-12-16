@@ -88,7 +88,8 @@ export async function deliveryData(params: DeliveryQuery) {
       error = e.message
     }
   }
-  const attempts = { 'article.ready': readyMaxAttempts, 'article.failed': settings.failedMaxAttempts }
+  // Lượt article.failed chỉ còn trong lịch sử cũ, không gửi lại.
+  const attempts = { 'article.ready': readyMaxAttempts, 'article.failed': 1 }
   return { rows, detail, error, sites, customers, counts, page, offset, total, attempts, filters, retryMinutes: settings.retryMinutes }
 }
 

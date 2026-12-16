@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -225,18 +225,13 @@ describeDb('gửi bài về website', () => {
     expect(await db.selectFrom('delivery_attempts').select('id').execute()).toHaveLength(5)
   })
 
-  it('bài lỗi: gửi article.failed; lỗi 5xx thì thử lại, 4xx thì dừng', async () => {
+  it('bài lỗi không gửi webhook; lượt article.failed cũ còn chờ cũng không gửi', async () => {
     failArticle = true
     const jobId = await written({ autoDeliver: true })
-    reply = () => ({ status: 500, body: '' })
-    expect(await deliverNext()).toBe('pending')
-    const row = await delivery(jobId)
-    expect(row).toMatchObject({ event: 'article.failed', attempt_count: 1 })
-    expect(row.next_attempt_at!.getTime() - Date.now()).toBeLessThan(3_000)
-    reply = () => ({ status: 410, body: '' })
-    expect(await deliverNext(later(1))).toBe('failed')
-    expect(JSON.parse(received[0]!.body)).toEqual({ error: { code: 'ai_unauthorized', message: expect.stringContaining('API key') } })
-    expect(received[0]!.headers['x-article-event']).toBe('article.failed')
+    expect(await db.selectFrom('deliveries').select('id').where('job_id', '=', jobId).execute()).toEqual([])
+    await db.insertInto('deliveries').values({ id: randomUUID(), job_id: jobId, event: 'article.failed', status: 'pending', next_attempt_at: new Date() }).execute()
+    expect(await deliverNext()).toBeNull()
+    expect(received).toEqual([])
   })
 
   it('"Gửi bài" cho bài viết ngay: ghi PublishAt một lần, bấm lại không gửi trùng', async () => {

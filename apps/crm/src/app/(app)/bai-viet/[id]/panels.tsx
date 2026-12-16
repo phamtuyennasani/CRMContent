@@ -277,7 +277,6 @@ export function DeliveryLog({ data, selected, admin }: Props & { selected?: stri
       : waiting ? (job.autoDeliver ? 'Bài sẽ tự gửi về website khi viết xong.' : 'Bài viết xong sẽ chờ bạn bấm Gửi bài.') : 'Bài chưa được gửi về website.'} />
   }
   const current = deliveries.find(d => d.id === selected) ?? deliveries[0]!
-  const max = (event: string) => event === 'article.ready' ? extra.readyMaxAttempts : extra.failedMaxAttempts
   const name = (event: string) => event === 'article.ready' ? 'Bài đã viết' : 'Báo lỗi viết'
   const attempts = [...current.attempts].sort((a, b) => a.attemptedAt.getTime() - b.attemptedAt.getTime())
   const last = attempts.at(-1)
@@ -294,7 +293,7 @@ export function DeliveryLog({ data, selected, admin }: Props & { selected?: stri
         return <Link key={d.id} scroll={false} replace href={`/bai-viet/${job.id}?tab=delivery&d=${d.id}`} aria-current={d.id === current.id ? 'true' : undefined}>
           <strong>{name(d.event)}<Badge status={t}>{l}</Badge></strong>
           <span>{d.event} · lần viết {shortId(job.id)}</span>
-          <span>{[`${number(d.attemptCount)}/${number(max(d.event))} lần`, d.httpStatus && 'HTTP ' + d.httpStatus,
+          <span>{[`${number(d.attemptCount)}/${number(extra.readyMaxAttempts)} lần`, d.httpStatus && 'HTTP ' + d.httpStatus,
             list[0] && (list.length > 1 ? `${brief(list[0].attemptedAt)}–${time(list.at(-1)!.attemptedAt)}` : brief(list[0].attemptedAt))].filter(Boolean).join(' · ')}</span>
         </Link>
       })}
@@ -306,7 +305,7 @@ export function DeliveryLog({ data, selected, admin }: Props & { selected?: stri
         actions={current.event === 'article.ready' && <div className="ui-actions"><MainAction row={row} admin={admin} /></div>}>
         <dl className={styles.facts}>
           <div><dt>Trạng thái</dt><dd><StatusBadge status={tone}>{label}</StatusBadge></dd></div>
-          <div><dt>Số lần gửi</dt><dd>{number(current.attemptCount)}/{number(max(current.event))}{current.status === 'failed' && ' · đã dừng tự gửi'}</dd></div>
+          <div><dt>Số lần gửi</dt><dd>{number(current.attemptCount)}/{number(extra.readyMaxAttempts)}{current.status === 'failed' && ' · đã dừng tự gửi'}</dd></div>
           <div><dt>Mã HTTP gần nhất</dt><dd data-error={current.httpStatus != null && current.httpStatus >= 300 || (current.status === 'failed' && !!current.errorMessage) || undefined}>{current.httpStatus ? statusLine(current.httpStatus) : '—'}</dd></div>
           <div><dt>ID bài trên website</dt><dd>{current.idPost ?? 'Chưa có'}</dd></div>
           <div><dt>Giờ xác nhận</dt><dd>{acknowledged ? stamp(acknowledged) : 'Chưa xác nhận'}</dd></div>

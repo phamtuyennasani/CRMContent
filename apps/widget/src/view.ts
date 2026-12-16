@@ -152,7 +152,13 @@ export const view = `
               <p class="seo-details-label"></p><ul class="seo-findings"></ul>
             </section>
           </details>
-          <div class="cover" hidden>${icons.image}Ảnh đại diện</div>
+          <section class="image-files" aria-label="Ảnh của bài" hidden>
+            <header>
+              <div><strong>Ảnh của bài</strong><small>Tải về, đăng lên website rồi chèn vào chỗ ghi chú [Chèn ảnh …] trong nội dung.</small></div>
+              <button type="button" class="secondary download-all">Tải tất cả</button>
+            </header>
+            <ul class="image-list"></ul>
+          </section>
           <article class="body" aria-label="Nội dung bài viết"></article>
         </div>
       </div>
@@ -179,7 +185,8 @@ export const view = `
   <div class="pill" hidden><strong></strong><span></span><button type="button" class="primary reopen">Mở</button></div>
   <div class="toast" hidden>
     <span class="tile">${icons.success}</span>
-    <div role="status"><strong>Đã điền bản nháp vào form</strong><p></p></div>
+    <div role="status"><strong>Đã điền bản nháp vào form</strong><p></p>
+      <button type="button" class="secondary download-images" hidden>Tải ảnh của bài</button></div>
     <button type="button" class="icon-button dismiss" aria-label="Đóng thông báo">${icons.close}</button>
   </div>
 </div>`

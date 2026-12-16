@@ -8,7 +8,7 @@ import { availableModels } from '../ai/providers.ts'
 import { planActive, planOf, type Plan } from '../customers/plan.ts'
 import { creditQuote, customerBalance, customerImageGrant, maxInlineImages } from '../customers/quota.ts'
 import { createJob, type CreateOptions, type CreatedJob, type JobLink } from '../jobs/create.ts'
-import { composeArticle } from '../jobs/manage.ts'
+import { composeArticle, imageInArticle } from '../jobs/manage.ts'
 import { contentIdSchema } from '../sites/catalog.ts'
 import { languageConfigSchema, localeSchema, translationSourceSchema, validateWritingLanguage, type LanguageConfig } from '../writing/languages.ts'
 import { ApiError, apiNotFound, iso } from './http.ts'
@@ -243,13 +243,18 @@ export async function jobStatus(db: Database, row: JobView, options: { deliveryS
 }
 
 /** Kết quả: 200 mảng một bài, 202 khi đang chạy, 409 khi lỗi hoặc đã hủy. */
-export async function jobResult(ctx: PublicContext, row: JobView): Promise<{ status: number, body: unknown }> {
+export async function jobResult(ctx: PublicContext, row: JobView, options: { images?: boolean } = {}): Promise<{ status: number, body: unknown }> {
   if (row.status === 'failed' || row.status === 'canceled') throw new ApiError(409, row.error_code ?? row.status, row.error_message ?? 'Yêu cầu đã dừng.')
   if (row.status !== 'ready') return { status: 202, body: { status: row.status } }
   const composed = await composeArticle(ctx.db, row.id, ctx.publicUrl)
   if (!composed) throw apiNotFound()
   const { FocusKeyword, ...article } = composed.article
-  return { status: 200, body: [{ ...article, ...(FocusKeyword ? { FocusKeyword } : {}) }] }
+  // Widget: danh sách ảnh để biên tập viên tải về và đăng lên máy chủ website (không có Base64).
+  const images = options.images ? composed.images.filter(image => imageInArticle(image) && image.url && image.fileName).map(image => ({
+    Slot: image.slot, Role: image.slot === 0 ? 'cover' : 'inline', FileName: image.fileName, Url: image.url,
+    Alt: image.alt, Caption: image.caption, Width: image.width, Height: image.height,
+  })) : null
+  return { status: 200, body: [{ ...article, ...(FocusKeyword ? { FocusKeyword } : {}), ...(images ? { Images: images } : {}) }] }
 }
 
 // ---------------------------------------------------------------------------

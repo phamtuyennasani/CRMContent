@@ -3,7 +3,7 @@ import type { SiteDetail } from '@crm/core'
 import { Check15 } from '@/components/icons'
 import { Badge, Card, Meter, StatusBadge } from '@/components/ui'
 import { dateTime, number } from '@/components/customers/format'
-import { CatalogButton, SecretButtons, SigningButton } from './controls'
+import { CatalogButton, ReceiverCodeButton, SecretButtons, SigningButton } from './controls'
 import { SiteEditor } from './editor'
 import styles from '@/app/(app)/website/sites.module.css'
 
@@ -47,8 +47,9 @@ export function Connection({ site, companyAdmin }: { site: SiteDetail, companyAd
       </Step>
       <Step index={3} title="Nhận bài qua webhook" done={webhook === 'ready'}
         status={webhook === 'ready' ? 'Sẵn sàng' : webhook === 'missing_url' ? 'Thiếu URL' : 'Thiếu khóa'}
-        actions={<><SiteEditor site={site} companyAdmin={companyAdmin} focus="webhook" /><SecretButtons kind="webhook" id={id} /></>}>
-        <p>Cần để gửi bài và hẹn giờ đăng tự động.</p>
+        actions={<><SiteEditor site={site} companyAdmin={companyAdmin} focus="webhook" /><SecretButtons kind="webhook" id={id} issued={connection.webhookSecret} />
+          {connection.webhookSecret && <ReceiverCodeButton id={id} />}</>}>
+        <p>Cần để gửi bài và hẹn giờ đăng tự động. Bấm "Code nhận bài" để lấy code PHP đã gắn sẵn khóa, đặt lên website rồi khai báo URL của file ở đây.</p>
         {site.webhookUrl && <code className={styles.code}>{site.webhookUrl}</code>}
       </Step>
       <Step index={4} title="Danh mục liên kết nội bộ" optional done={catalog.state === 'ok'} status={catalogLabel[catalog.state]}

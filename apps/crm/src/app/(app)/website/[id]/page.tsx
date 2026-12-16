@@ -1,12 +1,11 @@
 import { routes } from '@crm/core'
 import { Globe26 } from '@/components/icons'
-import { ButtonLink, Card, StatusBadge, Tabs } from '@/components/ui'
+import { ButtonLink, StatusBadge, Tabs } from '@/components/ui'
 import { number, param, queryUrl, type Query } from '@/components/customers/format'
 import { Articles, DetailHeader, writePath } from '@/components/customers/records'
 import { Connection } from '@/components/sites/connection'
-import { CopyButton } from '@/components/sites/controls'
 import { SiteEditor } from '@/components/sites/editor'
-import { Guide, widgetSnippet } from '@/components/sites/guide'
+import { Guide } from '@/components/sites/guide'
 import { featureMetadata } from '@/server/session'
 import { siteDetail } from '@/server/sites'
 import common from '@/components/customers/records.module.css'
@@ -16,13 +15,13 @@ export const generateMetadata = featureMetadata('websites')
 
 export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>, searchParams: Promise<Query> }) {
   const [{ id }, query] = await Promise.all([params, searchParams])
-  const tab = param(query.tab)
+  // Tab Widget cũ đã gộp vào Hướng dẫn tích hợp.
+  const tab = param(query.tab) === 'widget' ? 'huong-dan' : param(query.tab)
   const { site, companyAdmin, publicUrl } = await siteDetail(id)
   const path = `${routes.websites}/${site.id}`
   const { token, webhook } = site.connection
   const sections = [
     { label: 'Kết nối', href: path },
-    { label: 'Widget', href: `${path}?tab=widget` },
     { label: 'Hướng dẫn tích hợp', href: `${path}?tab=huong-dan` },
     { label: `Bài viết · ${number(site.articles)}`, href: `${path}?tab=bai-viet` },
   ]
@@ -39,14 +38,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     </DetailHeader>
     <div className={common.tabs}><Tabs label="Chi tiết website" items={sections} current={selected} /></div>
     {selected === path && <Connection site={site} companyAdmin={companyAdmin} />}
-    {tab === 'widget' && <Card title={`Widget trên ${site.domain}`} className={styles.widget}
-      description={token.issued ? 'Gắn đoạn mã dưới đây vào trang thêm/sửa bài, thay TOKEN_WEBSITE bằng token đã cấp.'
-        : 'Cấp token ở tab Kết nối để dùng widget.'}
-      actions={<CopyButton value={widgetSnippet(publicUrl)} />}>
-      <p>Widget chỉ chạy trên {site.domain}. Bỏ apiContentLocal, apiImageLocal nếu website không có key AI riêng: biên tập viên sẽ viết bằng {companyAdmin ? 'Credit hoặc key lưu trong CRM' : 'key trong CRM'}.</p>
-      <pre className={styles.snippet}>{widgetSnippet(publicUrl)}</pre>
-    </Card>}
-    {tab === 'huong-dan' && <Guide siteId={site.id} domain={site.domain} publicUrl={publicUrl} php={query.kit === 'php'} />}
+    {tab === 'huong-dan' && <Guide publicUrl={publicUrl} tokenIssued={token.issued} />}
     {tab === 'bai-viet' && <Articles customerId={site.customerId} siteId={site.id} path={path} cursor={param(query.sau)} />}
   </>
 }

@@ -44,7 +44,9 @@ const styleOptions = ['Hướng dẫn', 'SEO', 'Chuyên gia', 'Kể chuyện', '
 type Field = typeof fields[number];
 type LegacyField = 'Desction' | 'Từ khóa';
 const legacyFields: Partial<Record<Field, LegacyField>> = { Description: 'Desction', Keywords: 'Từ khóa' };
-type Article = Record<Exclude<Field, 'Keywords'>, string> & { Keywords: string[]; FocusKeyword?: string };
+/** Ảnh của bài trong kết quả widget: biên tập viên tải về và tự đăng lên máy chủ website. */
+interface ImageFile { slot: number; role: 'cover' | 'inline'; fileName: string; url: string; alt: string; caption: string | null }
+type Article = Record<Exclude<Field, 'Keywords'>, string> & { Keywords: string[]; FocusKeyword?: string; Images?: ImageFile[] };
 type Target = string | { selector: string; setValue?: (element: Element, value: string) => void | Promise<void>; getValue?: (element: Element) => string };
 type FieldMap = Partial<Record<Field | LegacyField | 'FocusKeyword', Target>>;
 type KeyMode = 'own' | 'service';
@@ -84,6 +86,47 @@ function find(selector: string, root: ParentNode = document): Element {
   const matches = root.querySelectorAll(selector);
   if (matches.length !== 1) throw new Error(`Selector ${selector} cần khớp đúng một phần tử.`);
   return matches[0];
+}
+
+// ---------------------------------------------------------------------------
+// Trình soạn thảo của trang quản trị: textarea được CKEditor 4/5 hoặc TinyMCE thay thế thì ghi và đọc qua trình soạn thảo,
+// để nội dung hiện ngay và vẫn được gửi lên khi lưu form. Website không cần tự viết setValue/getValue.
+// ---------------------------------------------------------------------------
+
+interface RichEditor { write(value: string): Promise<void>; read(): string }
+type Ck4 = { element?: { $?: Element }; setData(value: string, options: { callback(this: Ck4): void }): void; updateElement(): void; getData(): string }
+type Ck5 = { setData(value: string): void; getData(): string; updateSourceElement?(): void; sourceElement?: Element }
+type Tiny = { getElement(): Element; setContent(value: string): void; getContent(): string; save(): void }
+declare global {
+  interface Window { CKEDITOR?: { instances?: Record<string, Ck4> }; tinymce?: { editors?: Tiny[] | Record<string, Tiny> } }
+}
+
+function richEditor(element: Element): RichEditor | undefined {
+  const notify = () => {
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  try {
+    const ck4 = Object.values(window.CKEDITOR?.instances ?? {}).find(editor => editor?.element?.$ === element);
+    if (ck4) return {
+      read: () => ck4.getData(),
+      write: value => new Promise(resolve => ck4.setData(value, { callback() { this.updateElement(); notify(); resolve() } })),
+    };
+    // CKEditor 5 gắn instance vào vùng soạn thảo ngay sau phần tử gốc.
+    const editable = element.nextElementSibling?.querySelector<HTMLElement & { ckeditorInstance?: Ck5 }>('.ck-editor__editable');
+    const ck5 = editable?.ckeditorInstance;
+    if (ck5 && (!ck5.sourceElement || ck5.sourceElement === element)) return {
+      read: () => ck5.getData(),
+      write: async value => { ck5.setData(value); ck5.updateSourceElement?.(); notify() },
+    };
+    const editors = window.tinymce?.editors;
+    const tiny = (Array.isArray(editors) ? editors : Object.values(editors ?? {})).find(editor => editor?.getElement?.() === element);
+    if (tiny) return {
+      read: () => tiny.getContent(),
+      write: async value => { tiny.setContent(value); tiny.save(); notify() },
+    };
+  } catch { /* Trình soạn thảo lạ: ghi thẳng vào phần tử như bình thường. */ }
+  return undefined;
 }
 
 function readField<T>(record: Partial<Record<Field | LegacyField, T>>, field: Field) {
@@ -129,7 +172,63 @@ function articleFrom(value: unknown): Article {
     ALLOWED_ATTR: ['href', 'title', 'style', 'scope', 'colspan', 'rowspan', 'src', 'alt', 'width', 'height', 'loading'],
   });
   if (!content.trim()) throw new Error('Kết quả thiếu nội dung bài viết.');
-  return { ...article, Content: content };
+  const images = Array.isArray(source.Images) ? source.Images.flatMap((raw: unknown): ImageFile[] => {
+    const item = raw as Record<string, unknown> | null
+    const url = typeof item?.Url === 'string' ? item.Url : ''
+    const fileName = typeof item?.FileName === 'string' ? item.FileName.trim() : ''
+    if (!/^https?:\/\//i.test(url) || !fileName || /[\\/]/.test(fileName)) return []
+    return [{ slot: Number(item!.Slot) || 0, role: item!.Role === 'cover' ? 'cover' : 'inline', fileName, url,
+      alt: typeof item!.Alt === 'string' ? item!.Alt : '', caption: typeof item!.Caption === 'string' ? item!.Caption : null }]
+  }).sort((a: ImageFile, b: ImageFile) => a.slot - b.slot) : [];
+  return { ...article, Content: content, ...(images.length ? { Images: images } : {}) };
+}
+
+const imageLabel = (image: ImageFile) => image.role === 'cover' ? 'Ảnh đại diện' : `Ảnh ${image.slot}`;
+
+/**
+ * Widget không chèn ảnh vào nội dung: mỗi ảnh được thay bằng một dòng ghi chú chỗ cần chèn, kèm tên tệp để biên tập viên
+ * tải ảnh về, đăng lên máy chủ website rồi chèn đúng chỗ. Bản dịch dùng ảnh của bản gốc nên tra theo địa chỉ ảnh.
+ */
+function withImageNotes(html: string, images: readonly ImageFile[], marked: boolean) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  for (const img of Array.from(template.content.querySelectorAll('img'))) {
+    const figure = img.closest('figure') ?? img;
+    const file = images.find(image => image.url === img.getAttribute('src'));
+    const caption = figure.querySelector('figcaption')?.textContent?.trim() || file?.caption?.trim() || img.alt.trim();
+    const note = document.createElement('p');
+    if (marked) note.className = 'image-marker';
+    const label = file ? imageLabel(file) : 'Ảnh'
+    note.textContent = `[Chèn ${label.charAt(0).toLocaleLowerCase('vi') + label.slice(1)}${file ? `: ${file.fileName}` : ''}${caption ? ` — ${caption}` : ''}]`;
+    figure.replaceWith(note);
+  }
+  return template.innerHTML;
+}
+
+/** Tải ảnh về máy với đúng tên tệp. Ảnh nằm ở CRM (khác tên miền) nên tải qua blob; lỗi thì mở ảnh ở thẻ mới. */
+async function downloadImage(image: ImageFile) {
+  try {
+    const response = await fetch(image.url, { mode: 'cors', credentials: 'omit' });
+    if (!response.ok) throw new Error(String(response.status));
+    const href = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = image.fileName;
+    link.rel = 'noopener';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(href), 30_000);
+  } catch {
+    window.open(image.url, '_blank', 'noopener');
+  }
+}
+
+async function downloadImages(images: readonly ImageFile[]) {
+  for (const [index, image] of images.entries()) {
+    if (index) await new Promise(resolve => window.setTimeout(resolve, 400));
+    await downloadImage(image);
+  }
 }
 
 function articlePreviewHtml(content: string) {
@@ -162,6 +261,8 @@ function prepareWrites(config: Config, article: Article, focusKeyword: string) {
       const { setValue } = target;
       return [() => setValue(element, value)];
     }
+    const editor = richEditor(element);
+    if (editor) return [() => editor.write(value)];
     if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) {
       throw new Error(`Trường ${field} cần input, textarea hoặc hàm setValue.`);
     }
@@ -477,6 +578,40 @@ function mount(config: Config) {
   const accessAction = select<HTMLButtonElement>('.access-action')
   const pill = select<HTMLElement>('.pill')
   const toast = select<HTMLElement>('.toast')
+  const toastDownload = select<HTMLButtonElement>('.toast .download-images')
+  let appliedImages: ImageFile[] = []
+  toastDownload.onclick = () => { void downloadImages(appliedImages) }
+  const imageFiles = select<HTMLElement>('.image-files')
+  const imageList = select<HTMLElement>('.image-list')
+  select<HTMLButtonElement>('.download-all').onclick = () => { void downloadImages(sourceImages()) }
+  /** Ảnh của bản gốc: bản dịch dùng chung. */
+  const sourceImages = () => drafts.get(sourceLocale)?.article.Images ?? []
+  function showImageFiles(images: readonly ImageFile[]) {
+    imageFiles.hidden = !images.length
+    select('.download-all').toggleAttribute('hidden', images.length < 2)
+    imageList.replaceChildren(...images.map(image => {
+      const item = document.createElement('li')
+      const thumb = document.createElement('img')
+      thumb.src = image.url
+      thumb.alt = image.alt
+      thumb.loading = 'lazy'
+      const text = document.createElement('div')
+      const label = document.createElement('strong')
+      label.textContent = imageLabel(image)
+      const name = document.createElement('span')
+      name.textContent = image.fileName
+      name.title = image.fileName
+      text.append(label, name)
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'secondary'
+      button.textContent = 'Tải xuống'
+      button.setAttribute('aria-label', `Tải ${imageLabel(image)} (${image.fileName})`)
+      button.onclick = () => { void downloadImage(image) }
+      item.append(thumb, text, button)
+      return item
+    }))
+  }
   const confirm = select<HTMLDialogElement>('.confirm')
   const modelLabel = select<HTMLElement>('.model-label')
   const fixedModel = select<HTMLElement>('.fixed-model')
@@ -1209,21 +1344,11 @@ function mount(config: Config) {
       metadata.append(term, detail);
     }
     const body = select<HTMLElement>('.body')
-    body.innerHTML = articlePreviewHtml(article.Content)
-    const images = body.querySelectorAll('img')
+    const images = sourceImages()
+    body.innerHTML = articlePreviewHtml(withImageNotes(article.Content, images, true))
     select('.words').textContent = format(job.seo_report?.metrics?.words ?? body.textContent.trim().split(/\s+/).filter(Boolean).length) + ' từ'
     select('.image-count').textContent = images.length + ' ảnh'
-    const cover = select<HTMLElement>('.cover')
-    cover.hidden = true
-    const first = images[0]
-    if (first && (first === body.firstElementChild || first.closest('figure') === body.firstElementChild)) {
-      first.classList.add('hero')
-      first.onerror = () => {
-        if (!body.contains(first)) return
-        first.hidden = true
-        cover.hidden = false
-      }
-    }
+    showImageFiles(images)
     select<HTMLElement>('.preview .scroll').scrollTop = 0
     for (const section of [select<HTMLElement>('.body'), select<HTMLElement>('.title')]) {
       section.lang = locale;
@@ -1638,24 +1763,29 @@ function mount(config: Config) {
       const occupied = completed.filter(draft => Object.values(fieldsFor(draft.locale).fields).some(target => {
         if (!target) return false;
         const element = find(typeof target === 'string' ? target : target.selector, hostForm);
+        const editor = typeof target === 'object' && target.getValue ? undefined : richEditor(element);
         return Boolean(typeof target === 'object' && target.getValue ? target.getValue(element).trim()
+          : editor ? editor.read().replace(/<[^>]*>|&nbsp;/g, '').trim()
           : element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value.trim() : element.textContent?.trim());
       }));
       if (languages && occupied.length && !await confirmOverwrite(occupied.map(draft => draft.locale))) return
-      const apply = completed.flatMap(draft => prepareWrites(fieldsFor(draft.locale), draft.article, draft.keyword));
+      const images = sourceImages()
+      const apply = completed.flatMap(draft => prepareWrites(fieldsFor(draft.locale),
+        { ...draft.article, Content: withImageNotes(draft.article.Content, images, false) }, draft.keyword));
       for (const write of apply) await write();
       const original = drafts.get(sourceLocale)!;
       articleForm.dispatchEvent(new CustomEvent('crm-ai:article-group', { bubbles: true, detail: {
         article_ref: articleRef ?? null, article_group_id: original.job.article_group_id ?? null,
         source_job_id: original.job.job_id,
       } }));
-      const mapping = fieldsFor(sourceLocale).fields
-      const hasImage = Boolean(mapping.Title && mapping.Content && (mapping.SeoTitle || mapping.Description) && select('.body img'))
       resetSession()
       dialog.close()
-      select('.toast p').textContent = hasImage
-        ? 'Tiêu đề, nội dung, ảnh và SEO đã điền. Kiểm tra lại rồi bấm Đăng.'
+      // Ảnh không nằm trong nội dung: nhắc tải ảnh và giữ nút tải trên thông báo sau khi đóng cửa sổ.
+      appliedImages = images
+      select('.toast p').textContent = images.length
+        ? `Tải ${images.length} ảnh, đăng lên website rồi chèn vào chỗ ghi chú [Chèn ảnh …] trong nội dung.`
         : 'Kiểm tra lại nội dung rồi bấm Đăng.'
+      toastDownload.hidden = !images.length
       toast.hidden = false
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'Không thể điền bài vào form.', true);

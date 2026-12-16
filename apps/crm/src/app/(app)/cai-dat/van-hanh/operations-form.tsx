@@ -75,7 +75,6 @@ export function OperationsForm({ view }: { view: RuntimeView }) {
           {field('writerConcurrency', 'Số luồng viết', 'luồng')}
           {field('deliveryConcurrency', 'Số luồng giao', 'luồng')}
           {field('writerMaxAttempts', 'Số lần thử viết', 'lần')}
-          {field('webhookFailedMaxAttempts', 'Số lần báo lỗi', 'lần')}
           {field('webhookRetryMinutes', 'Khoảng chờ gửi lại', 'phút')}
           {field('queuePollSeconds', 'Chu kỳ kiểm tra hàng đợi', 'giây')}
         </div>

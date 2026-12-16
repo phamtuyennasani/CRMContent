@@ -41,8 +41,6 @@ export type DeliveryOutcome = 'delivered' | 'pending' | 'failed' | 'lost'
 export interface DeliverySettings {
   /** Khoảng chờ gửi lại bài (phút), 1–1.440. */
   retryMinutes: number
-  /** Số lần báo lỗi tối đa (article.failed), 1–20. */
-  failedMaxAttempts: number
   /** Thời gian chờ website phản hồi. */
   timeoutMs: number
 }
@@ -51,16 +49,15 @@ export interface DeliverySettings {
 export async function deliverySettings(db: Database | Tx): Promise<DeliverySettings> {
   const settings = await runtimeSettings(db)
   return {
-    retryMinutes: settings.webhookRetryMinutes, failedMaxAttempts: settings.webhookFailedMaxAttempts,
+    retryMinutes: settings.webhookRetryMinutes,
     timeoutMs: settings.webhookTimeoutSeconds * 1000,
   }
 }
 
-/** Thời gian chờ tới lần gửi sau; null khi hết lượt. */
-export function retryDelay(event: DeliveryEvent, attempts: number, settings: DeliverySettings, retryAfterMs = 0): number | null {
-  if (event === 'article.ready') return attempts < readyMaxAttempts ? settings.retryMinutes * 60_000 : null
-  if (attempts >= settings.failedMaxAttempts) return null
-  return Math.min(3600_000, Math.max(retryAfterMs, 2_000 * 2 ** (attempts - 1)))
+/** Thời gian chờ tới lần gửi sau; null khi hết lượt. Bài lỗi không còn gửi webhook nên không gửi lại. */
+export function retryDelay(event: DeliveryEvent, attempts: number, settings: DeliverySettings): number | null {
+  if (event !== 'article.ready') return null
+  return attempts < readyMaxAttempts ? settings.retryMinutes * 60_000 : null
 }
 
 async function emit(db: Database | Tx, jobId: string, deliveryId: string) {
@@ -74,7 +71,9 @@ async function emit(db: Database | Tx, jobId: string, deliveryId: string) {
 
 export async function claimDelivery(ctx: DeliveryContext, now = new Date()): Promise<DeliveryClaim | null> {
   return withTransaction(ctx.db, async tx => {
-    const row = await tx.selectFrom('deliveries').select(['id', 'job_id']).where('status', '=', 'pending').where('next_attempt_at', '<=', now)
+    // Chỉ gửi bài đã viết: bài lỗi không gửi webhook (lượt article.failed cũ còn chờ cũng bỏ qua).
+    const row = await tx.selectFrom('deliveries').select(['id', 'job_id']).where('status', '=', 'pending').where('event', '=', 'article.ready')
+      .where('next_attempt_at', '<=', now)
       .orderBy('next_attempt_at').orderBy('id').limit(1).forUpdate().skipLocked().executeTakeFirst()
     if (!row) return null
     const leaseToken = randomUUID()
@@ -103,7 +102,7 @@ async function complete(ctx: DeliveryContext, claim: DeliveryClaim, result: Comp
     if (expiredBefore && delivery.lease_expires_at! >= expiredBefore) return 'lost'
     const now = new Date()
     const settings = await deliverySettings(tx)
-    const delay = result.error?.retryable ? retryDelay(delivery.event, delivery.attempt_count, settings, result.error.retryAfterMs) : null
+    const delay = result.error?.retryable ? retryDelay(delivery.event, delivery.attempt_count, settings) : null
     const state: DeliveryStatus = result.error === null ? 'delivered' : delay === null ? 'failed' : 'pending'
     const idPost = state === 'delivered' && result.acknowledgement ? JSON.stringify(result.acknowledgement.id_post) : null
     await tx.updateTable('deliveries').set({
@@ -147,11 +146,11 @@ async function webhookImages(db: Database, mediaDir: string, images: readonly Ar
   return files
 }
 
-/** Nội dung gửi: article.ready là mảng một bài (kèm PublishAt nếu có), article.failed là mã và lời báo lỗi. */
+/** Nội dung gửi: mảng một bài (kèm PublishAt nếu có). Bài lỗi không gửi webhook. */
 export async function deliveryBody(ctx: Pick<DeliveryContext, 'db' | 'publicUrl' | 'mediaDir'>, event: DeliveryEvent, job: {
   id: string, publish_at: Date | null, error_code: string | null, error_message: string | null,
 }): Promise<string | null> {
-  if (event === 'article.failed') return JSON.stringify({ error: { code: job.error_code, message: job.error_message } })
+  if (event !== 'article.ready') return null
   const composed = await composeArticle(ctx.db, job.id, ctx.publicUrl)
   if (!composed) return null
   const { FocusKeyword, ...article } = composed.article

@@ -301,8 +301,19 @@ summary:hover { background: var(--panel); }
 .seo-review p + p, .seo-findings li + li { margin-top: 8px; }
 .seo-findings { padding-left: 20px; margin-bottom: 0; }
 .seo-findings [data-state=warning] strong { color: var(--warning); }
-.cover, .body img.hero { width: 100%; aspect-ratio: 16/9; border-radius: 14px; height: auto; object-fit: cover; }
-.cover { display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; background: #efebe4; color: #5e5446; font-weight: 500; font-size: 13px; }
+/* Ảnh của bài: tải về để đăng lên website. Trong nội dung chỉ còn dòng ghi chú chỗ chèn. */
+.image-files { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.image-files header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.image-files header strong { display: block; font-weight: 600; }
+.image-files header small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 17px; }
+.image-files .secondary, .toast .secondary { min-height: 34px; padding: 6px 12px; font-size: 13px; white-space: nowrap; }
+.image-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.image-list li { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 6px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+.image-list img { width: 72px; aspect-ratio: 16/9; object-fit: cover; border-radius: 7px; background: var(--neutral); }
+.image-list strong { display: block; font-weight: 600; font-size: 13px; line-height: 18px; }
+.image-list span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 12px/17px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.body .image-marker { padding: 8px 12px; border: 1px dashed #2f6b5c66; border-radius: 10px; background: var(--soft); color: var(--deep); font-size: 13px; line-height: 19px; }
+.toast .download-images { margin-top: 10px; }
 .body > p:first-of-type { font-size: 16px; color: #3a443f; }
 .body { min-width: 0; color: var(--body); font-size: 15px; line-height: 25px; overflow-x: auto; }
 .body > * + * { margin-top: 16px; }
@@ -312,8 +323,6 @@ summary:hover { background: var(--panel); }
 .body img { display: block; max-width: 100%; height: auto; border-radius: 14px; }
 .body figure img { margin-inline: auto; }
 .body figcaption { margin-top: 8px; color: var(--sub); font-size: 13px; line-height: 19px; text-align: center; overflow-wrap: anywhere; }
-.body figure:has(.hero[hidden]) { display: none; }
-.body figure:has(.hero[hidden]) + p { margin-top: 0; }
 .body pre { white-space: pre-wrap; }
 .body a { color: var(--accent); }
 .body table { border-collapse: collapse; }

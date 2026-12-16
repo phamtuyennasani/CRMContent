@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import {
   createSite, deleteSite, issueSiteToken, issueWebhookSecret, revokeSiteToken, routes,
-  setSigningKey, syncCatalog, updateSite, UserError,
+  setSigningKey, syncCatalog, updateSite, UserError, webhookReceiverCode, type ReceiverFile,
 } from '@crm/core'
 import { siteContext } from '@/server/ai'
 import { field, formError } from '@/server/customers'
@@ -56,6 +56,16 @@ export async function issueSecretAction(id: string, kind: 'token' | 'webhook') {
       : await issueWebhookSecret(await siteContext(), scope, id)
     refreshSite(id)
     return { secret }
+  } catch (error) {
+    return formError(error)
+  }
+}
+
+/** Code PHP nhận bài đã gắn khóa webhook, chỉ lấy khi người dùng bấm xem. */
+export async function receiverCodeAction(id: string): Promise<{ php?: string, laravel?: ReceiverFile[], error?: string }> {
+  const { scope, env } = await siteAccess()
+  try {
+    return await webhookReceiverCode(await siteContext(), scope, id, env.publicUrl.origin)
   } catch (error) {
     return formError(error)
   }

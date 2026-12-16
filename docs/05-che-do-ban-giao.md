@@ -106,7 +106,7 @@ Mỗi bài có công tắc **"Tự gửi về website khi viết xong"**, lưu �
 - Đổi được công tắc cho tới khi bài viết xong.
 - Bài giữ trong CRM luôn có nút "Gửi bài", kể cả bài lên lịch. Bản cũ chỉ cho gửi tay bài viết ngay và viết lại.
 - Viết lại một bài lỗi thì giữ nguyên lựa chọn cũ. Cách này sửa lỗi "thử lại lịch bị lỗi nhưng không gửi bài".
-- Webhook báo lỗi viết (`article.failed`) chỉ gửi cho bài lên lịch có bật công tắc.
+- Bài viết lỗi không gửi webhook; website chỉ nhận bài đã viết xong.
 - API `/v1` không đổi: `mode: scheduled` là bật, `mode: preview` là tắt.
 
 ## 8. Cài đặt khi bàn giao

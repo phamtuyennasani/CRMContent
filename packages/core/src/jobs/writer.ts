@@ -466,7 +466,7 @@ async function translate(ctx: WriterContext, job: Job, input: WritingInput, sour
   await saveArticle(db, job.id, article, focus, { seo_score: report.score, seo_report: JSON.stringify(report), seo_repair_status: 'skipped' })
 }
 
-async function queueDelivery(tx: Tx, job: Pick<Job, 'id' | 'customer_id' | 'publish_at'>, event: 'article.ready' | 'article.failed', now: Date) {
+async function queueDelivery(tx: Tx, job: Pick<Job, 'id' | 'customer_id' | 'publish_at'>, event: 'article.ready', now: Date) {
   // Đọc lại trong transaction (dòng job đã bị khóa bởi lệnh cập nhật trạng thái): khách có thể vừa hủy lịch đăng.
   const current = await tx.selectFrom('jobs').select('publication_canceled_at').where('id', '=', job.id).executeTakeFirst()
   if (current?.publication_canceled_at) return
@@ -733,7 +733,7 @@ async function settleFailure(ctx: WriterContext, jobId: string, leaseToken: stri
       if (job.quota_mode === 'articles') await finishArticleQuota(tx, jobId, 'released')
       await settleCredits(tx, jobId, actualVnd)
       await finishImageQuota(tx, jobId, 0)
-      if (job.auto_deliver) await queueDelivery(tx, job, 'article.failed', now)
+      // Bài lỗi không gửi webhook: website chỉ nhận bài đã viết xong.
     }
     await emit(tx, job.customer_id, 'job', jobId)
     return retry ? 'queued' : 'failed'

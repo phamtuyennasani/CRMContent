@@ -1,3 +1,4 @@
+import { webhookReceiverLaravel, webhookReceiverPhp, type ReceiverFile } from './webhook-receiver.ts'
 import { createPublicKey, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { withTransaction, type Database, type Tx } from '@crm/db'
@@ -43,6 +44,8 @@ export interface SiteConnection {
   token: { issued: boolean, prefix: string | null }
   signingKey: { fingerprint: string | null, required: boolean }
   webhook: WebhookState
+  /** Đã cấp khóa webhook (tải được file nhận bài dựng sẵn). */
+  webhookSecret: boolean
   catalog: { state: CatalogState, count: number, error: string | null, syncedAt: Date | null, checkedAt: Date | null }
   /** Số bước đã xong trên 4. */
   done: number
@@ -91,7 +94,7 @@ export function connectionOf(row: Omit<SiteRow, 'id' | 'customer_id' | 'name' | 
   return {
     token: { issued: Boolean(row.token_hash), prefix: row.token_prefix },
     signingKey: { fingerprint: row.signing_public_key ? digest(row.signing_public_key) : null, required: row.proof_required === 1 || Boolean(row.signing_public_key) },
-    webhook,
+    webhook, webhookSecret: Boolean(row.webhook_secret_encrypted),
     catalog: { state: catalog, count: row.catalog_count ?? 0, error: row.catalog_error, syncedAt: row.catalog_synced_at, checkedAt: row.catalog_checked_at },
     done: steps.filter(Boolean).length,
   }
@@ -301,6 +304,15 @@ export async function issueWebhookSecret(ctx: SiteContext, scope: SiteScope, id:
     await tx.updateTable('sites').set({ webhook_secret_encrypted: seal(secret, ctx.encryptionKey) }).where('id', '=', id).execute()
   })
   return secret
+}
+
+/** Code PHP nhận bài dựng sẵn, gắn khóa webhook hiện tại. Chỉ người quản lý website xem được. */
+export async function webhookReceiverCode(ctx: SiteContext, scope: SiteScope, id: string, crmUrl: string): Promise<{ php: string, laravel: ReceiverFile[] }> {
+  const row = await siteRow(ctx.db, scope, id)
+  const stored = await ctx.db.selectFrom('sites').select('webhook_secret_encrypted').where('id', '=', row.id).executeTakeFirstOrThrow()
+  if (!stored.webhook_secret_encrypted) throw new UserError('not_available', 'Cấp khóa webhook trước khi lấy code nhận bài.')
+  const secret = unseal(stored.webhook_secret_encrypted, ctx.encryptionKey)
+  return { php: webhookReceiverPhp({ secret, siteName: row.name, crmUrl }), laravel: webhookReceiverLaravel({ secret, crmUrl }) }
 }
 
 /** Cho worker giao bài: URL và khóa ký webhook đã giải mã, hoặc null nếu chưa đủ. */

@@ -300,7 +300,10 @@ describeDb('API /v1 tương thích bản cũ', () => {
       const jobId = (created.body as { job_id: string }).job_id
       expect(await write()).toBe('ready')
       expect(await widget('GET', `/previews/${jobId}`)).toMatchObject({ status: 200, body: { status: 'ready', scheduled_at: null, delivery_status: null } })
-      expect(await widget('GET', `/previews/${jobId}/result`)).toMatchObject({ status: 200, headers: { 'Access-Control-Allow-Origin': origin } })
+      const result = await widget('GET', `/previews/${jobId}/result`)
+      expect(result).toMatchObject({ status: 200, headers: { 'Access-Control-Allow-Origin': origin } })
+      // Widget nhận danh sách ảnh riêng để biên tập viên tải về (bài này không có ảnh); API máy chủ không có trường này.
+      expect((result.body as Record<string, unknown>[])[0]!.Images).toEqual([])
       // Bài tạo qua API máy chủ không đọc được qua widget.
       const server = await call('POST', '/v1/article-jobs', { body: writing(), idem: 'server-1' })
       expect(await widget('GET', `/previews/${(server.body as { job_id: string }).job_id}`)).toMatchObject({ status: 404 })

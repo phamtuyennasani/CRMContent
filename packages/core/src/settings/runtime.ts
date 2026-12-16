@@ -18,7 +18,6 @@ const operationFields = {
   writerConcurrency: { min: 1, max: 50, fallback: 4, label: 'Số luồng viết' },
   deliveryConcurrency: { min: 1, max: 20, fallback: 4, label: 'Số luồng giao' },
   writerMaxAttempts: { min: 1, max: 5, fallback: 3, label: 'Số lần thử viết' },
-  webhookFailedMaxAttempts: { min: 1, max: 20, fallback: 5, label: 'Số lần báo lỗi' },
   webhookRetryMinutes: { min: 1, max: 1440, fallback: 5, label: 'Khoảng chờ gửi lại (phút)' },
   queuePollSeconds: { min: 1, max: 60, fallback: 2, label: 'Chu kỳ kiểm tra hàng đợi (giây)' },
   aiTimeoutSeconds: { min: 60, max: 1800, fallback: 600, label: 'Thời gian chờ AI viết bài (giây)' },

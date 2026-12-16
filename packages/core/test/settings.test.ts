@@ -62,7 +62,7 @@ describeDb('cài đặt', () => {
     const saved = await saveOperations(db, 'company', confirmed, operations({ writerConcurrency: '8', webhookRetryMinutes: 2, webhookTimeoutSeconds: 20, researchEnabled: false, usdToVnd: '25500,5' }))
     expect(saved).toMatchObject({ revision: 1, operations: { writerConcurrency: 8, researchEnabled: false, usdToVnd: '25500.5' } })
     expect(await exchangeRate(db)).toBe('25500.5')
-    expect(await deliverySettings(db)).toEqual({ retryMinutes: 2, failedMaxAttempts: 5, timeoutMs: 20_000 })
+    expect(await deliverySettings(db)).toEqual({ retryMinutes: 2, timeoutMs: 20_000 })
 
     // Người khác vừa lưu: trang đang mở (revision cũ) không ghi đè được.
     await expect(saveOperations(db, 'company', confirmed, operations({ writerConcurrency: 2 }, 0))).rejects.toMatchObject({ code: 'conflict' })

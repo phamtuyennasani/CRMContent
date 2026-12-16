@@ -69,6 +69,21 @@
 .guide nav { display: flex; gap: 14px; flex-wrap: wrap; }
 .guide > nav { gap: 0; width: fit-content; }
 .guide section { scroll-margin: 24px; }
+.receiver { background: var(--bg-subtle); color: var(--ink-body); font: var(--type-code); line-height: 1.6; border-radius: var(--radius-12); padding: 16px; }
+.receiver, .guide pre.long { max-height: 460px; overflow: auto; white-space: pre; }
+.files { display: grid; gap: 14px; min-width: 0; }
+.files section { display: grid; gap: 8px; min-width: 0; }
+.files header { display: flex; align-items: center; gap: 10px; }
+.files header small { color: var(--ink-3); flex: 1; }
+.kits { display: flex; gap: 8px; }
+.part { display: grid; gap: 12px; }
+.part p { color: var(--ink-2); }
+.options { display: grid; gap: 0; margin: 12px 0; border-top: 1px solid var(--line-subtle); }
+.options > div { display: grid; grid-template-columns: minmax(140px, 200px) minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line-subtle); }
+.options dt code { font: var(--type-code); color: var(--ink); overflow-wrap: anywhere; }
+.options dt strong { color: var(--ink); font-weight: 600; }
+.options dd { margin: 0; color: var(--ink-2); }
+@media (width < 720px) { .options > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 @media (width < 1320px) {
   .columns { grid-template-columns: minmax(0, 1fr) 260px; }
   .step { grid-template-columns: 32px minmax(0, 1fr); gap: 12px; }

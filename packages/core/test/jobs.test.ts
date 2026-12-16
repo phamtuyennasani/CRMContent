@@ -336,7 +336,8 @@ describeDb('viết bài', () => {
     expect(calls.filter(stage => stage === 'article')).toHaveLength(3)
     expect(await row(jobId)).toMatchObject({ status: 'failed', attempt_count: 3, lease_token: null })
     expect(await reservations(jobId)).toMatchObject([{ status: 'released' }])
-    expect(await db.selectFrom('deliveries').select('event').where('job_id', '=', jobId).execute()).toEqual([{ event: 'article.failed' }])
+    // Bài lỗi không gửi webhook.
+    expect(await db.selectFrom('deliveries').select('event').where('job_id', '=', jobId).execute()).toEqual([])
     expect(await db.selectFrom('articles').select('job_id').where('job_id', '=', jobId).execute()).toEqual([])
   })
 

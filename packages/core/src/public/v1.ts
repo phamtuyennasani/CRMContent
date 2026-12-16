@@ -543,7 +543,7 @@ async function handleWidget(ctx: PublicContext, request: PublicRequest, rest: st
       return respond(json(200, await jobStatus(ctx.db, row, { deliveryStatus: null, widget: true })))
     }
     if (isPreviews && jobId && third === 'result' && request.method === 'GET') {
-      const result = await jobResult(ctx, await widgetJob(ctx, request, site, jobId))
+      const result = await jobResult(ctx, await widgetJob(ctx, request, site, jobId), { images: true })
       return respond(json(result.status, result.body))
     }
     throw apiNotFound()

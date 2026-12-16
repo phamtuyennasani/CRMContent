@@ -215,7 +215,7 @@ export async function readArticle(ctx: Context, id: string) {
   const extra = {
     clientRequestId: request.client_request_id, imageModel: request.image_model_code, customerId: request.customer_id,
     imageCover: Number(request.image_cover) === 1, inlineImages: Number(request.inline_images),
-    webhookUrl: site?.webhook_url ?? null, readyMaxAttempts, retryMinutes: sending.retryMinutes, failedMaxAttempts: sending.failedMaxAttempts,
+    webhookUrl: site?.webhook_url ?? null, readyMaxAttempts, retryMinutes: sending.retryMinutes,
     acknowledged: Object.fromEntries(acknowledged.map(d => [d.id, d.acknowledged_at])) as Record<string, Date | null>,
     imageHolds: holds as Record<string, string>, imageQuote, maxImageRegenerations, ownImages: request.image_provider_code === ownProviderCode,
     imageCounts: Object.fromEntries((await db.selectFrom('article_images').select(['id', 'regenerate_count']).where('job_id', '=', job.id).execute())
