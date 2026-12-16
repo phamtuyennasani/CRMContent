@@ -30,7 +30,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Del
     <>
       <PageTopbar title="Giao bài" />
       <div className={styles.page}>
-        <PageHeader title="Giao bài"
+        <PageHeader title="Giao bài" scene="flight"
           description={<>Theo dõi bài và thông báo lỗi gửi đến website. Mỗi bài được gửi tự động tối đa {attempts['article.ready']} lần, cách nhau {number(retryMinutes)} phút.</>} />
         <DeliveryFilters key={href()} filters={filters} sites={sites} customers={customers} counts={counts} />
         {error && <Notice tone="error">{error}</Notice>}

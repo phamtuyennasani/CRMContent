@@ -1,5 +1,8 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { Alert22, ArticlePlus, Filter22 } from '@/components/icons'
+import { EmptyStateIcon } from './empty-state-icon'
+import { HeadingArt, type HeadingScene } from './heading-art'
+import styles from './heading-art.module.css'
 
 export type HeadingProps = {
   title: ReactNode
@@ -7,12 +10,13 @@ export type HeadingProps = {
   actions?: ReactNode
 }
 
-export function PageHeader({ title, description, actions }: HeadingProps) {
+export function PageHeader({ title, description, actions, scene = 'network' }: HeadingProps & { scene?: HeadingScene }) {
   return (
     <header className="page-header">
-      <div>
+      <div className={styles.heading}>
         <h1>{title}</h1>
         {description && <div className="page-description">{description}</div>}
+        {description && <HeadingArt scene={scene} />}
       </div>
       {actions && <div className="ui-actions">{actions}</div>}
     </header>
@@ -65,7 +69,7 @@ export function EmptyState({ title, description, actions, variant = 'empty', ico
 }) {
   return (
     <div className={`empty-state empty-${variant}`}>
-      {icon && <span>{icon}</span>}
+      {icon && (variant === 'error' ? <span>{icon}</span> : <EmptyStateIcon>{icon}</EmptyStateIcon>)}
       <h2>{title}</h2>
       {description && <div>{description}</div>}
       {actions && <div className="ui-actions">{actions}</div>}

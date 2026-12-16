@@ -8,6 +8,7 @@ import { credit, date, language, number, stamp, time } from '@/components/articl
 import { ProgressDialog } from '@/components/articles/progress-dialog'
 import type { Scope, WriterOptions } from '@/server/articles'
 import { checkKey, getQuote, submitArticle } from './actions'
+import { WebSearchArt } from './web-search-art'
 import styles from './form.module.css'
 import { useAppRouter } from '@/components/shell/navigation'
 
@@ -34,6 +35,26 @@ function Balance({ data, admin, at }: { data: WriterOptions, admin: boolean, at:
     </div>
     {admin && <p>Bài viết giùm trừ vào hạn mức của khách. Không dùng key riêng của khách.</p>}
   </div>
+}
+
+function ImagePlacement({ inline = false }: { inline?: boolean }) {
+  return <svg width="42" height="50" viewBox="0 0 42 50" aria-hidden="true" pointerEvents="none">
+    <rect x=".5" y=".5" width="41" height="49" rx="5" fill="white" stroke="var(--line-strong)" />
+    <svg x="5" y={inline ? 17 : 5} width="32" height={inline ? 29 : 18} overflow="hidden">
+      <g className={inline ? styles.inlineScene : styles.coverScene}>
+        <rect width="32" height="18" rx="2" fill="#e2f1ec" />
+        <circle cx="23" cy="5" r="3" fill="#f5b353" />
+        <path d="M0 14 10 6 17 12 23 9 32 15V16Q32 18 30 18H2Q0 18 0 16Z" fill="#8cbdab" />
+        <path d="M0 11 10 14 21 10 32 14V16Q32 18 30 18H2Q0 18 0 16Z" fill="#377c69" />
+        {inline && <path d="M1 23H31M1 27H19M1 31H31M1 35H28M1 39H31M1 43H31M1 47H15"
+          stroke="#c9d7d2" strokeLinecap="round" strokeWidth="2" />}
+      </g>
+    </svg>
+    <g strokeLinecap="round" strokeWidth="2">
+      <path d={inline ? 'M6 6H27' : 'M6 29H27'} stroke="#64837a" />
+      <path d={inline ? 'M6 12H36' : 'M6 35H36M6 39H36M6 43H24'} stroke="#c9d7d2" />
+    </g>
+  </svg>
 }
 
 export function CreateForm({ scope, initial, siteId, request, user, keyword, locale, now, analysis }: Props) {
@@ -251,7 +272,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   return <>
     <div className={styles.top}><Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: 'Viết bài mới' }]}
       actions={draftStatus && <span role="status"><Check15 />{draftStatus}</span>} /></div>
-    <PageHeader title="Viết bài mới" description="Chọn lịch viết, website nhận bài và yêu cầu nội dung" />
+    <PageHeader title="Viết bài mới" scene="writing" description="Chọn lịch viết, website nhận bài và yêu cầu nội dung" />
     <form className={styles.form} noValidate onSubmit={e => { e.preventDefault(); submit(e.currentTarget) }}>
       <input type="hidden" name="request" value={draft.request} />
       <input type="hidden" name="customer" value={draft.customer} />
@@ -381,9 +402,12 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
               {(k === 'tone' ? tones : formats).map(option =>
                 <Chip selected={draft[k] === option} key={option} onClick={() => patch({ [k]: option })}>{option}</Chip>)}
             </fieldset>)}
-            <Switch className={styles.option} name="research" disabled={!options.research} checked={options.research && draft.research}
-              description={options.research ? 'AI đọc nguồn mới nhất trước khi viết' : 'Chưa có API tìm kiếm cho khách hàng này.'}
-              onChange={e => patch({ research: e.target.checked })}>Dùng dữ liệu tìm kiếm web</Switch>
+            <Switch className={styles.research} name="research" disabled={!options.research} checked={options.research && draft.research}
+              description={options.research ? 'AI tham khảo kết quả tìm kiếm trước khi viết.' : 'Tìm kiếm web chưa khả dụng cho tài khoản này.'}
+              onChange={e => patch({ research: e.target.checked })}>
+              <span>Dùng dữ liệu tìm kiếm web</span>
+              <WebSearchArt />
+            </Switch>
             {imageSources.length > 1 && <fieldset className={styles.images}>
               <legend>Nguồn ảnh</legend>
               <div className={styles.sources}>{imageSources.map(s => <Chip key={s} selected={imageSource === s} onClick={() => patch({ imageSource: s })}>{imageModes[s]}</Chip>)}</div>
@@ -391,23 +415,25 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
             {imageSources.length > 0 && <fieldset className={styles.images} disabled={!canImage}>
               <legend>Tạo ảnh cho bài viết <span>· tỷ lệ 16:9{!canImage && ' · model ảnh chưa có giá cho gói Credit'}
                 {serviceImage && options.imageQuota && ` · còn ${number(options.imageQuota.remaining)}/${number(options.imageQuota.limit)} ảnh tháng này`}</span></legend>
-              <div className={styles.pair}>
-                <Checkbox className={styles.imageOption} name="imageCover" checked={canImage && draft.cover}
-                  description="1 ảnh ở đầu bài, website dùng làm ảnh đại diện" onChange={e => patch({ cover: e.target.checked })}>Ảnh đại diện</Checkbox>
-                <div className={styles.imageOption} data-checked={canImage && draft.inline || undefined}>
-                  <Checkbox name="imageInline" checked={canImage && draft.inline} description="Chèn vào các phần khác nhau trong bài"
+              <div className={styles.imageOptions}>
+                <div className={styles.imageOption}>
+                  <Checkbox name="imageCover" checked={canImage && draft.cover} description="1 ảnh ở đầu bài viết"
+                    onChange={e => patch({ cover: e.target.checked })}>Ảnh đại diện</Checkbox>
+                  <ImagePlacement />
+                </div>
+                <div className={styles.imageOption}>
+                  <Checkbox name="imageInline" checked={canImage && draft.inline}
+                    description={canImage && draft.inline ? `${inlineCount} ảnh giữa các đoạn` : 'Chèn giữa các đoạn'}
                     onChange={e => patch({ inline: e.target.checked })}>Ảnh trong nội dung</Checkbox>
-                  {canImage && draft.inline && <div className={styles.count}>
-                    <span id="inline-count">Số ảnh</span>
-                    <TextInput name="inlineImages" inputMode="numeric" aria-labelledby="inline-count" value={draft.inlineCount}
-                      onChange={e => patch({ inlineCount: e.target.value.replace(/\D/g, '').slice(0, 1) })}
-                      onBlur={() => patch({ inlineCount: String(inlineCount) })}
-                      icon={<Button variant="ghost" aria-label="Bớt một ảnh" icon={<Minus />} disabled={inlineCount <= 1}
-                        onClick={() => patch({ inlineCount: String(inlineCount - 1) })} />}
-                      suffix={<Button variant="ghost" aria-label="Thêm một ảnh" icon={<Plus16 />} disabled={inlineCount >= maxInline}
-                        onClick={() => patch({ inlineCount: String(inlineCount + 1) })} />} />
-                    <small>Tối thiểu 1, tối đa {maxInline}</small>
+                  {canImage && draft.inline && <div className={styles.count} role="radiogroup" aria-label="Số ảnh trong nội dung">
+                    {Array.from({ length: maxInline }, (_, index) => index + 1).map(count =>
+                      <label key={count}>
+                        <input type="radio" className="visually-hidden" name="inlineImages" value={count}
+                          checked={inlineCount === count} onChange={e => patch({ inlineCount: e.target.value })} />
+                        <span>{count}</span>
+                      </label>)}
                   </div>}
+                  <ImagePlacement inline />
                 </div>
               </div>
             </fieldset>}

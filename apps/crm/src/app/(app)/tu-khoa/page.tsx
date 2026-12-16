@@ -42,7 +42,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
   const hasCustomer = sites.length > 0 || Boolean(await db.selectFrom('customers').select('id').executeTakeFirst())
   return <>
     <PageTopbar title="Từ khóa" />
-    <PageHeader title="Từ khóa" description="Tìm từ khóa và chủ đề đáng viết cho website của khách, rồi viết bài ngay từ kết quả."
+    <PageHeader title="Từ khóa" scene="writing" description="Tìm từ khóa và chủ đề đáng viết cho website của khách, rồi viết bài ngay từ kết quả."
       actions={<>
         {row && <ButtonLink className={styles.jump} size={32} href="#phan-tich">Phân tích mới</ButtonLink>}
         <ButtonLink variant="secondary" size={32} href="/cai-dat/tu-khoa">Cài đặt từ khóa</ButtonLink>

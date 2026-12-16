@@ -1,24 +1,21 @@
 import { join } from 'node:path'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 
 // Mô phỏng website và CRM trong trình duyệt, không cần cơ sở dữ liệu hay API.
-it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')('tải lại model, chọn bằng bàn phím và xác nhận trước khi ghi đè bài một ngôn ngữ', async () => {
+async function widgetPage() {
   const bundle = await build({
     entryPoints: [join(import.meta.dirname, '../src/ai-writer.ts')], bundle: true, format: 'iife',
     target: 'es2022', platform: 'browser', loader: { '.css': 'text' }, write: false,
   })
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
-  try {
-    const page = await browser.newPage({ offline: true, viewport: { width: 568, height: 320 } })
-    page.setDefaultTimeout(5_000)
-    const models = Array.from({ length: 20 }, (_, index) => ({ model: String(index), display_name: `Model ${index}` }))
-    let loads = 0
-    let writes = 0
-    await page.route('**/*', route => {
-      const path = new URL(route.request().url()).pathname
-      if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta charset="utf-8">
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ offline: true, viewport: { width: 568, height: 320 } })
+  page.setDefaultTimeout(5_000)
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><meta charset="utf-8">
         <div id="widget"></div><form id="post"><input id="title" value="Bài cũ"><textarea id="content"></textarea></form>
         <script>
           const content = document.querySelector('#content')
@@ -28,7 +25,51 @@ it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')('tải lại model, chọn bằ
             fields: { Title: '#title', Content: '#content' }, defaults: { model: '19' } }
         </script>
         <script src="/ai-writer.js"></script>` })
-      if (path === '/ai-writer.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0]!.text })
+    if (path === '/ai-writer.js') return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0]!.text })
+    return route.abort()
+  })
+  return page
+}
+
+it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')('hoạt ảnh chạy theo bước viết và dừng khi bật giảm chuyển động', async () => {
+  const page = await widgetPage()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  let stage = 'outline'
+  await page.route('**/v1/widget/models', route => route.fulfill({ json: {
+    crm_mode: 'single', service: { data: [{ model: '19', display_name: 'Model 19' }] },
+  } }))
+  await page.route(/\/v1\/widget\/previews(\/demo)?$/, route => route.fulfill({ json: {
+    job_id: 'demo', status: 'writing', writing_stage: stage,
+  } }))
+  await page.goto('https://widget.test/')
+  await page.locator('.launch').click()
+  await page.locator('input[name=keyword]').fill('Nội dung')
+  await page.locator('.submit').click()
+
+  // Hiệu ứng hiện cảnh chỉ chạy một lần, các nét trong cảnh phải tiếp tục chuyển động.
+  const moving = (step: string) => page.locator(`.stage-illustration [data-scene="${step}"].current`).evaluate(group => {
+    for (const animation of group.getAnimations({ subtree: true })) {
+      if (animation.effect?.target !== group && animation.effect?.getTiming().iterations === Infinity && animation.playState === 'running') return true
+    }
+    return false
+  })
+  expect(await moving('outline')).toBe(true)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await moving('outline')).toBe(false)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  stage = 'draft'
+  expect(await moving('draft')).toBe(true)
+  expect(await page.locator('[data-scene="outline"]').isVisible()).toBe(false)
+})
+
+it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')(
+  'tải lại model, chọn bằng bàn phím và xác nhận trước khi ghi đè bài một ngôn ngữ', async () => {
+    const page = await widgetPage()
+    const models = Array.from({ length: 20 }, (_, index) => ({ model: String(index), display_name: `Model ${index}` }))
+    let loads = 0
+    let writes = 0
+    await page.route('**/v1/widget/**', route => {
+      const path = new URL(route.request().url()).pathname
       if (path === '/v1/widget/models') return ++loads === 1 ? route.abort()
         : route.fulfill({ json: { crm_mode: 'single', service: { data: models } } })
       if (path === '/v1/widget/previews') {
@@ -84,7 +125,5 @@ it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')('tải lại model, chọn bằ
     await accept.click()
     await page.locator('.toast').waitFor()
     expect(await page.locator('#title').inputValue()).toBe('Bài mới')
-  } finally {
-    await browser.close()
-  }
-})
+  },
+)

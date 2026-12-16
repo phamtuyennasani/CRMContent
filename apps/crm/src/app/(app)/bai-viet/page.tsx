@@ -27,7 +27,7 @@ export default async function ArticlesPage({ searchParams }: { searchParams: Pro
   return <>
     <PageTopbar title="Bài viết" />
     <LiveUpdates active={articles.some(activeJob)} />
-    <PageHeader title="Bài viết" description={description} actions={
+    <PageHeader title="Bài viết" scene="writing" description={description} actions={
       <Tabs label="Cách hiển thị" current={link({ group: grouped ? '1' : '' })} items={[
         { label: 'Từng lần viết', href: link({ group: '' }) }, { label: 'Nhóm theo bài gốc', href: link({ group: '1' }) },
       ]} />

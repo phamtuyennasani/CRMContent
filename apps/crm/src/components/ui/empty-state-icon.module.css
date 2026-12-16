@@ -1,0 +1,24 @@
+.icon { position: relative; }
+.breeze {
+  position: absolute;
+  width: min(156px, 46vw);
+  pointer-events: none;
+}
+.breeze path { opacity: .75; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .breeze g:first-child { animation: drift 8s ease-in-out infinite alternate; }
+  .breeze g:last-child path { animation: glint 6s ease-in-out infinite alternate; }
+  .breeze g:last-child path:last-child { animation-delay: -5s; }
+  @keyframes drift {
+    from { transform: translateX(-3px); }
+    to { transform: translateX(3px); }
+  }
+  @keyframes glint {
+    from { opacity: .36; transform: translateY(3px); }
+    to { opacity: .85; transform: translateY(-3px); }
+  }
+}
+@media print, (forced-colors: active) {
+  .breeze { display: none; }
+}

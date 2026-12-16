@@ -101,7 +101,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       <ButtonLink href="/bai-viet/moi" icon={<Plus />}>Viết bài</ButtonLink>
     </>} />
     <LiveUpdates active={live + active.queued + active.pending > 0} />
-    <PageHeader title="Tổng quan xuất bản"
+    <PageHeader title="Tổng quan xuất bản" scene="lake"
       description={<>{fullDay(vietnamDay(now))} · <a href="#can-xu-ly" className={count ? styles.red : ''}>{number(count)} việc cần xử lý</a>{live > 0 && ` · ${number(live)} bài đang chạy`}</>} />
     <div className={styles.filters}>
       <Tabs label="Khoảng ngày" items={tabs} current={tabs.find((_, i) => ['today', '', 'month', 'custom'][i] === period)?.href ?? tabs[1]!.href} />

@@ -1,3 +1,5 @@
+@import '../../../../widget/src/writing-visual.css';
+
 .dialog {
   width: 560px;
   padding: 24px;
@@ -152,7 +154,16 @@
 
 @keyframes enter { from { opacity: 0; transform: translateY(4px); } }
 @keyframes spin { to { transform: rotate(360deg); } }
+@keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(190%); } }
 @media (prefers-reduced-motion: no-preference) {
+  .bar [data-state='running']::after {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 55%;
+    background: linear-gradient(90deg, transparent, #ffffff99, transparent);
+    animation: shimmer 1.6s ease-in-out infinite;
+  }
   .steps [data-state='running'] .number svg { animation: spin 1s linear infinite; }
   .scene :global(.current) { animation: enter .2s cubic-bezier(.22, 1, .36, 1); }
 }

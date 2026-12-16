@@ -18,6 +18,7 @@ import { WIDGET_REQUEST_BODY_LIMIT } from './shared/widget-limits.ts';
 import { searchableSelect } from './searchable-select.ts';
 import { articleFocusKeyword } from '../../../packages/core/src/writing/article-keyword.ts';
 import styles from './styles.css';
+import writingMotion from './writing-visual.css';
 import { languageConfig, languageTag, type LanguageConfig } from './shared/language-config.ts';
 
 // Địa chỉ CRM lấy từ src của script: website chỉ cần gắn script và khai báo AIConfig.
@@ -547,7 +548,7 @@ function mount(config: Config) {
   slot.append(host);
   const root = host.attachShadow({ mode: 'open' });
   const css = document.createElement('style');
-  css.textContent = styles;
+  css.textContent = styles + writingMotion;
   root.append(css);
   const ui = document.createElement('template');
   ui.innerHTML = view

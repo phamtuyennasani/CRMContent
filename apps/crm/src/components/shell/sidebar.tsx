@@ -9,6 +9,7 @@ import { logoutAction } from '@/app/login/actions'
 import { Nav } from '@/app/(app)/nav'
 import { ChevronDown16, Logo } from '@/components/icons'
 import { Avatar } from '@/components/ui'
+import { SidebarArt } from './sidebar-art'
 import styles from './shell.module.css'
 
 function useSidebarData(initial: ShellData) {
@@ -151,6 +152,7 @@ export function Sidebar({ initial, groups, home, name, role }: SidebarProps) {
   const live = data.status?.live && !stale && (pathname === home || pathname === routes.articles)
   return (
     <aside ref={sidebar} className={styles.sidebar} data-live={live}>
+      <SidebarArt />
       <Link className={styles.brand} href={home}><Brand>{data.workspace}</Brand></Link>
       <button className={styles.toggle} type="button" ref={toggle} aria-expanded={expanded} aria-controls="sidebar-links"
         aria-label={expanded ? 'Đóng menu chính' : 'Mở menu chính'} onClick={() => setExpanded(!expanded)}>
