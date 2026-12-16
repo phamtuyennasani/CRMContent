@@ -215,23 +215,54 @@ export function lengthTier(words: number, maxLength: number | null): number {
 }
 
 export const outlineTokenLimit = 2_048
-/** Dàn ý có tạo ảnh: thêm chỗ cho 3 prompt ảnh. */
-export const outlineImageTokenLimit = 3_072
+/** Dàn ý có tạo ảnh: thêm chỗ cho từng prompt ảnh (3 ảnh như mặc định cũ là 3.072). */
+export const outlineImageTokenLimit = (images = imagesPerArticle) => outlineTokenLimit + Math.ceil(Math.max(1, images) * 1024 / 3)
 export const outputTokenLimit = (words: number) => Math.max(1_024, Math.min(32_768, words * 6 + 1_024))
 /** Số lượt sửa SEO tối đa được tính trước. */
 export const seoPasses = 2
-/** Số ảnh mỗi bài: 1 ảnh đại diện và 2 ảnh trong bài. */
+/** Số ảnh mặc định mỗi bài: 1 ảnh đại diện và 2 ảnh trong bài. */
 export const imagesPerArticle = 3
+/** Số ảnh trong bài tối đa. */
+export const maxInlineImages = 5
+
+/** Ảnh của một bài: có ảnh đại diện hay không và số ảnh trong bài. Tổng tối thiểu 1 ảnh. */
+export interface ImageOptions { cover: boolean, inline: number }
+export const defaultImageOptions: ImageOptions = { cover: true, inline: 2 }
+export const imageCount = (options: ImageOptions) => (options.cover ? 1 : 0) + options.inline
 
 /**
  * Số Credit giữ trước cho một bài: trần chi phí của dàn ý, bài viết và 2 lượt sửa,
- * cộng 3 ảnh nếu có tạo ảnh. Viết xong trừ theo chi phí thật và hoàn phần dư.
+ * cộng số ảnh sẽ tạo (mặc định 3) nếu có tạo ảnh. Viết xong trừ theo chi phí thật và hoàn phần dư.
  */
 export async function creditHold(db: Database | Tx, input: {
   creditValueVnd: number, maxLength: number | null, words: number, textModel: string, imageModel?: string | null, at?: Date,
+  /** Số ảnh sẽ tạo khi có model ảnh; mặc định 3. */
+  images?: number,
 }): Promise<CreditHold> {
   const prices = await creditPrices(db, input.textModel, input.imageModel ?? null, input.at ?? new Date())
-  return { amount: fromCents(holdCredits(prices, input.creditValueVnd, lengthTier(input.words, input.maxLength)) * 100), usdToVnd: prices.text.usdToVnd }
+  const credits = holdCredits(prices, input.creditValueVnd, lengthTier(input.words, input.maxLength), input.images ?? imagesPerArticle)
+  return { amount: fromCents(credits * 100), usdToVnd: prices.text.usdToVnd }
+}
+
+/** Mức giữ theo từng số ảnh 1..max (phần tử i là i + 1 ảnh), chỉ đọc giá một lần. */
+export async function creditHoldsByImages(db: Database | Tx, input: {
+  creditValueVnd: number, maxLength: number | null, words: number, textModel: string, imageModel: string, at?: Date,
+}, max = maxInlineImages + 1): Promise<number[]> {
+  const prices = await creditPrices(db, input.textModel, input.imageModel, input.at ?? new Date())
+  const words = lengthTier(input.words, input.maxLength)
+  return Array.from({ length: max }, (_, i) => holdCredits(prices, input.creditValueVnd, words, i + 1))
+}
+
+/** Credit giữ trước cho một lần tạo lại ảnh: giá đúng 1 ảnh của model, làm tròn lên. */
+export async function imageCreditHold(db: Database | Tx, input: { creditValueVnd: number, imageModel: string, at?: Date }): Promise<CreditHold> {
+  const price = await currentPrice(db as Database, input.imageModel, input.at ?? new Date())
+  if (!price || price.mode !== 'image') {
+    throw new UserError('not_allowed', `Model ảnh "${input.imageModel}" chưa có giá nên không tạo lại ảnh được với gói Credit.`, 'credit_price_unavailable')
+  }
+  const vnd = parseDecimal(priceCost(price, { images: 1 }).vndExact, 12, 20)!
+  const value = BigInt(input.creditValueVnd) * 10n ** 12n
+  const credits = (vnd + value - 1n) / value
+  return { amount: fromCents(Number(credits > 0n ? credits : 1n) * 100), usdToVnd: price.usdToVnd }
 }
 
 interface CreditPrices { text: PriceVersion, image: PriceVersion | null }
@@ -252,10 +283,10 @@ async function creditPrices(db: Database | Tx, textModel: string, imageModel: st
 }
 
 /** Số Credit nguyên giữ trước cho một bài ở bậc độ dài đã làm tròn. */
-function holdCredits(prices: CreditPrices, creditValueVnd: number, words: number): number {
+function holdCredits(prices: CreditPrices, creditValueVnd: number, words: number, images = imagesPerArticle): number {
   const output = outputTokenLimit(words)
   const prompt = 20 * 1024
-  const outline = prices.image ? outlineImageTokenLimit : outlineTokenLimit
+  const outline = prices.image ? outlineImageTokenLimit(images) : outlineTokenLimit
   const calls = [
     { input: prompt, output: outline },
     { input: prompt + 4 * outline, output },
@@ -263,7 +294,7 @@ function holdCredits(prices: CreditPrices, creditValueVnd: number, words: number
   ]
   let vnd = 0n
   for (const usage of calls) vnd += parseDecimal(priceCost(prices.text, usage).vndExact, 12, 20)!
-  if (prices.image) vnd += parseDecimal(priceCost(prices.image, { images: imagesPerArticle }).vndExact, 12, 20)!
+  if (prices.image) vnd += parseDecimal(priceCost(prices.image, { images }).vndExact, 12, 20)!
   const value = BigInt(creditValueVnd) * 10n ** 12n
   const credits = (vnd + value - 1n) / value
   return Number(credits > 0n ? credits : 1n)

@@ -6,7 +6,7 @@ import { exchangeRate } from '../src/ai/pricing.ts'
 import { confirmPassword, login, readSession, type PasswordConfirmed } from '../src/auth.ts'
 import { deliverySettings } from '../src/deliveries/deliveries.ts'
 import { MailError, type Mailer, type SmtpConfig } from '../src/mail.ts'
-import { defaultOperations, parseRuntime, readRuntimeSettings, runtimeSettings, saveOperations, type OperationsInput } from '../src/settings/runtime.ts'
+import { defaultOperations, parseRuntime, readRuntimeSettings, researchKeys, runtimeSettings, saveOperations, saveRetention, type OperationsInput } from '../src/settings/runtime.ts'
 import { clearSmtpSettings, loadSmtp, readSmtpSettings, saveSmtpSettings, smtpConfigured, testSmtpSettings, type SmtpInput } from '../src/settings/smtp.ts'
 import { applyMode } from '../src/system.ts'
 
@@ -71,6 +71,38 @@ describeDb('cài đặt', () => {
     expect((await runtimeSettings(db)).usdToVnd).toBe('25500.5')
     await saveOperations(db, 'company', confirmed, operations({ usdToVnd: '' }, 2))
     expect(await exchangeRate(db)).toBeNull()
+  })
+
+  it('công cụ tìm kiếm: lưu key đã mã hóa, để trống thì giữ, xóa từng key, không mất khi lưu tab khác', async () => {
+    expect((await readRuntimeSettings(db, 'single')).researchKeys).toEqual({ tavily: false, brave: false })
+    expect((await runtimeSettings(db)).researchProvider).toBe('tavily')
+    await expect(saveOperations(db, 'single', confirmed, { ...operations({ researchProvider: 'google' }) }, encryptionKey))
+      .rejects.toThrow('Chọn công cụ tìm kiếm.')
+    await expect(saveOperations(db, 'single', confirmed, { ...operations(), researchKeys: { tavily: 'co khoang trang' } }, encryptionKey))
+      .rejects.toThrow(/API key Tavily không hợp lệ/)
+
+    let view = await saveOperations(db, 'single', confirmed,
+      { ...operations({ researchProvider: 'brave' }), researchKeys: { tavily: 'tvly-khoa-tavily', brave: 'khoa-brave-123' } }, encryptionKey)
+    expect(view.researchKeys).toEqual({ tavily: true, brave: true })
+    expect(view.operations.researchProvider).toBe('brave')
+    const row = await db.selectFrom('settings').select(['settings', 'secret_encrypted']).where('section', '=', 'runtime').executeTakeFirstOrThrow()
+    expect(JSON.stringify(row)).not.toContain('tvly-khoa-tavily')
+    expect(await researchKeys(db, encryptionKey)).toEqual({ tavily: 'tvly-khoa-tavily', brave: 'khoa-brave-123' })
+
+    // Lưu lại không gửi key: giữ nguyên. Lưu tab Lưu trữ dữ liệu cũng không làm mất key.
+    view = await saveOperations(db, 'single', confirmed, { ...operations({ researchProvider: 'brave' }, 1) }, encryptionKey)
+    await saveRetention(db, 'single', confirmed, { revision: 2, values: { articleRetentionDays: 0, deliveryRetentionDays: 0, cleanupIntervalMinutes: 60 } })
+    expect((await readRuntimeSettings(db, 'single')).researchKeys).toEqual({ tavily: true, brave: true })
+
+    // Xóa key Tavily, đổi key Brave.
+    view = await saveOperations(db, 'single', confirmed,
+      { ...operations({ researchProvider: 'brave' }, 3), researchKeys: { brave: 'khoa-brave-moi', clear: ['tavily'] } }, encryptionKey)
+    expect(view.researchKeys).toEqual({ tavily: false, brave: true })
+    expect(await researchKeys(db, encryptionKey)).toEqual({ brave: 'khoa-brave-moi' })
+    // Sai khóa mã hóa (ví dụ đổi ENCRYPTION_KEY): coi như chưa có key, không làm hỏng bước viết.
+    expect(await researchKeys(db, Buffer.alloc(32, 9))).toEqual({})
+    view = await saveOperations(db, 'single', confirmed, { ...operations({}, 4), researchKeys: { clear: ['brave'] } }, encryptionKey)
+    expect(view.researchKeys).toEqual({ tavily: false, brave: false })
   })
 
   it('chế độ single không có tỷ giá; chỉ quản trị được lưu', async () => {

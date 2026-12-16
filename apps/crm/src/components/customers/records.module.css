@@ -16,7 +16,7 @@
 .table td { vertical-align: middle; overflow-wrap: anywhere; }
 .table small { display: block; color: var(--ink-3); font: var(--type-caption); }
 .table td a:not(:global(.btn)) { font: var(--type-label-bold); text-decoration: none; color: var(--ink); }
-.table td a:not(:global(.btn)):hover { color: var(--accent); text-decoration: underline; }
+.table td a:not(:global(.btn)):hover { color: var(--accent); }
 .table :global(.badge), .header :global(.badge) { padding: 3px 9px 3px 7px; gap: 3px; }
 .compact :global(.topbar) { min-height: 50px; }
 .header { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 18px; }

@@ -3,16 +3,29 @@
 import { createHmac } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import {
-  ApiError, AuthError, createJob, previewConnection, ProviderError, sealOwnConnection, UserError, writingFields,
+  ApiError, AuthError, createJob, maxInlineImages, previewConnection, ProviderError, sealOwnConnection, UserError, writingFields,
   type CreateOptions,
 } from '@crm/core'
 import { articleContext, writerOptions } from '@/server/articles'
 import { aiContext } from '@/server/ai'
+import { readProgress } from '@/server/progress'
+import { readWritingLive } from '@/server/writing'
 import { isDay } from '@/components/articles/format'
 
 function message(error: unknown) {
   if (error instanceof UserError || error instanceof AuthError || error instanceof ProviderError || error instanceof ApiError) return error.message
   throw error
+}
+
+/** Ảnh đại diện và ảnh trong bài; có ảnh trong bài thì tối thiểu 1 ảnh. */
+function imageChoice(form: FormData) {
+  const cover = form.has('imageCover')
+  const inline = form.has('imageInline')
+  const count = inline ? Number(form.get('inlineImages')) : 0
+  if (inline && !(Number.isInteger(count) && count >= 1 && count <= maxInlineImages)) {
+    throw new UserError('invalid_input', `Số ảnh trong bài từ 1 đến ${maxInlineImages}.`)
+  }
+  return cover || inline ? { generateImages: true, images: { cover, inline: count } } : { generateImages: false }
 }
 
 function schedule(value: string) {
@@ -32,6 +45,18 @@ export async function getQuote(customer: string, when: string, length: number, m
   } catch (error) { return { error: message(error) } }
 }
 
+/** Modal tạo bài hỏi lại tiến độ mỗi vài giây. */
+export async function getProgress(id: string) {
+  if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) throw new UserError('invalid_input', 'Mã bài không hợp lệ.')
+  return readProgress(await articleContext(), id)
+}
+
+/** Trang chi tiết bài chưa xong hỏi lại mỗi vài giây. */
+export async function getWritingLive(id: string) {
+  if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) throw new UserError('invalid_input', 'Mã bài không hợp lệ.')
+  return readWritingLive(await articleContext(), id)
+}
+
 export async function checkKey(baseUrl: string, apiKey: string) {
   const { env, session } = await articleContext()
   try {
@@ -40,7 +65,7 @@ export async function checkKey(baseUrl: string, apiKey: string) {
   } catch (error) { return { error: message(error) } }
 }
 
-export async function submitArticle(form: FormData) {
+export async function submitArticle(form: FormData): Promise<{ id?: string, error?: string, reused?: boolean }> {
   const { db, actor, env, companyAdmin } = await articleContext()
   const field = (key: string) => String(form.get(key) ?? '')
   try {
@@ -76,7 +101,7 @@ export async function submitArticle(form: FormData) {
     const input = {
       ...content, siteId, clientRequestId: field('request'), autoDeliver: form.has('auto'), scheduleAt: schedule(field('when')),
       key: source === 'service' ? { source: 'service' as const, model } : { source: 'own' as const, connectionId: model },
-      generateImages: form.has('images'), ...(field('image') && source === 'service' ? { imageModel: field('image') } : {}),
+      ...imageChoice(form), ...(field('image') && source === 'service' ? { imageModel: field('image') } : {}),
     }
     if (field('scheduled') && !input.scheduleAt) throw new UserError('invalid_input', 'Chọn ngày giờ hẹn.')
     options.requestHash = createHmac('sha256', env.encryptionKey)
@@ -87,5 +112,9 @@ export async function submitArticle(form: FormData) {
     revalidatePath('/')
     revalidatePath('/lich')
     return { id: created.jobId }
-  } catch (error) { return { error: message(error) } }
+  } catch (error) {
+    // Mã yêu cầu đã dùng cho một bài khác (ví dụ nháp khôi phục sau khi bài trước đã tạo): form đổi mã và gửi lại.
+    const reused = error instanceof UserError && (error.details as { reason?: string } | undefined)?.reason === 'request_reused'
+    return { error: message(error), ...(reused ? { reused: true } : {}) }
+  }
 }

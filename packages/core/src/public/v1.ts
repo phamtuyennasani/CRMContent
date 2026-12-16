@@ -80,7 +80,8 @@ async function summaryOf(ctx: PublicContext, jobId: string) {
 // ---------------------------------------------------------------------------
 
 const createFields = writingFields.extend({ mode: z.enum(['scheduled', 'preview']).optional(), scheduled_at: timestampSchema.optional() }).strict()
-const patchFields = writingFields.omit({ expected_quota: true, use_research: true, article_ref: true, translation_of_job_id: true, generate_images: true, image_model: true })
+const patchFields = writingFields.omit({ expected_quota: true, use_research: true, article_ref: true, translation_of_job_id: true, generate_images: true, image_model: true,
+  image_cover: true, inline_images: true })
   .partial().extend({ use_research: z.boolean().optional(), scheduled_at: timestampSchema.optional() }).strict()
   .refine(body => Object.keys(body).length > 0, 'Cần ít nhất một trường thay đổi.')
 const rewriteFields = writingFields.pick({ instructions: true, provider: true, base_url: true, api_key: true, keyAI: true, key_mode: true, exclude_content_ids: true }).strict()
@@ -238,7 +239,7 @@ async function patchSchedule(ctx: PublicContext, request: PublicRequest, jobId: 
       providerCode = model.providerCode
       if (plan.kind === 'credits') {
         credit = await creditHold(tx, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, words: writing.length, textModel: model.code,
-          imageModel: job.generate_images ? job.image_model_code : null, at: when })
+          imageModel: job.generate_images ? job.image_model_code : null, images: (job.image_cover ? 1 : 0) + job.inline_images, at: when })
       }
       // Giữ lại hạn mức theo giờ, model và độ dài mới. Lỗi thì transaction trả về như cũ.
       await tx.deleteFrom('quota_reservations').where('job_id', '=', job.id).where('charge_key', '=', 'article').where('status', '=', 'reserved').execute()

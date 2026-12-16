@@ -9,7 +9,7 @@ import { requirePage } from './session'
 
 export type DeliveryQuery = Record<string, string | string[] | undefined>
 export type DeliveryDetail = Awaited<ReturnType<typeof getDelivery>>
-export type DeliveryRow = Pick<DeliverySummary, 'id' | 'jobId' | 'keyword' | 'siteName' | 'event' | 'status' | 'attemptCount'
+export type DeliveryRow = Pick<DeliverySummary, 'id' | 'jobId' | 'keyword' | 'siteName' | 'siteDomain' | 'event' | 'status' | 'attemptCount'
   | 'httpStatus' | 'errorMessage' | 'idPost' | 'nextAttemptAt' | 'deliveredAt'>
 
 export async function deliveryContext() {
@@ -72,7 +72,7 @@ export async function deliveryData(params: DeliveryQuery) {
     // Tìm kiếm, thời gian và phân trang theo số trang chưa có trong listDeliveries.
     if (active) query = query.where('d.status', '=', active)
     rows = await query.select([
-      'd.id', 'd.job_id as jobId', 'j.keyword', 's.name as siteName', 'd.event', 'd.status', 'd.attempt_count as attemptCount',
+      'd.id', 'd.job_id as jobId', 'j.keyword', 's.name as siteName', 's.domain as siteDomain', 'd.event', 'd.status', 'd.attempt_count as attemptCount',
       'd.http_status as httpStatus', 'd.error_message as errorMessage', 'd.next_attempt_at as nextAttemptAt', 'd.delivered_at as deliveredAt',
       sql<string | number | null>`d.id_post`.as('idPost'),
     ]).orderBy('d.created_at', 'desc').orderBy('d.id', 'desc').limit(limit).offset(offset).execute()

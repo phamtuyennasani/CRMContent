@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { customerBalance, periodsOf } from '@crm/core'
 import { canUse } from '@crm/core/mode'
 import type { Database } from '@crm/db'
+import { credit } from '@/components/articles/format'
 import { runtime } from './runtime'
 import { getSession } from './session'
 
@@ -38,7 +39,7 @@ async function customerStatus(db: Database, customerId: string, now: Date) {
   }
   const period = periodsOf(now)
   return {
-    title: `Còn ${month.remaining.toLocaleString('vi-VN')} ${unit === 'credits' ? 'Credit' : 'bài'}`,
+    title: `Còn ${credit(month.remaining, 'down')} ${unit === 'credits' ? 'Credit' : 'bài'}`,
     detail: `Tháng ${Number(period.monthStart.slice(5, 7))} · cấp lại 01/${period.nextMonthStart.slice(5, 7)}`,
   }
 }

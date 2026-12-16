@@ -1,5 +1,6 @@
 @import '../styles/tokens.css';
 @import '../styles/components.css';
+@import '../styles/motion.css';
 
 *, *::before, *::after { box-sizing: border-box; }
 
@@ -15,7 +16,7 @@ h1 { font: var(--type-page); letter-spacing: -0.28px; }
 h2 { font: var(--type-section); }
 h3 { font: var(--type-card); }
 strong, b { font-weight: 600; }
-a { color: var(--accent); }
+a { color: var(--accent); text-decoration: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; }
 button, select, summary { cursor: pointer; }

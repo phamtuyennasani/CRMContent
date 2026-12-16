@@ -42,7 +42,7 @@
 .settings :global(.card-header) h2 { font: 600 17px/22px var(--font-title); }
 .settings :global(.card-description) { color: var(--ink-2); font: 400 13px/19px var(--font-ui); }
 .settings :global(.card-description) a { text-decoration: none; font-weight: 600; }
-.settings :global(.card-description) a:hover { text-decoration: underline; }
+.settings :global(.card-description) a:hover { color: var(--accent-ink); }
 .settings :global(.card-description) a:focus-visible { outline-offset: 1px; }
 .settings :global(.control) { color: var(--ink-3); font-size: 14px; white-space: nowrap; }
 .settings :global(.control) :is(input, select) { color: var(--ink); font-size: 15px; }
@@ -118,3 +118,24 @@
   .bar button { min-height: 44px; }
   .sticky { bottom: 12px; margin: auto -4px 0; }
 }
+
+/* Lựa chọn dạng thẻ (công cụ tìm kiếm ở tab Vận hành). */
+.choices { min-width: 0; margin: 0; padding: 0; border: none; }
+.choices legend { padding: 0 0 8px; color: var(--ink-body); font: var(--type-caption-bold); }
+.choices > div { align-items: stretch; }
+.choices label {
+  min-height: 76px;
+  padding: 15px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-14);
+  background: var(--bg-card);
+  color: var(--ink-2);
+  font: 400 13px/19px var(--font-ui);
+  cursor: pointer;
+}
+.choices label:has(:checked) { border-color: var(--accent); background: var(--accent-tint); box-shadow: 0 0 0 3px #2f6b5c1f; }
+.choices label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.choices strong { display: flex; align-items: center; gap: 8px; margin-bottom: 3.5px; color: var(--ink); font: 600 15px/19px var(--font-ui); }
+.choices strong :global(.badge) { font-weight: 600; }
+.research { display: grid; gap: 18px; }
+.engineHint { margin: -4px 0 0; color: var(--ink-3); font: 400 13px/19px var(--font-ui); }

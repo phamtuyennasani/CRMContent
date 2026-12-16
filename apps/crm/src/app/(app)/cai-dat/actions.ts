@@ -27,7 +27,7 @@ export async function saveSettings(change: Change, password: string, confirmDele
         revalidatePath(routes.keywords)
         break
       case 'operations':
-        await saveOperations(db, env.mode, confirmed, change.input)
+        await saveOperations(db, env.mode, confirmed, change.input, env.encryptionKey)
         break
       case 'retention':
         await saveRetention(db, env.mode, confirmed, { ...change.input, confirmDeletion: confirmDeletion === true })

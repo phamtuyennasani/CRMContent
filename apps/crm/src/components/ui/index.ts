@@ -1,5 +1,7 @@
 export { Button, ButtonLink, Chip, type ButtonProps } from './button'
-export { Checkbox, Field, Select, Switch, Textarea, TextInput, type TextInputProps } from './fields'
+export { Checkbox, Field, Switch, Textarea, TextInput, type TextInputProps } from './fields'
+export { Select, type SelectChange, type SelectOption, type SelectProps } from './select'
+export { DatePicker, DateRangePicker } from './date-picker'
 export { PasswordInput } from './password-input'
 export { Avatar, Badge, Meter, Notice, Notice as Alert, StatusBadge, type Status } from './status'
 export { Card, EmptyState, PageHeader, StatTile, Table, type HeadingProps } from './content'

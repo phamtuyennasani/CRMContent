@@ -4,6 +4,7 @@ import { imageFileName, storedImageName } from '../media/image-name.ts'
 import { mediaUrl } from '../media/media.ts'
 import { composeInlineImages } from '../writing/compose.ts'
 import type { Outline } from '../writing/prompts.ts'
+import type { ImageOptions } from '../customers/quota.ts'
 import { createJob, type Actor, type CreatedJob, type CreateJobInput } from './create.ts'
 
 /** Xem, liệt kê, viết lại và xóa bài. */
@@ -47,7 +48,7 @@ export interface ArticleImage {
   errorMessage: string | null
 }
 
-/** Bài đúng như website nhận: Content đã chèn 2 ảnh trong bài, Image là ảnh đại diện. */
+/** Bài đúng như website nhận: Content đã chèn ảnh trong bài, Image là ảnh đại diện. */
 export interface ComposedArticle {
   Title: string
   SeoTitle: string
@@ -122,6 +123,10 @@ async function images(db: Database, jobId: string, publicUrl: string, articleSlu
   })
 }
 
+/** Ảnh có trong bài: đã tạo, hoặc đang tạo lại (ảnh cũ vẫn dùng tới khi có ảnh mới). Ảnh đã bỏ thì không. */
+export const imageInArticle = (image: Pick<ArticleImage, 'status' | 'mediaId'>) =>
+  !!image.mediaId && (image.status === 'ready' || image.status === 'queued' || image.status === 'generating')
+
 /** Ảnh đại diện nằm trong Image. Ảnh trong bài được ghép theo nội dung HTML sau biên tập. */
 export async function composeArticle(db: Database, jobId: string, publicUrl: string): Promise<{ article: ComposedArticle, images: ArticleImage[] } | null> {
   const row = await db.selectFrom('articles').selectAll().where('job_id', '=', jobId).executeTakeFirst()
@@ -129,7 +134,7 @@ export async function composeArticle(db: Database, jobId: string, publicUrl: str
   const list = await images(db, jobId, publicUrl, row.slug)
   const progress = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirst()
   const sections = (progress?.outline as { outline?: Outline } | null)?.outline?.sections ?? []
-  const ready = list.filter(image => image.status === 'ready' && image.url)
+  const ready = list.filter(image => imageInArticle(image) && image.url)
   const inline = ready.filter(image => image.slot > 0)
   const composed = composeInlineImages(row.content, inline.map(image => ({
     sectionIndex: image.sectionIndex ?? 1, purpose: sections[(image.sectionIndex ?? 1) - 1]?.purpose,
@@ -204,6 +209,8 @@ export interface RewriteInput {
   autoDeliver: boolean
   key?: CreateJobInput['key']
   generateImages?: boolean
+  /** Bỏ trống: giữ lựa chọn ảnh của bài gốc. */
+  images?: ImageOptions
   imageModel?: string
   instructions?: string | null
   scheduleAt?: Date | null
@@ -214,8 +221,8 @@ export interface RewriteInput {
  * Bài lỗi hoặc đã hủy: viết lại từ đầu với cùng yêu cầu. Bài mới nằm chung nhóm với bài gốc và giữ hạn mức riêng.
  */
 export async function rewriteJob(db: Database, actor: Actor, jobId: string, input: RewriteInput, now = new Date()): Promise<CreatedJob> {
-  let query = db.selectFrom('jobs').select(['id', 'site_id', 'group_id', 'status', 'keyword', 'tone', 'style', 'target_words', 'locale', 'key_mode', 'model_code', 'generate_images'])
-    .where('id', '=', jobId)
+  let query = db.selectFrom('jobs').select(['id', 'site_id', 'group_id', 'status', 'keyword', 'tone', 'style', 'target_words', 'locale', 'key_mode', 'model_code', 'generate_images',
+    'image_cover', 'inline_images']).where('id', '=', jobId)
   if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
   const job = await query.executeTakeFirst()
   if (!job) throw notFound('bài viết')
@@ -227,6 +234,7 @@ export async function rewriteJob(db: Database, actor: Actor, jobId: string, inpu
     scheduleAt: input.scheduleAt ?? null, autoDeliver: input.autoDeliver,
     key: input.key ?? (job.key_mode === 'own' ? { source: 'own' } : { source: 'service', model: job.model_code }),
     generateImages: input.generateImages ?? Boolean(job.generate_images), ...(input.imageModel ? { imageModel: input.imageModel } : {}),
+    ...(input.images ? { images: input.images } : job.generate_images ? { images: { cover: Boolean(job.image_cover), inline: job.inline_images } } : {}),
   }, now, { link: job.status === 'ready' ? { groupId: job.group_id, sourceJobId: job.id } : { groupId: job.group_id, retryOfJobId: job.id } })
 }
 
@@ -238,6 +246,8 @@ export async function deleteJob(db: Database, actor: Actor, jobId: string): Prom
     const job = await query.forUpdate().executeTakeFirst()
     if (!job) throw notFound('bài viết')
     if (!['ready', 'failed', 'canceled'].includes(job.status)) throw new UserError('conflict', 'Bài đang chờ hoặc đang viết. Hủy bài trước khi xóa.')
+    const drawing = await tx.selectFrom('article_images').select('id').where('job_id', '=', jobId).where('status', 'in', ['queued', 'generating']).executeTakeFirst()
+    if (drawing) throw new UserError('conflict', 'Bài còn ảnh đang tạo lại. Hủy tạo lại hoặc đợi tạo xong rồi xóa.')
     const translations = await tx.selectFrom('jobs').select('id').where('translation_of_job_id', '=', jobId).executeTakeFirst()
     if (translations) throw new UserError('in_use', 'Bài này còn bản dịch. Xóa các bản dịch trước.')
     await tx.deleteFrom('jobs').where('id', '=', jobId).execute()

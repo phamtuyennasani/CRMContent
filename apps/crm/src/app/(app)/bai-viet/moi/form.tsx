@@ -1,14 +1,15 @@
 'use client'
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { useEffect, useState, useTransition } from 'react'
+import { useCallback, useEffect, useState, useTransition } from 'react'
 import { ArrowRight, Bolt, CalendarClock, Check15, Minus, Plus16, Sparkles } from '@/components/icons'
-import { Button, Card, Checkbox, Chip, Field, Meter, Notice, PageHeader, PasswordInput, Select, Switch, Textarea, TextInput, Topbar } from '@/components/ui'
+import { Button, Card, Checkbox, Chip, DatePicker, Field, Meter, Notice, PageHeader, PasswordInput, Select, Switch, Textarea, TextInput, Topbar } from '@/components/ui'
 import { credit, date, language, number, stamp, time } from '@/components/articles/format'
+import { ProgressDialog } from '@/components/articles/progress-dialog'
 import type { Scope, WriterOptions } from '@/server/articles'
 import { checkKey, getQuote, submitArticle } from './actions'
 import styles from './form.module.css'
+import { useAppRouter } from '@/components/shell/navigation'
 
 type Props = { scope: Scope, initial: WriterOptions, siteId: string, request: string, user: string, keyword: string, locale: string, now: Date, analysis: string }
 const tones = ['Thân thiện', 'Chuyên nghiệp', 'Tư vấn', 'Thuyết phục', 'Trang trọng', 'Hài hước']
@@ -35,13 +36,13 @@ function Balance({ data, admin, at }: { data: WriterOptions, admin: boolean, at:
 }
 
 export function CreateForm({ scope, initial, siteId, request, user, keyword, locale, now, analysis }: Props) {
-  const router = useRouter()
+  const router = useAppRouter()
   const single = !initial.balance
   const initialLimit = initial.balance?.plan.kind === 'own' ? null : initial.balance?.plan.maxLength
   const defaultState = {
     site: siteId, customer: initial.customer, request, keyword, locale, scheduled: false, when: '', auto: false,
     timing: 'publish', model: initial.model, length: String(Math.min(1200, initialLimit ?? 2500)), tone: 'Thân thiện', style: 'SEO',
-    research: initial.research, images: false, image: '', instructions: '', source: 'service',
+    research: initial.research, cover: false, inline: false, inlineCount: '2', image: '', instructions: '', source: 'service',
   }
   const [draft, setDraft] = useState(defaultState)
   const [linked, setLinked] = useState(Boolean(analysis))
@@ -58,8 +59,8 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [models, setModels] = useState<string[]>([])
-  const [search, setSearch] = useState('')
   const [editingLength, setEditingLength] = useState(false)
+  const [writing, setWriting] = useState('')
   const storage = 'crm:article:' + user + ':' + siteId
   const sites = scope.sites.filter(s => s.customer_id === draft.customer)
   const site = sites.find(s => s.id === draft.site)
@@ -85,9 +86,13 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const name = service ? model?.label : source === 'saved' ? key?.model : selected
   const image = imageModels.find(m => m.code === draft.image && m.priced) ?? imageModels.find(m => m.priced)
   const canImage = service ? !!image : source === 'saved' && !!options.ownImage
-  const images = canImage && draft.images
+  const maxInline = options.maxInlineImages
+  const inlineCount = Math.min(maxInline, Math.max(1, Number(draft.inlineCount) || 1))
+  const imageTotal = (draft.cover ? 1 : 0) + (draft.inline ? inlineCount : 0)
+  const images = canImage && imageTotal > 0
   const textHold = model?.quote?.credit_holds.find(t => length <= t.through)?.amount
-  const hold = credits ? images ? image?.total : textHold : service && plan?.kind === 'articles' ? 1 : null
+  const holdFor = (m: typeof image) => m?.holds?.[Math.max(1, imageTotal) - 1]
+  const hold = credits ? images ? holdFor(image) : textHold : service && plan?.kind === 'articles' ? 1 : null
   const quoteModel = service ? model?.code ?? '' : ''
   const quoteKey = JSON.stringify([draft.customer, when, tier, quoteModel])
   const [quoted, setQuoted] = useState(JSON.stringify([initial.customer, '', 1200, initial.model]))
@@ -118,7 +123,9 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
       const content = sessionStorage.getItem(storage)
       if (content && !keyword) {
         const previous = JSON.parse(content)
-        if (scope.sites.some(s => s.id === previous.site && s.customer_id === previous.customer)) setDraft(previous)
+        // Nháp cũ chỉ có một ô "Tạo ảnh" (1 ảnh đại diện và 2 ảnh trong bài).
+        if (scope.sites.some(s => s.id === previous.site && s.customer_id === previous.customer)) setDraft({ ...defaultState, ...previous,
+          ...(typeof previous.images === 'boolean' && { cover: previous.images, inline: previous.images }) })
       }
     } catch { setSaved('') }
     setLoaded(true)
@@ -180,13 +187,43 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
     setError('')
     start(async () => {
       try {
-        const result = await submitArticle(form)
-        if (result.id) {
+        let result = await submitArticle(form)
+        // Nháp cũ còn giữ mã của bài đã tạo trước đó: lấy mã mới rồi gửi lại một lần.
+        if (result.reused) {
+          const fresh = crypto.randomUUID()
+          form.set('request', fresh)
+          setDraft(current => ({ ...current, request: fresh }))
+          result = await submitArticle(form)
+        }
+        // Bài đã tạo: đổi mã ngay, để nháp lưu lại không mang mã cũ sang lần gửi sau.
+        if (result.id) setDraft(current => ({ ...current, request: crypto.randomUUID() }))
+        if (!result.id) setError(result.error ?? offline)
+        // Viết ngay: theo dõi tiến độ trong modal, nội dung form vẫn giữ nếu cần sửa và gửi lại.
+        else if (!draft.scheduled) setWriting(result.id)
+        else {
           try { sessionStorage.removeItem(storage) } catch { /* Trình duyệt không cho lưu nháp. */ }
           router.replace('/bai-viet/' + result.id)
-        } else setError(result.error ?? offline)
+        }
       } catch { setError(offline) }
     })
+  }
+  // Mã yêu cầu mới để lần gửi sau tạo bài khác, không trả lại bài vừa dừng hoặc lỗi.
+  const edit = useCallback(() => {
+    setWriting('')
+    // Lưu cả nháp khôi phục chưa sửa gì, để mở lại trang không gửi lại mã yêu cầu cũ.
+    setTouched(true)
+    setDraft(current => ({ ...current, request: crypto.randomUUID() }))
+  }, [])
+  function background() {
+    try { sessionStorage.removeItem(storage) } catch { /* Trình duyệt không cho lưu nháp. */ }
+    router.push('/bai-viet')
+  }
+  function another() {
+    try { sessionStorage.removeItem(storage) } catch { /* Trình duyệt không cho lưu nháp. */ }
+    setWriting('')
+    setSaved('')
+    setTouched(false)
+    setDraft({ ...defaultState, site: draft.site, customer: draft.customer, keyword: '', request: crypto.randomUUID() })
   }
   const button = draft.scheduled ? 'Lên lịch' : 'Viết ngay'
   const title = (n: number, label: string) => <><span>{n}</span>{label}</>
@@ -194,7 +231,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
     ['Website', site?.domain], ['Thời điểm', when ? stamp(at) : button], ['Gửi bài', auto ? 'Tự gửi về website' : 'Giữ trong CRM'],
     ['Model viết bài', service && model?.provider ? name + ' · ' + model.provider : name],
     ...(images ? [['Model tạo ảnh', service ? image?.label + ' · ' + image?.provider : options.ownImage]] : []),
-    ['Độ dài · ảnh', `${number(length)} từ · ${images ? '3 ảnh' : 'không ảnh'}`],
+    ['Độ dài · ảnh', `${number(length)} từ · ${images ? [draft.cover && '1 ảnh đại diện', draft.inline && `${inlineCount} ảnh trong bài`].filter(Boolean).join(' + ') : 'không ảnh'}`],
   ]
   return <>
     <div className={styles.top}><Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: 'Viết bài mới' }]}
@@ -219,7 +256,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
           {draft.scheduled && <div className={styles.schedule}>
             <input type="hidden" name="scheduled" value="1" />
             <Field label="Ngày giờ hẹn (giờ Việt Nam)" required error={fields.when ?? fieldError(/giờ hẹn|hẹn giờ|ngày viết/i)}>
-              <TextInput type="datetime-local" name="when" value={draft.when} onChange={e => patch({ when: e.target.value })} />
+              <DatePicker time name="when" value={draft.when} min={new Date()} onChange={when => patch({ when })} />
             </Field>
             {auto && !scope.companyAdmin && !single && <Field label="Thời điểm viết">
               <Select name="timing" value={draft.timing} onChange={e => patch({ timing: e.target.value })}>
@@ -242,8 +279,8 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
             {scope.companyAdmin && <Field label="Khách hàng">
               <Select value={draft.customer} onChange={e => {
                 const customer = e.target.value
-                patch({ customer, site: scope.sites.find(s => s.customer_id === customer)?.id ?? '', model: '', source: 'service', images: false, auto: false })
-                setApiKey(''); setModels([]); setSearch('')
+                patch({ customer, site: scope.sites.find(s => s.customer_id === customer)?.id ?? '', model: '', source: 'service', cover: false, inline: false, auto: false })
+                setApiKey(''); setModels([])
               }}>
                 {scope.customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </Select></Field>}
@@ -254,7 +291,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
           </div>
           {!sites.length && <Link href="/website">Thêm website đầu tiên</Link>}
           {sources.length > 1 && <div className={styles.sources}>
-            {sources.map(s => <Chip key={s} selected={source === s} onClick={() => { patch({ source: s, model: '', images: false }); setSearch('') }}>{modes[s]}</Chip>)}
+            {sources.map(s => <Chip key={s} selected={source === s} onClick={() => { patch({ source: s, model: '', cover: false, inline: false }) }}>{modes[s]}</Chip>)}
           </div>}
           {!single && service && (changing ? <p role="status">Đang tính hạn mức…</p> : <Balance data={options} admin={scope.companyAdmin} at={at} />)}
           {source === 'once' && <div className={styles.credentials}>
@@ -280,18 +317,22 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
             </Notice> : keyword && <Notice>Đã điền từ khóa đề xuất. Bạn có thể chỉnh sửa trước khi viết.</Notice>}
             <Field label="Từ khóa" required error={fields.keyword ?? fieldError(/từ khóa|ngôn ngữ/i)} className={styles.keyword} hint="Viết như câu người đọc gõ tìm trên Google"
               counter={draft.keyword.length + '/500'} action={
-                <select aria-label="Ngôn ngữ bài viết" name="locale" value={draft.locale} onChange={e => patch({ locale: e.target.value })}>
+                <Select compact aria-label="Ngôn ngữ bài viết" name="locale" value={draft.locale} onChange={e => patch({ locale: e.target.value })}>
                   {[...new Set(['vi', 'en', 'ja', 'ko', 'zh', 'de', 'fr', 'es', 'th', locale])].map(code =>
                     <option key={code} value={code}>{language(code)}</option>)}
-                </select>}>
+                </Select>}>
               <TextInput name="keyword" maxLength={500} value={draft.keyword} onChange={e => patch({ keyword: e.target.value })} />
             </Field>
             <div className={styles.modelRow}>
               <div>
                 <Field label="Model AI" className={styles.model} error={fields.model ?? fieldError(/model|giá|gói/i)}>
-                  <Select name="model" required value={selected ?? ''} data-custom={!!selected} onChange={e => patch({ model: e.target.value })}>
+                  <Select name="model" required value={selected ?? ''} icon={<Sparkles />} placeholder="Chưa có model" onChange={e => patch({ model: e.target.value })}
+                    renderValue={() => <span className={styles.modelName}>
+                      <span>{name}{service && <small> · {model?.provider}</small>}{source === 'saved' && <small> · {key?.name}</small>}</span>
+                      {!!textHold && credits && <b>Giữ {credit(textHold, 'up')} Credit</b>}
+                    </span>}>
                     {!selected && <option value="">Chưa có model</option>}
-                    {service ? options.models.filter(m => m.code === selected || (m.label + ' ' + m.provider).toLowerCase().includes(search.toLowerCase())).map(m => {
+                    {service ? options.models.map(m => {
                       const amount = m.quote?.credit_holds.find(t => length <= t.through)?.amount
                       return <option key={m.code} value={m.code} disabled={credits && !m.quote}>
                         {m.label} · {m.provider}{credits && (amount ? ` · Giữ ${credit(amount, 'up')} Credit` : ' · Chưa có giá')}
@@ -300,12 +341,6 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
                       : models.map(m => <option key={m} value={m}>{m}</option>)}
                   </Select>
                 </Field>
-                <Sparkles />
-                {selected && <div className={styles.modelName} aria-hidden="true">
-                  <span>{name}{service && <small> · {model?.provider}</small>}{source === 'saved' && <small> · {key?.name}</small>}</span>
-                  {!!textHold && credits && <b>Giữ {credit(textHold, 'up')} Credit</b>}
-                </div>}
-                {service && options.models.length > 6 && <TextInput type="search" aria-label="Tìm model" placeholder="Tìm model" value={search} onChange={e => setSearch(e.target.value)} />}
               </div>
               <div className={styles.length}>
                 <Field label="Độ dài" error={fields.length ?? fieldError(/độ dài|từ mỗi bài/i)} hint={`600 – ${number(max)} từ${single || !service ? '' : ' theo gói'}`}>
@@ -324,18 +359,35 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
               {(k === 'tone' ? tones : formats).map(option =>
                 <Chip selected={draft[k] === option} key={option} onClick={() => patch({ [k]: option })}>{option}</Chip>)}
             </fieldset>)}
-            <div className={styles.pair}>
-              <Switch className={styles.option} name="research" disabled={!options.research} checked={options.research && draft.research}
-                description={options.research ? 'AI đọc nguồn mới nhất trước khi viết' : 'Đã tắt trong cài đặt vận hành.'}
-                onChange={e => patch({ research: e.target.checked })}>Dùng dữ liệu tìm kiếm web</Switch>
-              {(canImage || (service && !!imageModels.length)) && <Checkbox className={styles.option} checked={images} name="images" disabled={!canImage}
-                description={canImage ? '1 ảnh đại diện và 2 ảnh trong bài, tỷ lệ 16:9' : 'Model ảnh chưa có giá cho gói Credit.'}
-                onChange={e => patch({ images: e.target.checked })}>Tạo ảnh cho bài viết</Checkbox>}
-            </div>
+            <Switch className={styles.option} name="research" disabled={!options.research} checked={options.research && draft.research}
+              description={options.research ? 'AI đọc nguồn mới nhất trước khi viết' : 'Đã tắt trong cài đặt vận hành.'}
+              onChange={e => patch({ research: e.target.checked })}>Dùng dữ liệu tìm kiếm web</Switch>
+            {(canImage || (service && !!imageModels.length)) && <fieldset className={styles.images} disabled={!canImage}>
+              <legend>Tạo ảnh cho bài viết <span>· tỷ lệ 16:9{!canImage && ' · model ảnh chưa có giá cho gói Credit'}</span></legend>
+              <div className={styles.pair}>
+                <Checkbox className={styles.imageOption} name="imageCover" checked={canImage && draft.cover}
+                  description="1 ảnh ở đầu bài, website dùng làm ảnh đại diện" onChange={e => patch({ cover: e.target.checked })}>Ảnh đại diện</Checkbox>
+                <div className={styles.imageOption} data-checked={canImage && draft.inline || undefined}>
+                  <Checkbox name="imageInline" checked={canImage && draft.inline} description="Chèn vào các phần khác nhau trong bài"
+                    onChange={e => patch({ inline: e.target.checked })}>Ảnh trong nội dung</Checkbox>
+                  {canImage && draft.inline && <div className={styles.count}>
+                    <span id="inline-count">Số ảnh</span>
+                    <TextInput name="inlineImages" inputMode="numeric" aria-labelledby="inline-count" value={draft.inlineCount}
+                      onChange={e => patch({ inlineCount: e.target.value.replace(/\D/g, '').slice(0, 1) })}
+                      onBlur={() => patch({ inlineCount: String(inlineCount) })}
+                      icon={<Button variant="ghost" aria-label="Bớt một ảnh" icon={<Minus />} disabled={inlineCount <= 1}
+                        onClick={() => patch({ inlineCount: String(inlineCount - 1) })} />}
+                      suffix={<Button variant="ghost" aria-label="Thêm một ảnh" icon={<Plus16 />} disabled={inlineCount >= maxInline}
+                        onClick={() => patch({ inlineCount: String(inlineCount + 1) })} />} />
+                    <small>Tối thiểu 1, tối đa {maxInline}</small>
+                  </div>}
+                </div>
+              </div>
+            </fieldset>}
             {images && (service ? <Field label="Model tạo ảnh">
               <Select name="image" value={image?.code} onChange={e => patch({ image: e.target.value })}>
                 {imageModels.map(m => <option key={m.code} value={m.code} disabled={!m.priced}>
-                  {m.label} · {m.provider}{m.total && textHold ? ` · Giữ thêm ${credit(m.total - textHold, 'up')} Credit` : !m.priced && ' · Chưa có giá'}
+                  {m.label} · {m.provider}{holdFor(m) && textHold ? ` · Giữ thêm ${credit(holdFor(m)! - textHold, 'up')} Credit` : !m.priced && ' · Chưa có giá'}
                 </option>)}
               </Select></Field> : <Notice>Model tạo ảnh · {options.ownImage}</Notice>)}
             <Field label={<>Hướng dẫn thêm <span>· tùy chọn</span></>} error={fieldError(/hướng dẫn|yêu cầu bổ sung/i)} counter={number(draft.instructions.length) + '/4.000'}>
@@ -356,5 +408,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
         <p>Mất kết nối khi gửi? Giữ nguyên nội dung và bấm lại, hệ thống không tạo bài trùng.</p>
       </Card>
     </form>
+    {writing && <ProgressDialog key={writing} id={writing} onBackground={background} onClose={edit} onEdit={edit}
+      onNew={another} onRewrite={setWriting} />}
   </>
 }

@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import type { ListedModel, Purpose } from '@crm/core'
 import { routes } from '@crm/core/mode'
 import { Check16Bold, Check13, Search17 } from '@/components/icons'
@@ -12,6 +11,7 @@ import { useOperation } from './use-operation'
 import { ImageSizeField } from './image-size-field'
 import { number } from './format'
 import styles from '@/app/(app)/nha-cung-cap-api/providers.module.css'
+import { useAppRouter } from '@/components/shell/navigation'
 
 type Source = { name: string, code: string, models: ListedModel[] }
 
@@ -46,7 +46,7 @@ export function ConnectionFields({ provider }: { provider?: ProviderConnection }
 }
 
 export function NewProvider({ returnTo, purpose }: { returnTo: string, purpose: Purpose }) {
-  const router = useRouter()
+  const router = useAppRouter()
   const [source, setSource] = useState<Source>()
   const { pending, run, error } = useOperation()
   const close = () => router.replace(source ? routes.providers + '?ncc=' + encodeURIComponent(source.code) : returnTo, { scroll: false })

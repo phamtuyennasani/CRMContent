@@ -49,7 +49,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Del
                   <td><Link href={link} scroll={false}>{item.keyword}</Link></td>
                   <td>{events[item.event]}</td>
                   <td><DeliveryBadge status={item.status} /></td>
-                  <td>{item.siteName}</td>
+                  <td>{item.siteDomain}</td>
                   <td>{number(item.attemptCount)}/{number(max)}</td>
                   <td className={item.status === 'failed' && item.httpStatus ? styles.error : ''}>{item.httpStatus ?? '—'}</td>
                   <td title={item.idPost === null ? undefined : String(item.idPost)}>{item.idPost ?? '—'}</td>

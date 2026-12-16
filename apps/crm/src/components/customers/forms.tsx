@@ -4,7 +4,7 @@ import {
   createContext, useContext, useEffect, useId, useRef, useState, useTransition, type ComponentProps, type ReactNode, type SubmitEvent,
 } from 'react'
 import { Button, Dialog, Drawer, Notice, TextInput, type ButtonProps } from '@/components/ui'
-import { date, day, number, parseDay } from './format'
+import { number } from './format'
 import styles from './forms.module.css'
 
 export type Result = { error?: string, message?: string, secret?: string, models?: string[] }
@@ -139,12 +139,3 @@ export function IntegerInput({ value, suffix, ...props }: FieldInput & { value?:
     }} suffix={suffix && <span className="muted">{suffix}</span>} />
 }
 
-// Ngày nhập tay dạng dd/mm/yyyy. Form đổi sang yyyy-mm-dd trước khi gửi (xem validation.ts).
-export function DateInput({ value, ...props }: FieldInput & { value?: Date | null }) {
-  return <TextInput {...props} defaultValue={value ? date(value) : ''} inputMode="numeric" autoComplete="off" maxLength={10}
-    placeholder="dd/mm/yyyy" onBlur={event => {
-      const input = event.currentTarget
-      const iso = parseDay(input.value)
-      if (iso) input.value = day(iso)
-    }} />
-}

@@ -8,9 +8,10 @@ import { Confirm, Feedback, OverlayForm, useMutation } from '@/components/custom
 import { catalogAction, issueSecretAction, revokeAction, signingAction, widgetAction } from '@/app/(app)/website/actions'
 import styles from '@/app/(app)/website/sites.module.css'
 
-export function CopyButton({ value }: { value: string }) {
+/** Mặc định cỡ 32 cho thanh tiêu đề thẻ; trong chân hộp thoại dùng 40 để cao bằng nút chính. */
+export function CopyButton({ value, size = 32 }: { value: string, size?: 32 | 40 }) {
   const [label, setLabel] = useState('Sao chép')
-  return <Button icon={<Copy />} size={32} variant="secondary" onClick={async () => {
+  return <Button icon={<Copy />} size={size} variant="secondary" onClick={async () => {
     try {
       await navigator.clipboard.writeText(value)
       setLabel('Đã sao chép')
@@ -27,7 +28,7 @@ function IssueDialog({ id, kind, close }: { id: string, kind: 'token' | 'webhook
   const secret = result.secret
   return <Dialog open width={460} dismissible={!pending && !secret} onClose={close}
     title={token ? 'Cấp token website' : 'Cấp khóa webhook'}
-    actions={secret ? <><CopyButton value={secret} /><Button onClick={close}>Đã lưu</Button></> : <>
+    actions={secret ? <><CopyButton value={secret} size={40} /><Button onClick={close}>Đã lưu</Button></> : <>
       <Button variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
       <Button type="submit" form={form} loading={pending}>{token ? 'Cấp token' : 'Cấp khóa webhook'}</Button>
     </>}>

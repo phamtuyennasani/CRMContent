@@ -5,17 +5,18 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
-  acquireLease, assertMode, claimDelivery, claimJob, deleteExpired, duckDuckGoEndpoint, recoverExpiredDeliveries, runDelivery, type DeliveryContext,
+  acquireLease, assertMode, claimDelivery, claimImage, claimJob, recoverExpiredImages, runImage, deleteExpired, duckDuckGoEndpoint, recoverExpiredDeliveries, runDelivery, type DeliveryContext,
   recoverKeywordAnalyses, runKeywordOnce,
   ensureEncryptionContext, EnvError, loadEnvFile, parseEnv, recoverExpiredJobs, releaseLease, runJob, runScheduledRetention, runtimeSettings,
   SystemError, WriteError, type RuntimeSettings, type WriterContext,
 } from '@crm/core'
-import { createDatabase } from '@crm/db'
+import { createDatabase, sql } from '@crm/db'
 import { pendingMigrations } from '@crm/db/migrate'
 
 const cleanupEveryMs = 5 * 60_000
 const modeCheckEveryMs = 30_000
 const recoverEveryMs = 60_000
+const imageConcurrency = 2
 const settingsEveryMs = 5_000
 const retentionCheckEveryMs = 60_000
 /** Chờ bài đang viết tối đa chừng này khi dừng; bài chưa xong sẽ được worker sau viết tiếp khi hết lease. */
@@ -46,6 +47,10 @@ async function main() {
   const active = new Set<Promise<void>>()
   /** Webhook nhanh (tối đa 45 giây) nên chạy riêng, không chiếm chỗ của bài đang viết. */
   const sending = new Set<Promise<void>>()
+  /** Tạo lại từng ảnh (bài đã xong): việc ngắn, chạy riêng tối đa vài ảnh một lúc. */
+  const drawing = new Set<Promise<void>>()
+  /** Lease của việc đang chạy, để trả lại ngay khi dừng worker (deploy, khởi động lại) thay vì chờ hết hạn. */
+  const leases = { jobs: new Map<string, string>(), images: new Map<string, string>() }
   let keywordTask: Promise<void> | undefined
   const controller = new AbortController()
   const stop = (signal: string) => { log('Đang dừng worker', { signal }); controller.abort() }
@@ -81,6 +86,8 @@ async function main() {
         nextRecover = Date.now() + recoverEveryMs
         const recovered = await recoverExpiredJobs(ctx)
         if (recovered) log('Đã phục hồi bài bị treo', { recovered })
+        const images = await recoverExpiredImages(ctx)
+        if (images) log('Đã phục hồi ảnh tạo lại bị treo', { images })
         const interrupted = await recoverExpiredDeliveries(deliveryCtx)
         if (interrupted) log('Đã phục hồi lệnh gửi bị treo', { interrupted })
         if (env.mode === 'company') await recoverKeywordAnalyses(db)
@@ -99,6 +106,16 @@ async function main() {
         }, (error: unknown) => { console.error('Lỗi khi gửi webhook', claim.deliveryId, error) }).finally(() => { sending.delete(task) })
         sending.add(task)
       }
+      while (drawing.size < imageConcurrency && !controller.signal.aborted) {
+        const claim = await claimImage(ctx)
+        if (!claim) break
+        const task: Promise<void> = runImage(ctx, claim).then(outcome => {
+          log('Đã tạo lại ảnh', { jobId: claim.jobId, imageId: claim.imageId, outcome })
+        }, (error: unknown) => { console.error('Lỗi khi tạo lại ảnh', claim.imageId, error) }).finally(() => { drawing.delete(task) })
+        leases.images.set(claim.imageId, claim.leaseToken)
+        task.finally(() => leases.images.delete(claim.imageId)).catch(() => undefined)
+        drawing.add(task)
+      }
       while (active.size < settings.writerConcurrency && !controller.signal.aborted) {
         const claim = await claimJob(ctx)
         if (!claim) break
@@ -108,6 +125,8 @@ async function main() {
           log('Kết thúc lượt viết', { jobId: claim.jobId, outcome, ...(detail ? { error: detail } : {}) })
           if (error && !(error instanceof WriteError) && !(error instanceof Error && error.name === 'ProviderError')) console.error(error)
         }, (error: unknown) => { console.error('Lỗi khi viết bài', claim.jobId, error) }).finally(() => { active.delete(task) })
+        leases.jobs.set(claim.jobId, claim.leaseToken)
+        task.finally(() => leases.jobs.delete(claim.jobId)).catch(() => undefined)
         active.add(task)
       }
       const now = new Date()
@@ -137,10 +156,27 @@ async function main() {
       }
       await sleep(settings.queuePollSeconds * 1000, undefined, { signal: controller.signal }).catch(() => undefined)
     }
-    if (active.size || sending.size || keywordTask) {
+    if (active.size || sending.size || drawing.size || keywordTask) {
       log('Đợi việc đang chạy', { writing: active.size, sending: sending.size, keywords: Boolean(keywordTask) })
-      await Promise.race([Promise.allSettled([...active, ...sending, keywordTask]), sleep(shutdownWaitMs)])
+      await Promise.race([Promise.allSettled([...active, ...sending, ...drawing, keywordTask]), sleep(shutdownWaitMs)])
     }
+    // Việc chưa xong: cho lease hết hạn ngay để worker mới nhận lại và viết tiếp từ bước đã lưu.
+    const expired = new Date(Date.now() - 1000)
+    for (const [id, token] of leases.jobs) {
+      await db.updateTable('jobs').set({ lease_expires_at: expired }).where('id', '=', id).where('lease_token', '=', token).where('status', '=', 'writing').execute()
+    }
+    // Ảnh đang tạo lại: đưa về hàng đợi (vẫn giữ ảnh cũ và khoản Credit đã giữ), lần gọi dở chờ đối soát chi phí.
+    for (const [id, token] of leases.images) {
+      const image = await db.selectFrom('article_images').select('job_id').where('id', '=', id).executeTakeFirst()
+      if (image) {
+        await db.updateTable('ai_calls').set({ status: 'abandoned', finished_at: new Date(), error_code: 'worker_stopped',
+          cost_source: sql<'pending' | null>`IF(key_mode = 'service', 'pending', NULL)` })
+          .where('job_id', '=', image.job_id).where('lease_token', '=', token).where('status', '=', 'running').execute()
+      }
+      await db.updateTable('article_images').set({ status: 'queued', lease_token: null, lease_expires_at: null, available_at: new Date() })
+        .where('id', '=', id).where('lease_token', '=', token).where('status', '=', 'generating').execute()
+    }
+    if (leases.jobs.size || leases.images.size) log('Trả lại việc chưa xong cho worker sau', { jobs: leases.jobs.size, images: leases.images.size })
     await db.deleteFrom('worker_heartbeats').where('id', '=', workerId).execute()
   } finally {
     await db.destroy()
@@ -148,8 +184,11 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
+main().then(() => {
+  // Lần gọi AI còn treo giữ tiến trình sống: thoát hẳn để systemd không phải SIGKILL.
+  process.exit(process.exitCode ?? 0)
+}, (error: unknown) => {
   const known = error instanceof EnvError || error instanceof SystemError
   console.error(known ? (error as Error).message : error)
-  process.exitCode = 1
+  process.exit(1)
 })

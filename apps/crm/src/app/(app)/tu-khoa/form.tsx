@@ -1,13 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { useRef, useState, useTransition, type FormEvent } from 'react'
 import type { KeywordInput, KeywordKind, KeywordSettings } from '@crm/core'
 import { number } from '@/components/articles/format'
 import { Button, ButtonLink, Checkbox, Field, Notice, Select, Switch, Textarea, TextInput } from '@/components/ui'
 import { analyze } from './actions'
 import styles from './keywords.module.css'
+import { useAppRouter } from '@/components/shell/navigation'
 
 type Props = {
   sites: { id: string, domain: string, customer_id: string, customer: string }[]
@@ -21,7 +21,7 @@ type Props = {
 }
 
 export function AnalysisForm({ sites, hasCustomer, models, markets, languages, kinds, settings, selected }: Props) {
-  const router = useRouter()
+  const router = useAppRouter()
   const [pending, start] = useTransition()
   const [customer, setCustomer] = useState('')
   const [seed, setSeed] = useState('')

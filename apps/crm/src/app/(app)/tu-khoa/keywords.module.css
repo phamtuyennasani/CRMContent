@@ -15,11 +15,12 @@
   a.jump { display: none; }
 }
 .link { color: var(--accent); font: var(--type-caption-bold); }
-.history { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 0; font: var(--type-label); }
+.history { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 0; color: inherit; font: var(--type-label); text-decoration: none; }
 .history + .history { border-top: 1px solid var(--line-subtle); }
 .history > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .history small { display: block; margin-top: 3px; color: var(--ink-3); font: var(--type-small); }
-.history:hover strong, .history[aria-current] strong { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.history:hover strong { color: var(--accent); }
+.history[aria-current] strong { color: var(--accent); }
 .output { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .layout .summary, .layout .progress {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 14px 16px; font: var(--type-secondary);

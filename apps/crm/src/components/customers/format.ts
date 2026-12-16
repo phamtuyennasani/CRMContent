@@ -9,6 +9,9 @@ export function number(value: number | string) {
   const tiny = amount !== 0 && Math.round(amount * 10) === 0
   return amount.toLocaleString('vi-VN', { maximumFractionDigits: tiny ? 2 : 1 })
 }
+// Số dư hiển thị lớn (thẻ hạn mức, danh sách): như số dư ở menu và form viết bài, từ 10 trở lên chỉ hiện số nguyên.
+// Còn lại làm tròn xuống, đã dùng/đang giữ làm tròn lên để không báo thừa hạn mức. Sổ hạn mức vẫn giữ 1 chữ số thập phân.
+export { credit as balance } from '@/components/articles/format'
 // Số tiền đồng làm tròn về số nguyên.
 export const vnd = (value: number | string) => `${Math.round(Number(value)).toLocaleString('vi-VN')} ₫`
 // Chi phí USD của từng lần gọi AI thường rất nhỏ, giữ tối đa 6 chữ số thập phân.

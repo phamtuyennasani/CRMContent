@@ -35,13 +35,46 @@ test('3 ảnh: sửa sectionIndex sai hoặc trùng, thiếu prompt thì dùng p
 
 test('chỉ yêu cầu ảnh chụp theo chủ đề và từng phần khi bật tạo ảnh', () => {
   const task = outlineTask(input)
-  expect(task.system).toContain(outlineImagePrompt)
+  expect(task.system).toContain(outlineImagePrompt())
   expect(task.system).toContain('heading và purpose')
   expect(task.system).toContain('ảnh chụp đời thực')
   expect(task.system).toContain('Bố cục ngang 16:9')
   expect(task.system).toContain('Chỉ đưa người vào khi cần')
+  expect(task.system).toContain('đúng nơi nội dung nói tới')
+  expect(task.system).toContain('Không đổi bối cảnh về Việt Nam')
+  expect(task.system).toContain('không để lộ thông tin cá nhân')
+  expect(task.system).toContain('nhiều nhất một ảnh thấy rõ mặt')
+  // Một ảnh thì không nhắc so sánh giữa các ảnh.
+  expect(outlineImagePrompt({ cover: true, inline: 0 })).not.toMatch(/giữa các ảnh|Trong cả bài/)
   expect(task.system).toContain('"caption"')
-  expect(outlineTask({ ...input, generateImages: false }).system).not.toContain(outlineImagePrompt)
+  expect(outlineTask({ ...input, generateImages: false }).system).not.toContain(outlineImagePrompt())
+})
+
+test('chọn ảnh: chỉ ảnh đại diện, chỉ ảnh trong bài hoặc nhiều ảnh trong bài', () => {
+  const outline = normalizeOutline({ title: 'Học đàn', sections: ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map(heading => ({ heading })) }, input)
+  expect(normalizeImagePlans({}, outline, { cover: true, inline: 0 }).map(plan => plan.slot)).toEqual([0])
+  const inlineOnly = normalizeImagePlans({}, outline, { cover: false, inline: 1 })
+  expect(inlineOnly.map(plan => [plan.slot, plan.sectionIndex])).toEqual([[1, 4]])
+  const many = normalizeImagePlans({ images: { inline: [{ sectionIndex: 3 }, { sectionIndex: 3 }] } }, outline, { cover: true, inline: 5 })
+  expect(many.map(plan => plan.slot)).toEqual([0, 1, 2, 3, 4, 5])
+  const sections = many.slice(1).map(plan => plan.sectionIndex)
+  expect(new Set(sections).size).toBe(5)
+  expect(sections[0]).toBe(3)
+  // Bài ít phần hơn số ảnh: vẫn đủ ảnh, cho phép trùng phần.
+  const short = normalizeOutline({ title: 'Học đàn', sections: ['A', 'B'].map(heading => ({ heading })) }, input)
+  expect(normalizeImagePlans({}, short, { cover: false, inline: 4 })).toHaveLength(4)
+
+  const coverOnly = outlineTask({ ...input, images: { cover: true, inline: 0 } })
+  expect(coverOnly.system).toContain('chỉ gồm cover')
+  expect(coverOnly.system).not.toContain('"inline"')
+  expect(coverOnly.maxTokens).toBeLessThan(outlineTask(input).maxTokens)
+  const four = outlineTask({ ...input, images: { cover: false, inline: 4 } })
+  expect(four.system).toContain('mảng 4 ảnh trong bài')
+  expect(four.system).not.toContain('"cover"')
+  expect(four.maxTokens).toBeGreaterThan(outlineTask(input).maxTokens)
+  // Không có ảnh trong bài thì bước viết không cần chừa chỗ cho ảnh.
+  expect(articleTask({ ...input, images: { cover: true, inline: 0 } }, outline, null, []).system).not.toContain('CRM tự chèn ảnh')
+  expect(articleTask(input, outline, null, normalizeImagePlans({}, outline)).system).toContain('CRM tự chèn ảnh')
 })
 
 test('khi đổi phần, bỏ cảnh và alt cũ, giữ ảnh hợp lệ ở đúng phần', () => {
@@ -72,9 +105,10 @@ test('ba cảnh dự phòng khác nhau, giữ chi tiết của phần kể cả 
   expect(new Set(plans.map(plan => plan.prompt)).size).toBe(3)
   for (const plan of plans) {
     expect(plan.prompt).toContain(title)
-    expect(plan.prompt).toContain('photorealistic editorial photograph')
-    expect(plan.prompt).toContain('landscape 16:9')
-    expect(plan.prompt).toContain('unposed gestures')
+    expect(plan.prompt).toContain('photorealistic snapshot in landscape 16:9')
+    expect(plan.prompt).toContain('unaware of the camera')
+    expect(plan.prompt).toContain('set in the country or place it refers to')
+    expect(plan.prompt).toContain('keeps personal details hidden')
     if (plan.slot) expect(plan.prompt).toContain(heading)
   }
 })
@@ -183,4 +217,53 @@ test('khi thiếu chi tiết phân biệt, chèn sau đoạn đầu của phần
   expect(same.indexOf('src="x"')).toBeGreaterThan(same.indexOf('B1'))
   expect(same.indexOf('src="y"')).toBeLessThan(same.indexOf('<h2>Hai'))
   expect(insertImages('<h2>X</h2>', [image(1, 'u')], ['X'])).toBe('<h2>X</h2>')
+})
+
+test('kiểm tra SEO: độ dài theo phần Google hiển thị, nhận từ khóa diễn đạt tự nhiên, không nhắc hệ thống cũ', async () => {
+  const { evaluateSeoFields } = await import('../src/writing/seo.ts')
+  const base = {
+    keyword: 'công nghệ làm web 2027', title: 'Làm web 2027: công nghệ nào đáng học cho người mới?',
+    description: 'x'.repeat(145), slug: 'cong-nghe-lam-web-2027',
+    contentHtml: '<p>Công nghệ làm web 2027 thay đổi nhanh với nhiều công cụ mới cho người mới bắt đầu học.</p><h2>Công cụ chính</h2><p>Đoạn thứ hai mô tả các công cụ chính cần biết khi làm web.</p>',
+    siteUrl: 'https://a.vn',
+  }
+  const byKey = (report: ReturnType<typeof evaluateSeoFields>) => Object.fromEntries(report.findings.map(f => [f.key, f]))
+  const report = byKey(evaluateSeoFields(base))
+  expect(report.lengthMetaDescription).toMatchObject({ applicable: true, passed: true })
+  expect(report.lengthTitle).toMatchObject({ applicable: true, passed: true })
+  // Đủ các từ theo thứ tự khác vẫn tính là có từ khóa.
+  expect(report.keywordInTitle).toMatchObject({ passed: true })
+  expect(report.keywordInTitle!.message).toContain('diễn đạt tự nhiên')
+  expect(report.keywordInPermalink!.passed).toBe(true)
+  const long = byKey(evaluateSeoFields({ ...base, title: 'Tiêu đề '.repeat(12), description: 'Mô tả ngắn.' }))
+  expect(long.lengthTitle).toMatchObject({ passed: false, repairable: true })
+  expect(long.lengthTitle!.message).toContain('tối đa 60')
+  expect(long.lengthMetaDescription!.message).toContain('120–160')
+  expect(long.keywordInTitle!.passed).toBe(false)
+  const all = [...Object.values(report), ...Object.values(long)].map(f => f.message).join(' ')
+  expect(all).not.toMatch(/cũ|tham khảo nội bộ|không phải (giới hạn|yêu cầu) của Google|checklist CRM/i)
+})
+
+test('mật độ từ khóa: liệt kê cách gọi tương đương đã dùng, không đếm trùng phần nằm trong cụm từ khóa', async () => {
+  const { evaluateSeoFields } = await import('../src/writing/seo.ts')
+  const report = evaluateSeoFields({
+    keyword: 'thi lái xe ô tô 2027', title: 'Thi lái xe ô tô 2027', description: 'Mô tả', slug: 'thi-lai-xe-o-to-2027',
+    contentHtml: '<p>Kế hoạch thi lái xe ô tô 2027 cần chuẩn bị sớm. Năm 2027, việc thi lái xe ô tô sẽ đông người.</p>'
+      + '<p>Người học lái xe ô tô nên chọn trung tâm uy tín. Học lái xe ô tô cần kiên nhẫn.</p>',
+    relatedKeywords: ['học lái xe ô tô', 'thi lái xe ô tô', 'bằng lái hạng B', 'Thi lái xe ô tô 2027'],
+  })
+  const density = report.findings.find(f => f.key === 'keywordDensity')!
+  expect(report.metrics.keywordOccurrences).toBe(1)
+  expect(report.metrics.keywordVariants).toEqual([
+    { term: 'học lái xe ô tô', count: 2, kind: 'related' },
+    { term: 'thi lái xe ô tô 2027', count: 1, kind: 'reordered' },
+  ])
+  expect(report.metrics.topicMentions).toBe(4)
+  // Bỏ năm vẫn là cùng chủ đề.
+  const core = evaluateSeoFields({ keyword: 'thi lái xe ô tô 2027', title: 'T', description: 'D', slug: 's', contentHtml: '<p>Lịch thi lái xe ô tô thay đổi.</p>' })
+  expect(core.metrics.keywordVariants).toEqual([{ term: 'thi lái xe ô tô', count: 1, kind: 'core' }])
+  expect(core.findings.find(f => f.key === 'keywordDensity')!.message).toContain('"thi lái xe ô tô" (1 lần, không kèm số)')
+  expect(density.message).toContain('"học lái xe ô tô" (2 lần)')
+  expect(density.message).toContain('1 câu dùng đủ các từ "thi lái xe ô tô 2027" theo thứ tự khác')
+  expect(density.message).not.toContain('bằng lái hạng b')
 })

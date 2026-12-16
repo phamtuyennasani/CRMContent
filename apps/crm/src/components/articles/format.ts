@@ -67,7 +67,8 @@ export const delivery: Record<DeliveryStatus, State> = {
 export const stalled = (job: { status: JobStatus, lease_expires_at: Date | null }, now: Date) =>
   job.status === 'writing' && job.lease_expires_at != null && job.lease_expires_at.getTime() <= now.getTime()
 
-export function writeState(job: { status: JobStatus, writing_stage: string | null, lease_expires_at: Date | null }, now: Date): State {
+export function writeState(job: { status: JobStatus, writing_stage: string | null, lease_expires_at: Date | null, cancel_requested_at?: Date | null }, now: Date): State {
+  if (job.status === 'writing' && job.cancel_requested_at) return ['wait', 'Đang dừng']
   if (stalled(job, now)) return ['attention', 'Chờ phục hồi']
   const stage = stages[job.writing_stage ?? '']
   return job.status === 'writing' && stage ? ['running', stage[1]] : writing[job.status]

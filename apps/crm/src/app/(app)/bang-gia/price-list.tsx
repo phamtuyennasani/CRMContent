@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import type { PriceListItem } from '@crm/core'
 import { routes } from '@crm/core/mode'
 import { Plus, Search17, Tag } from '@/components/icons'
@@ -12,6 +11,7 @@ import type { PricingData } from '@/server/providers'
 import { removePrices } from './actions'
 import { PriceDrawer } from './price-drawer'
 import styles from './pricing.module.css'
+import { useAppRouter } from '@/components/shell/navigation'
 
 const methods = { split: 'In / Out', total: 'Một giá', image: 'Mỗi ảnh' }
 const status = {
@@ -30,7 +30,7 @@ function Source({ url }: { url: string | null }) {
 }
 
 export function PriceList({ data, initial }: { data: PricingData, initial: string | null }) {
-  const router = useRouter()
+  const router = useAppRouter()
   const [query, setQuery] = useState('')
   const [provider, setProvider] = useState('')
   const [selected, setSelected] = useState<string[]>([])

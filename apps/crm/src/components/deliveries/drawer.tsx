@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { routes } from '@crm/core/mode'
 import { Button, ButtonLink, Dialog, Drawer, Notice } from '@/components/ui'
 import { dateTime, number } from '@/components/providers/format'
@@ -11,11 +10,12 @@ import type { DeliveryDetail } from '@/server/deliveries'
 import { changeDelivery } from '@/app/(app)/giao-bai/actions'
 import styles from '@/app/(app)/giao-bai/deliveries.module.css'
 import { canRetry, DeliveryBadge, events, nextAttempt } from './status'
+import { useAppRouter } from '@/components/shell/navigation'
 
 type Props = { item: DeliveryDetail, max: number, returnTo: string, retry: boolean }
 
 export function DeliveryDrawer({ item, max, returnTo, retry }: Props) {
-  const router = useRouter()
+  const router = useAppRouter()
   const [action, setAction] = useState<'retry' | 'cancel' | null>(retry && canRetry(item) ? 'retry' : null)
   const { run, pending, error, clear } = useOperation()
   const cancelable = item.event === 'article.ready' && item.status === 'pending' && !item.attemptCount && !item.attempts.length
@@ -40,7 +40,7 @@ export function DeliveryDrawer({ item, max, returnTo, retry }: Props) {
           </Notice>}
           <dl className={styles.meta}>
             <div><dt>Trạng thái</dt><dd><DeliveryBadge status={item.status} /></dd></div>
-            <div><dt>Website</dt><dd>{item.siteName}</dd></div>
+            <div><dt>Website</dt><dd>{item.siteDomain}</dd></div>
             <div><dt>Số lần gửi</dt><dd>{number(item.attemptCount)}/{number(max)}</dd></div>
             <div><dt>ID bài trên website</dt><dd>{item.idPost ?? 'Chưa có'}</dd></div>
             {item.deliveredAt && <div><dt>Đã giao lúc</dt><dd>{dateTime(item.deliveredAt)}</dd></div>}
@@ -81,7 +81,7 @@ export function DeliveryDrawer({ item, max, returnTo, retry }: Props) {
         </>}>
         <div className="stack">
           <strong>{item.keyword}</strong>
-          <p>{action === 'retry' ? 'Kiểm tra website trước khi gửi lại để tránh đăng bài trùng. Tiếp tục gửi tới ' + item.siteName + '?'
+          <p>{action === 'retry' ? 'Kiểm tra website trước khi gửi lại để tránh đăng bài trùng. Tiếp tục gửi tới ' + item.siteDomain + '?'
             : 'Hủy lịch đăng và xóa lượt giao chưa gửi? Bài viết vẫn được giữ lại.'}</p>
           {error && <Notice tone="error">{error}</Notice>}
         </div>

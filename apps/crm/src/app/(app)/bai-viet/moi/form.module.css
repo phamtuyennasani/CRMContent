@@ -37,35 +37,36 @@
 .content fieldset, .sources { padding: 0; margin-inline: 0; border: none; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .content legend { font: var(--type-caption-bold); color: var(--ink-body); margin-bottom: 8px; padding: 0; }
 .content label > span:not(:global(.field-error), :global(.bx), :global(.switch-track)):only-child { font-weight: 400; color: var(--ink-3); }
-.keyword { --field-height: 52px; }
-.keyword input { font: 500 17px/24px var(--font-ui); }
-.keyword select { color: var(--ink-2); font: var(--type-caption-medium); border: none; background: transparent; }
+/* Theo Figma: mọi ô trong form cao 40px như nút; từ khóa chỉ đậm hơn (15px, 500). */
+.keyword input { font: 500 15px/19.5px var(--font-ui); }
+.keyword :global(.select-compact) { width: auto; color: var(--ink-2); font: var(--type-caption-medium); }
 .modelRow { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
 .modelRow > div { position: relative; min-width: 0; }
-.modelRow > div > svg { position: absolute; top: 37px; left: 14px; color: var(--accent); pointer-events: none; }
-.model select { padding-left: 42px; font: var(--type-secondary); text-overflow: ellipsis; }
-.model select[data-custom=true] { color: transparent; }
-.model select option { color: var(--ink); }
-.modelName {
-  position: absolute;
-  inset: 24px 42px auto 42px;
-  height: 44px;
-  pointer-events: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: var(--type-secondary);
-}
-.modelName span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.modelName { display: flex; align-items: center; gap: 8px; min-width: 0; font: var(--type-secondary); }
+.modelName span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modelName small { font: inherit; color: var(--ink-3); }
-.modelName b { background: var(--accent-soft); color: var(--accent); border-radius: 12px; padding: 3px 8px; font: var(--type-caption-medium); }
+.modelName b { flex: none; background: var(--accent-soft); color: var(--accent); border-radius: 12px; padding: 3px 8px; font: var(--type-caption-medium); }
 @media (width < 1390px) { .modelName b { display: none; } }
-@media (forced-colors: active) { .modelName { display: none; } }
 .length :global(.control) { overflow: hidden; padding: 0; color: var(--ink-3); font-size: 14px; }
 .length input { text-align: center; font: 600 15px/20px var(--font-ui); color: var(--ink); appearance: textfield; }
 .length input::-webkit-inner-spin-button { appearance: none; }
-.length button { background: var(--bg-subtle); border-radius: 0; height: 42px; width: 44px; }
+.length button { background: var(--bg-subtle); border-radius: 0; height: calc(var(--field-height, 40px) - 2px); min-height: 0; width: 40px; }
 .content textarea { min-height: 96px; line-height: 22px; }
+/* Chip giọng văn, phong cách: 32px, chữ 13px như Figma. */
+/* Tạo ảnh: hai thẻ chọn ảnh đại diện và ảnh trong nội dung (kèm số ảnh). */
+.content fieldset.images { display: grid; gap: 8px; }
+.images legend span { font-weight: 400; color: var(--ink-3); }
+.images:disabled .imageOption { opacity: .6; cursor: not-allowed; }
+.imageOption { align-self: stretch; padding: 16px; border: 1px solid var(--line-strong); border-radius: var(--radius-14); font: var(--type-label-bold); cursor: pointer; }
+.imageOption small { color: var(--ink-2); }
+.imageOption:has(> input:checked), .imageOption[data-checked] { border-color: var(--accent); background: var(--accent-tint); }
+.imageOption > :global(.ck) { cursor: pointer; }
+.count { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-neutral); font: var(--type-caption-bold); color: var(--ink-body); }
+.count :global(.control) { width: 120px; overflow: hidden; padding: 0; background: var(--bg-card); }
+.count input { text-align: center; font: 600 15px/20px var(--font-ui); color: var(--ink); min-width: 0; }
+.count button { background: var(--bg-subtle); border-radius: 0; height: calc(var(--field-height, 40px) - 2px); min-height: 0; width: 38px; }
+.count small { flex-basis: 100%; font: var(--type-small); }
+.content :global(.chip) { min-height: 32px; padding-inline: 12px; font: var(--type-caption-medium); }
 .summary { position: sticky; top: 18px; padding: 22px; box-shadow: 0 10px 30px color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink-3); font: var(--type-small); }
 .summary h2 { color: var(--ink); }
 .summary header { margin-bottom: 5px; }

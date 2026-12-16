@@ -1,15 +1,15 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
 import type { readKeywordSettings } from '@crm/core'
 import { Card, Checkbox, Field, Notice, Select, Switch, TextInput } from '@/components/ui'
 import { SettingsForm, countChanges } from '../settings-form'
 import grid from '../settings.module.css'
 import styles from './keywords.module.css'
+import { useAppRouter } from '@/components/shell/navigation'
 
 export function UsageScope({ customers, selected }: { customers: { id: string, name: string }[], selected: string }) {
-  const router = useRouter()
+  const router = useAppRouter()
   return <div className={styles.scope}>
     <Select aria-label="Mức sử dụng theo khách hàng" value={selected}
       onChange={e => router.replace('/cai-dat/tu-khoa' + (e.target.value ? '?customer=' + e.target.value : ''), { scroll: false })}>

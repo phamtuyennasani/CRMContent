@@ -84,7 +84,7 @@
 .formPanel :global(.ck) { display: flex; font-weight: 500; }
 .formPanel :global(.btn-48) { width: 100%; }
 .textButton { font: var(--type-caption-bold); color: var(--accent); }
-.textButton:hover { text-decoration: underline; }
+.textButton:hover { color: var(--accent-ink); }
 
 .password h1 { font-size: 30px; line-height: 38px; letter-spacing: -.3px; }
 .password form { display: grid; gap: 18px; margin-top: 28px; }

@@ -1,6 +1,6 @@
 # Tạo ảnh cho bài viết
 
-Khi viết bài, người dùng tích **"Tạo ảnh cho bài viết"**. Hệ thống tạo 3 ảnh: 1 ảnh đại diện và 2 ảnh chèn trong bài. Đây là chức năng mới, bản cũ không có.
+Khi viết bài, người dùng chọn ảnh ở mục **"Tạo ảnh cho bài viết"**: tích **Ảnh đại diện** (1 ảnh) và/hoặc **Ảnh trong nội dung** kèm số ảnh (1–5). Phải chọn ít nhất 1 ảnh; đã tích ảnh trong nội dung thì tối thiểu 1 ảnh. Bài tạo qua API không gửi `image_cover`, `inline_images` thì giữ mặc định 1 ảnh đại diện và 2 ảnh trong bài. Credit giữ trước tính theo đúng số ảnh. Phần dưới mô tả trường hợp mặc định.
 
 **Tính năng chỉ xuất hiện khi đã cài API tạo ảnh** (mục 8).
 
@@ -60,9 +60,15 @@ Khi bật tạo ảnh, CRM thêm `outlineImagePrompt` trong [prompts.ts](../pack
 
 - Ảnh đại diện giúp người đọc nhận ra chủ đề ngay cả khi thu nhỏ.
 - Hai ảnh trong bài minh họa chi tiết, thao tác hoặc tình huống ở đúng phần đã chọn. AI đối chiếu tiêu đề và mục đích của từng phần, chọn hai phần cách xa nhau và thay đổi góc máy để tránh lặp cảnh.
-- Mỗi prompt là một đoạn tiếng Anh 40–90 từ, đủ nghĩa khi gửi riêng cho API ảnh. Ưu tiên thao tác cụ thể, ánh sáng tại hiện trường, bóng tiếp xúc và bề mặt có dấu vết sử dụng tự nhiên. Chỉ thêm người khi cần để giải thích thao tác. Tránh lặp cảnh tạo dáng bên bàn làm việc.
-- Bố cục ngang 16:9 với chủ thể và thao tác chính ở dải giữa ảnh. Chừa khoảng phía trên và dưới để hạn chế mất chi tiết nếu nhà cung cấp trả về ảnh vuông.
-- Tránh chữ, logo, hình mờ, hoạt hình, đồ họa 3D và hiệu ứng làm mịn quá mức. Không dựng cảnh có thể bị hiểu là bằng chứng về khách hàng, cơ sở hay kết quả điều trị thực tế.
+- Mỗi prompt là một đoạn tiếng Anh 40–90 từ, đủ nghĩa khi gửi riêng cho API ảnh, lần lượt nêu việc đang diễn ra, địa điểm, vị trí người chụp và nguồn sáng. Yêu cầu kèm một ví dụ mẫu để AI học cách tả.
+- Ảnh phải giống ảnh người có mặt ở đó tiện tay chụp bằng điện thoại. Chọn lúc việc đang làm dở, vừa xong hoặc vừa gặp vướng mắc để người đọc thấy tình huống của mình.
+- Đặt cảnh ở đúng nơi nội dung nói tới và ghi rõ quốc gia hoặc thành phố. Bài du lịch, du học hay ẩm thực nước ngoài dùng cảnh tại nước đó, ảnh trong bài theo địa điểm của từng phần. Khi nội dung không gắn với nơi nào, dùng thị trường từ phân tích từ khóa, không có thì theo ngôn ngữ của bài (tiếng Việt là Việt Nam). Thiếu địa điểm, model thường vẽ người và nhà cửa không hợp với bài.
+- Chỉ thêm người khi cần để giải thích thao tác. Ưu tiên bàn tay, lưng hoặc một phần người. Cả bài nhiều nhất một ảnh thấy rõ mặt.
+- Mỗi cảnh có một hoặc hai chi tiết không hoàn hảo, có nguyên nhân ngay trong cảnh. Không làm mọi bề mặt đều cũ hoặc trầy. Không thêm chậu cây, cốc cà phê, laptop để lấp chỗ trống.
+- Dùng nguồn sáng có thật ở nơi chụp và đổi giữa các ảnh. Chỉ dùng nắng bình minh, hoàng hôn khi nội dung nói về thời điểm đó. Tránh ánh sáng dịu đều và nền xóa mờ.
+- Giấy tờ, hồ sơ, thẻ và màn hình được xuất hiện khi chủ đề cần, nhưng không để lộ thông tin cá nhân. Che theo cách tự nhiên như bàn tay đặt lên, gập lại, để trong bìa, cắt khỏi khung hoặc chụp nghiêng. Không che bằng vệt nhòe hoặc ô xám vì ảnh sẽ lộ là ảnh dựng.
+- Bố cục ngang 16:9 với thao tác chính ở dải giữa theo chiều dọc. Chừa khoảng phía trên và dưới để hạn chế mất chi tiết nếu nhà cung cấp trả về ảnh vuông. Theo chiều ngang, chủ thể có thể lệch sang một bên.
+- Tránh logo, hình mờ, hoạt hình và đồ họa 3D. Không dựng cảnh có thể bị hiểu là bằng chứng về khách hàng, cơ sở hay kết quả điều trị thực tế.
 - Viết `alt` dưới 125 ký tự bằng ngôn ngữ của bài, mô tả đúng cảnh, tránh nhồi từ khóa.
 - Với mỗi ảnh trong bài, `subject` là cụm 3–7 từ mô tả cảnh để CRM đặt tên tệp. AI trả trường này ngay trong lần lập dàn ý.
 - Mỗi ảnh trong bài có thêm `caption`. AI viết một câu ngắn bằng ngôn ngữ của bài, tối đa 160 ký tự, giải thích chi tiết đáng chú ý trong ảnh và liên hệ với phần đang đọc. Tránh lặp lại tiêu đề hay văn bản thay thế.
@@ -89,7 +95,11 @@ CRM lưu chú thích dạng văn bản trong `article_images.caption`. Khi bài 
 
 ### 3.3 Hoàn thiện trước khi gọi API ảnh
 
-`normalizeImagePlans` nối `imagePromptSuffix` vào từng mô tả, kể cả mô tả dự phòng. Phần này yêu cầu ảnh chụp đời thường 16:9, màu trung thực và cử chỉ tự nhiên. Tránh làm mịn da, hiệu ứng HDR, chữ đọc được và logo.
+`normalizeImagePlans` nối `imagePromptSuffix` vào từng mô tả, kể cả mô tả dự phòng. Phần này yêu cầu ảnh ngang 16:9 như chụp bằng điện thoại thường: màu mộc, sáng tối không đều, nhiễu nhẹ ở vùng tối, hậu cảnh vẫn nhận ra được, người bình thường, hợp với địa điểm, không để ý máy ảnh, thông tin cá nhân được che tự nhiên. Tránh kiểu ảnh kho, ánh sáng studio, làm mịn da, tăng nét quá mức, chữ và logo.
+
+Khi sửa phần này, không yêu cầu thêm chi tiết bề mặt, dấu vết sử dụng hoặc bố cục cân giữa. Model thường làm quá tay khiến ảnh dễ lộ là ảnh AI.
+
+Thay đổi prompt chỉ áp dụng cho bài lập dàn ý sau khi cập nhật. Ảnh và prompt đã lưu giữ nguyên. Muốn có ảnh theo prompt mới cho bài cũ, viết lại bài và chọn "Tạo ảnh mới".
 
 ### 3.4 Khi AI trả thiếu hoặc sai
 

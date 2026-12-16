@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import type { ListedModel, ModelTestResult } from '@crm/core'
 import { defaultImageSize } from '@crm/core/image-size'
 import { routes } from '@crm/core/mode'
@@ -14,6 +13,7 @@ import { dateTime, money, number } from './format'
 import { useOperation } from './use-operation'
 import { ModelPicker } from './wizard'
 import { ImageSizeField } from './image-size-field'
+import { useAppRouter } from '@/components/shell/navigation'
 
 const titles = {
   model: 'Sửa model', deleteModel: 'Xóa model',
@@ -61,7 +61,7 @@ function Limits({ provider }: { provider: Provider }) {
 }
 
 export function ProviderDetail({ provider: p, company }: { provider: Provider, company: boolean }) {
-  const router = useRouter()
+  const router = useAppRouter()
   const [panel, setPanel] = useState<Panel>()
   const [message, setMessage] = useState('')
   const [checking, setChecking] = useState('')

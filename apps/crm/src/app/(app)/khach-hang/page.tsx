@@ -4,7 +4,7 @@ import { Users } from '@/components/icons'
 import { ButtonLink, EmptyState, Meter, PageHeader, StatusBadge, Table } from '@/components/ui'
 import { CustomerEditor, CustomerMenu } from '@/components/customers/editor'
 import { Filter } from '@/components/customers/filter'
-import { number, pageNumber, param, queryUrl, unit, type Query } from '@/components/customers/format'
+import { balance, number, pageNumber, param, queryUrl, unit, type Query } from '@/components/customers/format'
 import { ListBar, Pages } from '@/components/customers/records'
 import { CustomerAvatar } from '@/components/customers/summary'
 import { customerList, customerOptions } from '@/server/customers'
@@ -46,7 +46,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
             <td>{item.monthRemaining == null ? <small>{item.plan === 'own' ? 'Không theo dõi' : 'Không trừ hạn mức'}</small>
               : <div className={styles.remaining} data-empty={!item.monthRemaining}>
                 <Meter used={(item.limit ?? 0) - item.monthRemaining} total={item.limit ?? 0} label="Tháng này" compact />
-                {item.monthRemaining ? `${number(item.monthRemaining)} ${unit(item.plan)}` : '! Hết hạn mức tháng'}
+                {item.monthRemaining ? `${balance(item.monthRemaining, 'down')} ${unit(item.plan)}` : '! Hết hạn mức tháng'}
               </div>}
             </td>
             <td>{number(item.sites)}</td><td>{number(item.articles)}</td>

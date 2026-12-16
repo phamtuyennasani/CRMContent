@@ -3,12 +3,12 @@
 import { useState } from 'react'
 import type { CustomerDetail, Plan } from '@crm/core'
 import { Alert16, More18, Plus } from '@/components/icons'
-import { Button, ButtonLink, Checkbox, Dialog, Field, Notice, PasswordInput, Switch, TextInput, Textarea } from '@/components/ui'
+import { Button, ButtonLink, Checkbox, DateRangePicker, Dialog, Field, Notice, PasswordInput, Switch, TextInput, Textarea } from '@/components/ui'
 import { routes } from '@crm/core/mode'
 import { deleteCustomerAction, saveCustomerAction } from '@/app/(app)/khach-hang/actions'
 import type { CustomerOptions } from '@/server/customers'
-import { Confirm, DateInput, IntegerInput, OverlayForm, useFieldErrors } from './forms'
-import { lastDay, queryUrl } from './format'
+import { Confirm, IntegerInput, OverlayForm, useFieldErrors } from './forms'
+import { date, lastDay, queryUrl } from './format'
 import { customerField, validateCustomer } from './validation'
 import styles from './forms.module.css'
 
@@ -105,10 +105,12 @@ function CustomerFields({ customer, options }: EditorProps) {
       </div>
       {errors.models && <span role="alert" className="field-error"><Alert16 />{errors.models}</span>}
     </fieldset>}
-    {kind !== 'own' && <div className={styles.trio}>
+    {kind !== 'own' && <div className={styles.pair}>
       <Field label="Độ dài tối đa" error={errors.maxLength}><IntegerInput name="maxLength" value={terms?.maxLength ?? null} suffix="từ" /></Field>
-      <Field label="Hiệu lực từ" error={errors.start}><DateInput name="start" value={terms?.startsAt ?? null} /></Field>
-      <Field label="Đến" error={errors.end}><DateInput name="end" value={terms?.endsAt ? lastDay(terms.endsAt) : null} /></Field>
+      <Field label="Thời hạn gói" hint="Bỏ trống nếu gói không giới hạn thời gian." error={errors.start ?? errors.end}>
+        <DateRangePicker names={['start', 'end']} format="vn" placeholder="Không giới hạn"
+          defaultValue={{ from: terms?.startsAt ? date(terms.startsAt) : '', to: terms?.endsAt ? date(lastDay(terms.endsAt)) : '' }} />
+      </Field>
     </div>}
     {options.images && kind !== 'own' && <>
       <input type="hidden" name="imageOption" value="1" />

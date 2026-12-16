@@ -1,6 +1,8 @@
 import { withTransaction, type Database, type Tx } from '@crm/db'
 import { formatDecimal, parseDecimal } from '../ai/decimal.ts'
 import type { PasswordConfirmed } from '../auth.ts'
+import { seal, unseal } from '../crypto.ts'
+import { researchProviders, type ResearchChoice, type ResearchProvider } from '../writing/research.ts'
 import { UserError } from '../errors.ts'
 import type { CrmMode } from '../mode.ts'
 import { assertAdmin, lockSection, writeSection } from './store.ts'
@@ -40,6 +42,8 @@ type RetentionKey = keyof typeof retentionFields
 export type Operations = { [K in OperationKey]: number } & {
   /** Tìm trên web trước khi lập dàn ý. Bài vẫn có thể tự tắt nghiên cứu. */
   researchEnabled: boolean
+  /** Công cụ tìm kiếm chính. Công cụ có API key còn lại dùng dự phòng khi công cụ chính lỗi. */
+  researchProvider: ResearchProvider
 }
 /** 0 ngày là không tự xóa. */
 export type Retention = { [K in RetentionKey]: number }
@@ -47,7 +51,13 @@ export type Retention = { [K in RetentionKey]: number }
 export interface RuntimeSettings extends Operations, Retention {
   /** Tỷ giá USD → VND (chỉ chế độ company). null: chưa nhập. */
   usdToVnd: string | null
+  /** Tên các công cụ tìm kiếm đã lưu API key (khóa nằm riêng, đã mã hóa). */
+  researchKeyNames: ApiProvider[]
 }
+
+type ApiProvider = Exclude<ResearchProvider, 'duckduckgo'>
+const apiProviders: ApiProvider[] = ['tavily', 'brave']
+type StoredKeys = Partial<Record<ApiProvider, string>>
 
 const rateScale = 6
 /** Dòng maintenance_locks giữ lịch dọn dữ liệu. */
@@ -57,6 +67,7 @@ export function defaultOperations(): Operations {
   return {
     ...Object.fromEntries(Object.entries(operationFields).map(([key, field]) => [key, field.fallback])) as { [K in OperationKey]: number },
     researchEnabled: true,
+    researchProvider: 'tavily',
   }
 }
 
@@ -81,8 +92,10 @@ export function parseRuntime(value: unknown): RuntimeSettings {
   return {
     ...integers(operationFields) as { [K in OperationKey]: number },
     researchEnabled: typeof raw.researchEnabled === 'boolean' ? raw.researchEnabled : true,
+    researchProvider: researchProviders.includes(raw.researchProvider as ResearchProvider) ? raw.researchProvider as ResearchProvider : 'tavily',
     ...integers(retentionFields) as Retention,
     usdToVnd: lenientRate(raw.usdToVnd),
+    researchKeyNames: Array.isArray(raw.researchKeyNames) ? apiProviders.filter(name => (raw.researchKeyNames as unknown[]).includes(name)) : [],
   }
 }
 
@@ -102,6 +115,18 @@ export interface RuntimeView {
   updatedAt: Date | null
   /** Lần đổi thời gian lưu dữ liệu gần nhất. */
   retentionChangedAt: Date | null
+  /** Đã lưu API key của công cụ tìm kiếm nào. Không bao giờ trả khóa về giao diện. */
+  researchKeys: Record<ApiProvider, boolean>
+}
+
+/** API key Tavily/Brave nằm chung một chuỗi mã hóa ở cột secret_encrypted của dòng runtime. */
+function openKeys(secret: string | null | undefined, key: Buffer | undefined): StoredKeys | null {
+  if (!secret) return {}
+  if (!key) return null
+  try {
+    const parsed = JSON.parse(unseal(secret, key)) as Record<string, unknown>
+    return Object.fromEntries(apiProviders.filter(name => typeof parsed[name] === 'string' && parsed[name]).map(name => [name, parsed[name]]))
+  } catch { return null }
 }
 
 const limits = Object.fromEntries([...Object.entries(operationFields), ...Object.entries(retentionFields)]
@@ -109,18 +134,36 @@ const limits = Object.fromEntries([...Object.entries(operationFields), ...Object
 
 /** Chế độ single không có tỷ giá ở bất kỳ đâu. */
 export async function readRuntimeSettings(db: Database, mode: CrmMode): Promise<RuntimeView> {
-  const row = await db.selectFrom('settings').select(['revision', 'settings', 'policy_at', 'updated_at']).where('section', '=', 'runtime').executeTakeFirst()
-  const { usdToVnd, ...values } = parseRuntime(row?.settings)
+  const row = await db.selectFrom('settings').select(['revision', 'settings', 'secret_encrypted', 'policy_at', 'updated_at']).where('section', '=', 'runtime').executeTakeFirst()
+  const { usdToVnd, researchKeyNames: names, ...values } = parseRuntime(row?.settings)
   const pick = <K extends string>(keys: readonly K[]) => Object.fromEntries(keys.map(key => [key, values[key as keyof typeof values]]))
   return {
-    operations: { ...pick([...Object.keys(operationFields), 'researchEnabled']) as Operations, ...(mode === 'company' ? { usdToVnd } : {}) },
+    operations: { ...pick([...Object.keys(operationFields), 'researchEnabled', 'researchProvider']) as Operations, ...(mode === 'company' ? { usdToVnd } : {}) },
     retention: pick(Object.keys(retentionFields)) as Retention,
     defaults: { operations: defaultOperations(), retention: defaultRetention() },
     limits,
     revision: row?.revision ?? 0,
     updatedAt: row?.updated_at ?? null,
     retentionChangedAt: row?.policy_at ?? null,
+    researchKeys: row?.secret_encrypted ? { tavily: names.includes('tavily'), brave: names.includes('brave') } : { tavily: false, brave: false },
   }
+}
+
+/** Chỉ worker đọc khóa rõ. Khóa không giải mã được thì coi như chưa lưu (bài viết tiếp không có nguồn). */
+export async function researchKeys(db: Database | Tx, encryptionKey: Buffer): Promise<StoredKeys> {
+  const row = await db.selectFrom('settings').select('secret_encrypted').where('section', '=', 'runtime').executeTakeFirst()
+  return openKeys(row?.secret_encrypted, encryptionKey) ?? {}
+}
+
+/**
+ * Thứ tự thử công cụ: công cụ chính (nếu có key), rồi công cụ có key còn lại.
+ * Chưa có key nào thì dùng DuckDuckGo (miễn phí nhưng có thể bị chặn).
+ */
+export function researchOrder(provider: ResearchProvider, keys: StoredKeys): ResearchChoice[] {
+  const withKey = (name: ApiProvider): ResearchChoice[] => keys[name] ? [{ provider: name, apiKey: keys[name] }] : []
+  if (provider === 'duckduckgo') return [{ provider: 'duckduckgo' }]
+  const choices = [...withKey(provider), ...withKey(provider === 'tavily' ? 'brave' : 'tavily')]
+  return choices.length ? choices : [{ provider: 'duckduckgo' }]
 }
 
 /** Ô nhập trên form có thể là chuỗi. Sai thì báo đúng tên ô và khoảng cho phép. */
@@ -138,14 +181,27 @@ function strictFields<K extends string>(input: Record<string, unknown>, fields: 
 
 export interface OperationsInput {
   revision: number
-  values: Record<OperationKey, number | string> & { researchEnabled: boolean, usdToVnd?: string | number | null }
+  values: Record<OperationKey, number | string> & { researchEnabled: boolean, researchProvider?: string, usdToVnd?: string | number | null }
+  /** Khóa mới của công cụ tìm kiếm (để trống là giữ khóa cũ) và các khóa cần xóa. */
+  researchKeys?: Partial<Record<ApiProvider, string>> & { clear?: ApiProvider[] }
 }
 
 /** Lưu tab Vận hành. Phải xác nhận mật khẩu trước. */
-export async function saveOperations(db: Database, mode: CrmMode, confirmed: PasswordConfirmed, input: OperationsInput): Promise<RuntimeView> {
+export async function saveOperations(db: Database, mode: CrmMode, confirmed: PasswordConfirmed, input: OperationsInput, encryptionKey?: Buffer): Promise<RuntimeView> {
   assertAdmin(confirmed)
   const values = strictFields(input.values, operationFields)
   if (typeof input.values.researchEnabled !== 'boolean') throw new UserError('invalid_input', 'Chọn bật hoặc tắt nghiên cứu.')
+  const provider = input.values.researchProvider
+  if (provider !== undefined && !researchProviders.includes(provider as ResearchProvider)) throw new UserError('invalid_input', 'Chọn công cụ tìm kiếm.')
+  const incoming = Object.fromEntries(apiProviders.map(name => [name, typeof input.researchKeys?.[name] === 'string' ? input.researchKeys[name]!.trim() : '']))
+  const clear = Array.isArray(input.researchKeys?.clear) ? input.researchKeys.clear.filter(name => apiProviders.includes(name)) : []
+  for (const name of apiProviders) {
+    if (incoming[name] && !/^[!-~]{8,500}$/.test(incoming[name]!)) {
+      throw new UserError('invalid_input', `API key ${name === 'tavily' ? 'Tavily' : 'Brave Search'} không hợp lệ. Dán lại đúng khóa, không có khoảng trắng.`)
+    }
+  }
+  const touchesKeys = apiProviders.some(name => incoming[name]) || clear.length > 0
+  if (touchesKeys && !encryptionKey) throw new UserError('not_available', 'Không lưu được API key: thiếu khóa mã hóa.')
   let rate: string | null | undefined
   if (input.values.usdToVnd !== undefined) {
     if (mode !== 'company') throw new UserError('not_available', 'Tỷ giá chỉ có ở chế độ công ty.')
@@ -160,8 +216,21 @@ export async function saveOperations(db: Database, mode: CrmMode, confirmed: Pas
   await withTransaction(db, async tx => {
     const row = await lockSection(tx, 'runtime', input.revision)
     const current = parseRuntime(row?.settings)
+    let secret: string | null | undefined
+    let names = current.researchKeyNames
+    if (touchesKeys) {
+      const keys = openKeys(row?.secret_encrypted, encryptionKey) ?? {}
+      for (const name of clear) delete keys[name]
+      for (const name of apiProviders) if (incoming[name]) keys[name] = incoming[name]
+      names = apiProviders.filter(name => keys[name])
+      secret = names.length ? seal(JSON.stringify(keys), encryptionKey!) : null
+    }
     await writeSection(tx, 'runtime', row, {
-      settings: { ...current, ...values, researchEnabled: input.values.researchEnabled, usdToVnd: rate === undefined ? current.usdToVnd : rate },
+      settings: {
+        ...current, ...values, researchEnabled: input.values.researchEnabled, researchProvider: provider ?? current.researchProvider,
+        usdToVnd: rate === undefined ? current.usdToVnd : rate, researchKeyNames: names,
+      },
+      ...(secret !== undefined ? { secret } : {}),
     })
   })
   return readRuntimeSettings(db, mode)

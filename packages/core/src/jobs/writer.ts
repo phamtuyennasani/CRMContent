@@ -14,11 +14,12 @@ import {
   articleTask, needsRomanizedSlug, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask, translationTask,
   type Article, type ImagePlan, type Outline, type Task, type WritingInput,
 } from '../writing/prompts.ts'
-import { researchTopic, type ResearchReview } from '../writing/research.ts'
+import { researchWith, type ResearchReview } from '../writing/research.ts'
 import { evaluateSeo, SEO_LIMITS, slugify, type SeoFinding, type SeoReport } from '../writing/seo.ts'
-import { runtimeSettings, type RuntimeSettings } from '../settings/runtime.ts'
-import { ownProviderCode } from './create.ts'
+import { researchKeys, researchOrder, runtimeSettings, type RuntimeSettings } from '../settings/runtime.ts'
+import { finishCanceled, ownProviderCode } from './create.ts'
 import { jobCostVnd } from './cost.ts'
+import { clearOwnImageKey, imageChargeKey } from './images.ts'
 
 /**
  * Worker viết bài: nhận việc, lập dàn ý, viết, kiểm tra và sửa SEO, tạo ảnh, hoàn tất.
@@ -39,11 +40,14 @@ export interface WriterContext {
   leaseMs?: number
   /** Chờ giữa các lần thử lại một ảnh. */
   imageRetryDelayMs?: number
+  /** Chu kỳ kiểm tra yêu cầu "Dừng viết" khi bài đang viết. */
+  cancelPollMs?: number
   /**
    * Nơi tìm nghiên cứu web (trang kết quả HTML của DuckDuckGo). Không đặt thì bỏ qua bước nghiên cứu,
    * như khi tắt trong Cài đặt. Worker luôn đặt.
    */
-  research?: { endpoint: string, policy?: FetchPolicy }
+  /** Địa chỉ gọi của từng công cụ tìm kiếm (test thay bằng máy chủ giả). Không đặt: không nghiên cứu. */
+  research?: { endpoint: string, tavilyEndpoint?: string, braveEndpoint?: string, policy?: FetchPolicy }
 }
 
 /** Mặc định của Cài đặt → Vận hành → Số lần thử viết. */
@@ -52,6 +56,7 @@ export const defaultLeaseMs = 10 * 60_000
 /** Chờ trước lần thử thứ 2, thứ 3 và các lần sau. */
 export const retryDelaysMs = [30_000, 120_000, 300_000] as const
 export const imageAttempts = 3
+export const defaultCancelPollMs = 2_000
 const strict: FetchPolicy = { allowPrivate: false }
 
 export class WriteError extends Error {
@@ -67,9 +72,11 @@ export class WriteError extends Error {
 
 /** Worker khác đã nhận bài này (lease hết hạn). Dừng ngay, không ghi gì thêm. */
 class LeaseLost extends Error { override name = 'LeaseLost' }
+/** Khách bấm "Dừng viết". Hủy lần gọi AI đang chạy, chốt chi phí, chuyển bài sang Đã hủy. */
+class Canceled extends Error { override name = 'Canceled' }
 
 export interface Claim { jobId: string, leaseToken: string }
-export type RunOutcome = 'ready' | 'queued' | 'failed' | 'lost'
+export type RunOutcome = 'ready' | 'queued' | 'failed' | 'canceled' | 'lost'
 
 const retryableProvider = new Set(['timeout', 'unreachable', 'rate_limited', 'provider_error', 'bad_response', 'empty_reply', 'too_large'])
 /** Lỗi xảy ra sau khi đã gửi yêu cầu: nhà cung cấp có thể đã tính tiền. */
@@ -100,7 +107,7 @@ export async function claimJob(ctx: WriterContext, now = new Date()): Promise<Cl
   const leaseMs = ctx.leaseMs ?? defaultLeaseMs
   return withTransaction(ctx.db, async tx => {
     const rows = await tx.selectFrom('jobs').select(['id', 'customer_id', 'key_mode', 'provider_code'])
-      .where('status', 'in', ['queued', 'scheduled']).where('available_at', '<=', now)
+      .where('status', 'in', ['queued', 'scheduled']).where('available_at', '<=', now).where('cancel_requested_at', 'is', null)
       .orderBy('available_at').orderBy('id').limit(10).forUpdate().skipLocked().execute()
     const busy = new Map<string, boolean>()
     for (const row of rows) {
@@ -175,7 +182,17 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
   if (job.status !== 'writing' || job.lease_token !== leaseToken) return { outcome: 'lost' }
   const settings = await runtimeSettings(db)
 
+  /** Có yêu cầu dừng thì hủy lần gọi AI đang chạy. Trả về true khi đã dừng. */
+  const checkCanceled = async () => {
+    if (controller.signal.aborted) return true
+    const row = await db.selectFrom('jobs').select('cancel_requested_at').where('id', '=', jobId).executeTakeFirst()
+    if (!row?.cancel_requested_at) return false
+    controller.abort(new Canceled())
+    return true
+  }
   const renew = async (stage?: NonNullable<Job['writing_stage']>) => {
+    // Kiểm tra trước mỗi bước và mỗi ảnh: đã có yêu cầu dừng thì không gọi AI thêm.
+    if (await checkCanceled()) throw controller.signal.reason
     const result = await db.updateTable('jobs').set({ lease_expires_at: new Date(Date.now() + leaseMs), ...(stage ? { writing_stage: stage } : {}) })
       .where('id', '=', jobId).where('lease_token', '=', leaseToken).where('status', '=', 'writing').executeTakeFirst()
     if (!Number(result.numUpdatedRows)) {
@@ -186,6 +203,8 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
   }
   const heartbeat = setInterval(() => { renew().catch(() => undefined) }, Math.max(1_000, Math.floor(leaseMs / 3)))
   heartbeat.unref()
+  const watch = setInterval(() => { checkCanceled().catch(() => undefined) }, ctx.cancelPollMs ?? defaultCancelPollMs)
+  watch.unref()
 
   /** Ghi mỗi lần gọi AI vào ai_calls, kèm số token và chi phí (chỉ với key của hệ thống). */
   const recordCall = async <T extends { usage: TokenUsage | null, responseId?: string | null }>(
@@ -202,7 +221,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       const result = await send()
       const usage: Usage | null = stage === 'image' ? { images: 1 } : result.usage
       await db.updateTable('ai_calls').set({
-        status: 'succeeded', finished_at: new Date(), provider_response_id: result.responseId ?? null,
+        status: 'succeeded', finished_at: new Date(),
         input_tokens: result.usage?.input ?? null, output_tokens: result.usage?.output ?? null,
         token_usage: result.usage ? JSON.stringify(result.usage) : null,
         ...(describe ? { generation: JSON.stringify(describe(result)) } : {}),
@@ -210,6 +229,14 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       }).where('id', '=', id).execute()
       return result
     } catch (error) {
+      if (controller.signal.reason instanceof Canceled) {
+        // Đã gửi yêu cầu nên nhà cung cấp có thể đã tính tiền: chờ đối soát chi phí.
+        await db.updateTable('ai_calls').set({
+          status: 'abandoned', finished_at: new Date(), error_code: 'canceled', error_message: 'Dừng theo yêu cầu.',
+          ...(target.keyMode === 'service' ? { cost_source: 'pending' as const } : {}),
+        }).where('id', '=', id).execute()
+        throw controller.signal.reason
+      }
       const code = error instanceof ProviderError ? error.code : 'error'
       await db.updateTable('ai_calls').set({
         status: 'failed', finished_at: new Date(), error_code: code.slice(0, 80),
@@ -234,6 +261,9 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
     const actualVnd = job.quota_mode === 'credits' ? await jobCostVnd(db, jobId) : null
     const now = new Date()
     await withTransaction(db, async tx => {
+      // Khóa dòng job: yêu cầu dừng ghi trước thì bài bị hủy; bài xong trước thì yêu cầu dừng bị từ chối.
+      const current = await tx.selectFrom('jobs').select('cancel_requested_at').where('id', '=', jobId).forUpdate().executeTakeFirst()
+      if (current?.cancel_requested_at) throw new Canceled()
       const done = await tx.updateTable('jobs').set({
         status: 'ready', writing_stage: null, lease_token: null, lease_expires_at: null, completed_at: now,
         connection_encrypted: null, image_connection_encrypted: null, error_code: null, error_message: null,
@@ -259,6 +289,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       keyword: job.keyword, tone: job.tone, style: job.style, length: job.target_words, instructions: inputs?.instructions ?? null,
       keywordBrief: inputs?.keyword_brief as WritingInput['keywordBrief'],
       locale: job.locale, siteDomain: site.domain, generateImages: Boolean(job.generate_images),
+      ...(job.generate_images ? { images: { cover: Boolean(job.image_cover), inline: job.inline_images } } : {}),
       source: source ? { Title: source.title, Desc: source.summary, Content: source.content } : null,
       languages: (inputs?.languages as WritingInput['languages']) ?? null,
     }
@@ -286,7 +317,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       let parsed: unknown = null
       try { parsed = parseGeneratedJson(result.text) } catch { /* Dùng dàn ý dự phòng. */ }
       const outline = normalizeOutline(parsed, input)
-      progress = { outline, images: input.generateImages ? normalizeImagePlans(parsed, outline) : [] }
+      progress = { outline, images: input.generateImages ? normalizeImagePlans(parsed, outline, input.images) : [] }
       const value = progress
       await withTransaction(db, async tx => {
         await tx.insertInto('job_progress').values({ job_id: jobId, outline: JSON.stringify(value) })
@@ -322,7 +353,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       }
       article = cleanArticle(parsed, { allowedLinks })
       const used = linksOf(article.Content)
-      await saveArticle(db, jobId, article, job.keyword, { internal_link_report: JSON.stringify({ candidates: candidates.length, used: [...new Set(used)] }) })
+      await saveArticle(db, jobId, article, job.keyword, { internal_link_report: JSON.stringify({ candidates: candidates.length, used: [...new Set(used)], items: candidates.slice(0, 30).map(item => ({ title: item.title, url: item.url })) }) })
     }
 
     // 4. Kiểm tra SEO, sửa tối đa 2 lượt các cảnh báo sửa được. Sửa lỗi thì giữ bản nháp, không hủy bài.
@@ -349,7 +380,8 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
           repairStatus = 'applied'
         }
       } catch (error) {
-        if (error instanceof LeaseLost || controller.signal.aborted) throw new LeaseLost()
+        if (controller.signal.aborted) throw controller.signal.reason
+        if (error instanceof LeaseLost) throw error
         if (error instanceof ProviderError && !retryableProvider.has(error.code)) throw error
         repairStatus = repairStatus === 'applied' ? 'applied' : 'skipped'
         break
@@ -365,10 +397,12 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
     return await finish()
   } catch (error) {
     if (error instanceof LeaseLost || controller.signal.reason instanceof LeaseLost) return { outcome: 'lost' }
+    if (error instanceof Canceled || controller.signal.reason instanceof Canceled) return { outcome: await settleCanceled(ctx, jobId, leaseToken) }
     const outcome = await settleFailure(ctx, jobId, leaseToken, classify(error))
     return { outcome, error }
   } finally {
     clearInterval(heartbeat)
+    clearInterval(watch)
   }
 }
 
@@ -380,9 +414,13 @@ async function researchStep(ctx: WriterContext, job: Job, settings: RuntimeSetti
     return { status: 'disabled', query: job.keyword, checkedAt: new Date().toISOString(), sources: [] }
   }
   await renew('research')
-  return researchTopic(job.keyword, {
+  const { endpoint, tavilyEndpoint, braveEndpoint, policy } = ctx.research
+  const endpoints = { duckduckgo: endpoint, tavily: tavilyEndpoint, brave: braveEndpoint }
+  const choices = researchOrder(settings.researchProvider, await researchKeys(ctx.db, ctx.encryptionKey))
+    .map(choice => endpoints[choice.provider] ? { ...choice, endpoint: endpoints[choice.provider]! } : choice)
+  return researchWith(job.keyword, choices, {
     locale: job.locale, timeoutMs: settings.researchTimeoutSeconds * 1000, maxResults: settings.researchMaxResults,
-    endpoint: ctx.research.endpoint, ...(ctx.research.policy ? { policy: ctx.research.policy } : {}), ...(ctx.resolve ? { resolve: ctx.resolve } : {}),
+    ...(policy ? { policy } : {}), ...(ctx.resolve ? { resolve: ctx.resolve } : {}),
   })
 }
 
@@ -489,7 +527,7 @@ async function generateImages(ctx: WriterContext, job: Job, articleSlug: string,
         failure = null
         break
       } catch (error) {
-        if (signal.aborted) throw new LeaseLost()
+        if (signal.aborted) throw signal.reason
         if (error instanceof MediaError) failure = { code: error.code, message: error.message }
         else {
           const known = classify(error)
@@ -497,7 +535,9 @@ async function generateImages(ctx: WriterContext, job: Job, articleSlug: string,
           // Nhà cung cấp từ chối (thường do chính sách nội dung) hoặc key sai: không thử lại.
           if (!known.retryable) break
         }
-        if (attempts < imageAttempts && ctx.imageRetryDelayMs !== 0) await sleep(ctx.imageRetryDelayMs ?? 5_000)
+        if (attempts < imageAttempts && ctx.imageRetryDelayMs !== 0) {
+          await sleep(ctx.imageRetryDelayMs ?? 5_000, undefined, { signal }).catch(() => { throw signal.reason })
+        }
       }
     }
     if (failure) {
@@ -505,6 +545,146 @@ async function generateImages(ctx: WriterContext, job: Job, articleSlug: string,
         .where('id', '=', row.id).execute()
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Tạo lại từng ảnh của bài đã xong
+// ---------------------------------------------------------------------------
+
+/** Lease của một lần tạo lại ảnh (gia hạn trước mỗi lần gọi). */
+export const imageLeaseMs = 5 * 60_000
+export interface ImageClaim { imageId: string, jobId: string, leaseToken: string }
+export type ImageOutcome = 'ready' | 'failed' | 'lost'
+
+/** Nhận một ảnh đang chờ tạo lại. Chỉ ảnh của bài đã viết xong. */
+export async function claimImage(ctx: WriterContext, now = new Date()): Promise<ImageClaim | null> {
+  return withTransaction(ctx.db, async tx => {
+    const row = await tx.selectFrom('article_images as i').innerJoin('jobs as j', 'j.id', 'i.job_id')
+      .select(['i.id', 'i.job_id', 'j.customer_id'])
+      .where('i.status', '=', 'queued').where('i.available_at', '<=', now).where('j.status', '=', 'ready')
+      .orderBy('i.available_at').orderBy('i.id').limit(1).forUpdate().skipLocked().executeTakeFirst()
+    if (!row) return null
+    const leaseToken = randomUUID()
+    await tx.updateTable('article_images').set({ status: 'generating', lease_token: leaseToken, lease_expires_at: new Date(now.getTime() + imageLeaseMs) })
+      .where('id', '=', row.id).execute()
+    await emit(tx, row.customer_id, 'job', row.job_id)
+    return { imageId: row.id, jobId: row.job_id, leaseToken }
+  })
+}
+
+/**
+ * Tạo ảnh mới theo mô tả đã sửa. Xong thì thay ảnh trong bài; lỗi thì giữ ảnh cũ và ghi lý do.
+ * Gói Credit: trừ theo chi phí thật của lần tạo lại, hoàn phần dư (kể cả khi lỗi).
+ */
+export async function runImage(ctx: WriterContext, claim: ImageClaim): Promise<ImageOutcome> {
+  const { db } = ctx
+  const row = await db.selectFrom('article_images').selectAll().where('id', '=', claim.imageId).executeTakeFirst()
+  if (!row || row.status !== 'generating' || row.lease_token !== claim.leaseToken) return 'lost'
+  const job = await loadJob(db, claim.jobId)
+  const chargeKey = imageChargeKey(row.id, row.regenerate_count)
+  const article = await db.selectFrom('articles').select('slug').where('job_id', '=', job.id).executeTakeFirst()
+  const saved = await db.selectFrom('job_progress').select('outline').where('job_id', '=', job.id).executeTakeFirst()
+  const subject = (saved?.outline as StoredProgress | null | undefined)?.images?.find(plan => plan.slot === row.slot)?.subject
+  let mediaId: string | null = null
+  let failure: { code: string, message: string } | null = null
+  let attempts = 0
+  try {
+    const target = job.image_provider_code === ownProviderCode
+      ? ownTarget(ctx, job.image_connection_encrypted, job.image_model_code!)
+      : await serviceTarget(ctx, job.image_model_code!)
+    while (attempts < imageAttempts) {
+      attempts += 1
+      const renewed = await db.updateTable('article_images').set({ lease_expires_at: new Date(Date.now() + imageLeaseMs) })
+        .where('id', '=', row.id).where('lease_token', '=', claim.leaseToken).where('status', '=', 'generating').executeTakeFirst()
+      if (!Number(renewed.numUpdatedRows)) return 'lost'
+      const callId = randomUUID()
+      const requestedAt = new Date()
+      let called = false
+      await db.insertInto('ai_calls').values({
+        id: callId, customer_id: job.customer_id, site_id: job.site_id, job_id: job.id, stage: 'image', charge_key: chargeKey, status: 'running',
+        key_mode: target.keyMode, provider_code: target.providerCode, model_code: target.modelCode, lease_token: claim.leaseToken, requested_at: requestedAt,
+      }).execute()
+      try {
+        const result = await generateImage(target.connection, target.model, row.prompt, target.imageSize,
+          { policy: target.policy, ...(ctx.resolve ? { resolve: ctx.resolve } : {}) })
+        called = true
+        await db.updateTable('ai_calls').set({
+          status: 'succeeded', finished_at: new Date(),
+          ...(target.keyMode === 'service' ? costColumns(await currentPrice(db, target.modelCode, requestedAt), { images: 1 }) : {}),
+        }).where('id', '=', callId).execute()
+        const stored = await storeImage(db, ctx.mediaDir, result.image, {
+          policy: ctx.downloadPolicy ?? strict, ...(ctx.resolve ? { resolve: ctx.resolve } : {}),
+          description: { slot: row.slot, articleSlug: article?.slug ?? '', alt: row.alt, subject },
+        })
+        mediaId = stored.id
+        failure = null
+        break
+      } catch (error) {
+        if (!called) {
+          const code = error instanceof ProviderError ? error.code : 'error'
+          await db.updateTable('ai_calls').set({
+            status: 'failed', finished_at: new Date(), error_code: code.slice(0, 80),
+            error_message: error instanceof Error ? error.message.slice(0, 1000) : null,
+            ...(target.keyMode === 'service' ? maybeCharged.has(code) ? { cost_source: 'pending' as const } : { cost_usd: '0', cost_source: 'provider' as const } : {}),
+          }).where('id', '=', callId).execute()
+        }
+        if (error instanceof MediaError) failure = { code: error.code, message: error.message }
+        else {
+          const known = classify(error)
+          failure = { code: known.code, message: known.message }
+          if (!known.retryable) break
+        }
+        if (attempts < imageAttempts && ctx.imageRetryDelayMs !== 0) await sleep(ctx.imageRetryDelayMs ?? 5_000)
+      }
+    }
+  } catch (error) {
+    failure = classify(error)
+  }
+  const actualVnd = await jobCostVnd(db, job.id, chargeKey)
+  return withTransaction(db, async tx => {
+    const done = await tx.updateTable('article_images').set(mediaId
+      ? { status: 'ready', media_id: mediaId, attempt_count: attempts, error_code: null, error_message: null, lease_token: null, lease_expires_at: null }
+      : {
+          status: row.media_id ? 'ready' : 'failed', attempt_count: attempts, lease_token: null, lease_expires_at: null,
+          error_code: (failure?.code ?? 'image_failed').slice(0, 80),
+          error_message: ((row.media_id ? 'Tạo lại không được, vẫn dùng ảnh cũ. ' : '') + (failure?.message ?? 'Không tạo được ảnh.')).slice(0, 1000),
+        })
+      .where('id', '=', row.id).where('lease_token', '=', claim.leaseToken).where('status', '=', 'generating').executeTakeFirst()
+    // Chi phí đã phát sinh vẫn chốt dù ảnh đã bị hủy hay bài đã đổi.
+    await settleCredits(tx, job.id, actualVnd, chargeKey)
+    await clearOwnImageKey(tx, job.id)
+    await emit(tx, job.customer_id, 'job', job.id)
+    return !Number(done.numUpdatedRows) ? 'lost' : mediaId ? 'ready' : 'failed'
+  })
+}
+
+/** Ảnh đang tạo mà worker đã dừng (hết lease): giữ ảnh cũ, báo lỗi, chốt Credit (chờ đối soát nếu có lần gọi dở). */
+export async function recoverExpiredImages(ctx: WriterContext, now = new Date()): Promise<number> {
+  const rows = await ctx.db.selectFrom('article_images').select(['id', 'job_id', 'media_id', 'lease_token', 'regenerate_count'])
+    .where('status', '=', 'generating').where('lease_expires_at', '<', now).limit(50).execute()
+  let recovered = 0
+  for (const row of rows) {
+    await ctx.db.updateTable('ai_calls').set({
+      status: 'abandoned', finished_at: now, error_code: 'worker_lost',
+      cost_source: sql<'pending' | null>`IF(key_mode = 'service', 'pending', NULL)`,
+    }).where('job_id', '=', row.job_id).where('lease_token', '=', row.lease_token!).where('status', '=', 'running').execute()
+    const chargeKey = imageChargeKey(row.id, row.regenerate_count)
+    const actualVnd = await jobCostVnd(ctx.db, row.job_id, chargeKey)
+    const done = await withTransaction(ctx.db, async tx => {
+      const updated = await tx.updateTable('article_images').set({
+        status: row.media_id ? 'ready' : 'failed', lease_token: null, lease_expires_at: null, error_code: 'worker_lost',
+        error_message: (row.media_id ? 'Tạo lại không được, vẫn dùng ảnh cũ. ' : '') + 'Worker dừng giữa chừng khi tạo ảnh. Bấm tạo lại lần nữa.',
+      }).where('id', '=', row.id).where('lease_token', '=', row.lease_token!).where('status', '=', 'generating').executeTakeFirst()
+      if (!Number(updated.numUpdatedRows)) return false
+      await settleCredits(tx, row.job_id, actualVnd, chargeKey)
+      await clearOwnImageKey(tx, row.job_id)
+      const job = await tx.selectFrom('jobs').select('customer_id').where('id', '=', row.job_id).executeTakeFirstOrThrow()
+      await emit(tx, job.customer_id, 'job', row.job_id)
+      return true
+    })
+    if (done) recovered += 1
+  }
+  return recovered
 }
 
 // ---------------------------------------------------------------------------
@@ -523,7 +703,7 @@ async function settleFailure(ctx: WriterContext, jobId: string, leaseToken: stri
   const { writerMaxAttempts } = await runtimeSettings(ctx.db)
   const retry = error.retryable && job.attempt_count < writerMaxAttempts
   const actualVnd = !retry && job.quota_mode === 'credits' ? await jobCostVnd(ctx.db, jobId) : null
-  return withTransaction(ctx.db, async tx => {
+  const outcome = await withTransaction(ctx.db, async (tx): Promise<RunOutcome> => {
     let query = tx.updateTable('jobs').set(retry ? {
       status: 'queued', writing_stage: null, lease_token: null, lease_expires_at: null,
       available_at: new Date(now.getTime() + (retryDelaysMs[Math.min(job.attempt_count, retryDelaysMs.length) - 1] ?? 30_000)),
@@ -531,7 +711,7 @@ async function settleFailure(ctx: WriterContext, jobId: string, leaseToken: stri
     } : {
       status: 'failed', writing_stage: null, lease_token: null, lease_expires_at: null, completed_at: now,
       connection_encrypted: null, image_connection_encrypted: null, error_code: error.code, error_message: error.message,
-    }).where('id', '=', jobId).where('lease_token', '=', leaseToken).where('status', '=', 'writing')
+    }).where('id', '=', jobId).where('lease_token', '=', leaseToken).where('status', '=', 'writing').where('cancel_requested_at', 'is', null)
     if (expiredBefore) query = query.where('lease_expires_at', '<', expiredBefore)
     const updated = await query.executeTakeFirst()
     if (!Number(updated.numUpdatedRows)) return 'lost'
@@ -544,6 +724,28 @@ async function settleFailure(ctx: WriterContext, jobId: string, leaseToken: stri
     }
     await emit(tx, job.customer_id, 'job', jobId)
     return retry ? 'queued' : 'failed'
+  })
+  // Không cập nhật được: worker khác đã nhận bài, hoặc khách vừa bấm "Dừng viết" (khi đó hủy bài).
+  return outcome === 'lost' ? settleCanceled(ctx, jobId, leaseToken, expiredBefore) : outcome
+}
+
+/**
+ * Dừng theo yêu cầu: chuyển bài sang Đã hủy, trả hạn mức, gói Credit trừ phần AI đã chạy.
+ * Lần gọi AI bị cắt ngang chờ đối soát chi phí như khi worker dừng giữa chừng.
+ */
+async function settleCanceled(ctx: WriterContext, jobId: string, leaseToken: string, expiredBefore?: Date): Promise<RunOutcome> {
+  const now = new Date()
+  return withTransaction(ctx.db, async tx => {
+    const job = await tx.selectFrom('jobs').select(['id', 'customer_id', 'status', 'quota_mode', 'attempt_count', 'lease_token', 'lease_expires_at', 'cancel_requested_at'])
+      .where('id', '=', jobId).forUpdate().executeTakeFirst()
+    if (!job || job.status !== 'writing' || job.lease_token !== leaseToken || !job.cancel_requested_at) return 'lost'
+    if (expiredBefore && !(job.lease_expires_at && job.lease_expires_at < expiredBefore)) return 'lost'
+    await tx.updateTable('ai_calls').set({
+      status: 'abandoned', finished_at: now, error_code: 'canceled',
+      cost_source: sql<'pending' | null>`IF(key_mode = 'service', 'pending', NULL)`,
+    }).where('job_id', '=', jobId).where('lease_token', '=', leaseToken).where('status', '=', 'running').execute()
+    await finishCanceled(tx, job, now)
+    return 'canceled'
   })
 }
 

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import type { Currency, PriceListItem, PricingMode } from '@crm/core'
 import { routes } from '@crm/core/mode'
 import { Calculator } from '@/components/icons'
-import { Button, ButtonLink, Drawer, Field, Notice, Select, TextInput } from '@/components/ui'
+import { Button, ButtonLink, DatePicker, Drawer, Field, Notice, Select, TextInput } from '@/components/ui'
 import { decimal, localInput, number } from '@/components/providers/format'
 import { useOperation } from '@/components/providers/use-operation'
 import drawer from '@/components/providers/drawer.module.css'
@@ -105,7 +105,7 @@ export function PriceDrawer({ data, initial, copy, provider, close, saved }: Pro
                   </label>)}
                 </div>
               </fieldset>
-              <Field label="Hiệu lực từ"><TextInput required name="effectiveAt" type="datetime-local" lang="vi" defaultValue={effectiveAt} /></Field>
+              <Field label="Hiệu lực từ"><DatePicker required time name="effectiveAt" defaultValue={effectiveAt} /></Field>
             </div>
             {!data.rate && <Field label="Tỷ giá USD sang VND" hint="Chưa đặt tỷ giá trong Cài đặt. Nhập số đồng cho 1 USD.">
               <TextInput required name="rate" inputMode="decimal" value={rate} onChange={event => setRate(event.target.value)} />

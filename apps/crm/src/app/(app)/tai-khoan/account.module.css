@@ -1,5 +1,5 @@
 /* Khung cũ vẫn chèn một thanh mặc định trước trang Tài khoản. */
-:global(main) > :global(.topbar):has(~ .account) { display: none; }
+:global(main):has(.account) > :global(.topbar) { display: none; }
 .content {
   max-width: 1016px;
   display: grid;

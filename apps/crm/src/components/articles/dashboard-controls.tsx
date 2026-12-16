@@ -1,5 +1,6 @@
 'use client'
 
+import Form from 'next/form'
 import { useEffect, useRef } from 'react'
 import { Search } from '@/components/icons'
 import { TextInput } from '@/components/ui'
@@ -17,7 +18,7 @@ export function DashboardSearch({ company }: { company: boolean }) {
     return () => window.removeEventListener('keydown', focus)
   }, [])
   const label = company ? 'Tìm bài, website, khách hàng' : 'Tìm bài, website'
-  return <form ref={form} action="/bai-viet" role="search">
+  return <Form ref={form} action="/bai-viet" role="search">
     <TextInput type="search" name="q" icon={<Search />} placeholder={label} aria-label={label} suffix={<kbd>⌘K</kbd>} />
-  </form>
+  </Form>
 }

@@ -9,9 +9,10 @@ export interface ChatBody {
   response_format?: unknown
 }
 
-/** Phản hồi giả cho /chat/completions. Trả undefined để dùng phản hồi mặc định "OK". */
-export type ChatHandler = (body: ChatBody) => { status?: number, content?: string, finishReason?: string, usage?: { prompt_tokens: number, completion_tokens: number } | null, error?: string } | undefined
-export type ImageHandler = (body: { model: string, prompt: string, size?: string }) => { status?: number, error?: string } | undefined
+type Reply<T> = T | undefined | Promise<T | undefined>
+/** Phản hồi giả cho /chat/completions. Trả undefined để dùng phản hồi mặc định "OK". Trả Promise để giữ yêu cầu chờ. */
+export type ChatHandler = (body: ChatBody) => Reply<{ status?: number, content?: string, finishReason?: string, usage?: { prompt_tokens: number, completion_tokens: number } | null, error?: string }>
+export type ImageHandler = (body: { model: string, prompt: string, size?: string }) => Reply<{ status?: number, error?: string }>
 
 /** Máy chủ giả lập API tương thích OpenAI, chạy trên 127.0.0.1 cho test. Không gọi AI thật. */
 export interface FakeOpenAi {
@@ -69,7 +70,7 @@ export async function startFakeOpenAi(options: { apiKey?: string, models?: strin
     }
     if (request.method === 'POST' && path === '/chat/completions') {
       if (!model || !state.models.includes(model)) return json(404, { error: { message: `The model ${model} does not exist` } })
-      const custom = state.chat?.(body as ChatBody)
+      const custom = await state.chat?.(body as ChatBody)
       if (custom?.status && custom.status >= 400) return json(custom.status, { error: { message: custom.error ?? 'Lỗi giả lập' } })
       const usage = custom?.usage === undefined ? { prompt_tokens: 12, completion_tokens: 1 } : custom.usage
       return json(200, {
@@ -79,7 +80,7 @@ export async function startFakeOpenAi(options: { apiKey?: string, models?: strin
     }
     if (request.method === 'POST' && path === '/images/generations') {
       if (!model || !state.models.includes(model)) return json(404, { error: { message: `The model ${model} does not exist` } })
-      const custom = state.image?.(body as { model: string, prompt: string })
+      const custom = await state.image?.(body as { model: string, prompt: string })
       if (custom?.status && custom.status >= 400) return json(custom.status, { error: { message: custom.error ?? 'Lỗi giả lập' } })
       return json(200, { created: 1, data: [{ b64_json: png.toString('base64') }] })
     }

@@ -163,3 +163,6 @@
   .sidebar { overflow-y: auto; }
   .nav { flex: none; }
 }
+
+/* Vùng nội dung trang (bọc để chạy hiệu ứng chuyển trang). */
+.page { min-width: 0; }

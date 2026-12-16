@@ -3,7 +3,7 @@ import { withTransaction, type Database, type Tx } from '@crm/db'
 import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
 import { notFound, UserError } from '../errors.ts'
 import { cancelJob, type Actor } from '../jobs/create.ts'
-import { composeArticle, type ArticleImage } from '../jobs/manage.ts'
+import { composeArticle, imageInArticle, type ArticleImage } from '../jobs/manage.ts'
 import { readStoredWebp } from '../media/media.ts'
 import { runtimeSettings } from '../settings/runtime.ts'
 import { webhookTarget } from '../sites/sites.ts'
@@ -119,7 +119,7 @@ async function complete(ctx: DeliveryContext, claim: DeliveryClaim, result: Comp
     if (state === 'delivered' && delivery.event === 'article.ready') {
       // Website có thể đang dùng link ảnh: không tự xóa các file này nữa.
       const media = await tx.selectFrom('article_images').select('media_id').where('job_id', '=', delivery.job_id)
-        .where('status', '=', 'ready').where('media_id', 'is not', null).execute()
+        .where('status', 'in', ['ready', 'queued', 'generating']).where('media_id', 'is not', null).execute()
       const ids = media.map(row => row.media_id!)
       if (ids.length) await tx.updateTable('media_files').set({ delivered_at: now }).where('id', 'in', ids).where('delivered_at', 'is', null).execute()
     }
@@ -132,7 +132,7 @@ async function complete(ctx: DeliveryContext, claim: DeliveryClaim, result: Comp
 async function webhookImages(db: Database, mediaDir: string, images: readonly ArticleImage[]) {
   const files = []
   for (const image of images) {
-    if (image.status !== 'ready') continue
+    if (!imageInArticle(image)) continue
     const bytes = image.mediaId ? await readStoredWebp(db, mediaDir, image.mediaId).catch(() => null) : null
     if (!bytes || !image.url || !image.fileName || !image.width || !image.height) {
       const label = image.slot === 0 ? 'ảnh đại diện' : `ảnh trong bài số ${image.slot}`
@@ -304,6 +304,7 @@ export interface DeliverySummary {
   keyword: string
   siteId: string
   siteName: string
+  siteDomain: string
   event: DeliveryEvent
   status: DeliveryStatus
   attemptCount: number
@@ -316,7 +317,7 @@ export interface DeliverySummary {
   updatedAt: Date
 }
 
-const summaryColumns = ['d.id', 'd.job_id', 'j.keyword', 'j.site_id', 's.name as site_name', 'd.event', 'd.status', 'd.attempt_count',
+const summaryColumns = ['d.id', 'd.job_id', 'j.keyword', 'j.site_id', 's.name as site_name', 's.domain as site_domain', 'd.event', 'd.status', 'd.attempt_count',
   'd.http_status', 'd.error_message', 'd.id_post', 'd.next_attempt_at', 'd.delivered_at', 'd.created_at', 'd.updated_at'] as const
 
 function baseQuery(db: Database) {
@@ -324,7 +325,7 @@ function baseQuery(db: Database) {
 }
 type SummaryRow = Awaited<ReturnType<ReturnType<typeof baseQuery>['executeTakeFirstOrThrow']>>
 const toSummary = (row: SummaryRow): DeliverySummary => ({
-  id: row.id, jobId: row.job_id, keyword: row.keyword, siteId: row.site_id, siteName: row.site_name, event: row.event, status: row.status,
+  id: row.id, jobId: row.job_id, keyword: row.keyword, siteId: row.site_id, siteName: row.site_name, siteDomain: row.site_domain, event: row.event, status: row.status,
   attemptCount: row.attempt_count, httpStatus: row.http_status, errorMessage: row.error_message, idPost: row.id_post as string | number | null,
   nextAttemptAt: row.next_attempt_at, deliveredAt: row.delivered_at, createdAt: row.created_at, updatedAt: row.updated_at,
 })

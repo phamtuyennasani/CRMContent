@@ -27,7 +27,7 @@
 .history th:last-child, .history td:last-child { text-align: right; }
 .history td:first-child { overflow-wrap: anywhere; }
 .history a:not(:global(.btn)) { font: var(--type-label-bold); color: var(--ink); text-decoration: none; }
-.history a:hover { text-decoration: underline; }
+.history a:not(:global(.btn)):hover { color: var(--accent); }
 .held { color: var(--status-wait-ink); }
 .own { color: var(--ink-2); }
 .empty, .history :global(.pagination) { margin: 0; padding: 12px 20px 20px; font: var(--type-small); color: var(--ink-3); }

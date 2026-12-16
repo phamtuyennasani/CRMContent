@@ -1,0 +1,67 @@
+# Push lên main: kiểm tra kiểu và test, đạt thì gửi mã nguồn lên VPS để build bản production rồi chuyển sang.
+# VPS chỉ chuyển sang bản mới khi build xong và trang trả lời được; lỗi thì giữ hoặc quay về bản cũ.
+# Cần 2 secret của repo: VPS_SSH_KEY (khóa deploy riêng) và VPS_KNOWN_HOSTS (khóa máy chủ của VPS).
+name: Deploy production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  VPS_HOST: 160.22.107.212
+  VPS_USER: crmdeploy
+
+jobs:
+  check:
+    name: Kiểm tra
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  deploy:
+    name: Deploy lên VPS
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://content.clawfree.io.vn
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chuẩn bị khóa SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          test -n "$VPS_SSH_KEY" && test -n "$VPS_KNOWN_HOSTS" || { echo "::error::Thiếu secret VPS_SSH_KEY hoặc VPS_KNOWN_HOSTS"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+      - name: Gửi mã nguồn, build và chuyển bản
+        run: |
+          git archive --format=tar.gz HEAD \
+            | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+                "$VPS_USER@$VPS_HOST" "${GITHUB_SHA::12}"
+      - name: Kiểm tra trang
+        run: curl -fsS -o /dev/null -w 'login %{http_code}\n' https://content.clawfree.io.vn/login
+      - name: Xóa khóa
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

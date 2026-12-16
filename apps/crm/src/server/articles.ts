@@ -1,8 +1,8 @@
 import 'server-only'
 import { notFound } from 'next/navigation'
 import {
-  availableModels, canUse, creditHold, creditQuote, currentPrice, customerBalance, evaluateSeoFields, getDelivery, getJob,
-  jobCostVnd, listConnections, listJobs, mediaPrefix, runtimeSettings, sanitizeArticleContent,
+  availableModels, canUse, creditHoldsByImages, creditQuote, maxInlineImages, currentPrice, customerBalance, evaluateSeoFields, seoReportVersion, getDelivery, getJob,
+  jobCostVnd, listConnections, readyMaxAttempts, deliverySettings, imageCreditHold, imageHolds, maxImageRegenerations, planOf, ownProviderCode, listJobs, mediaPrefix, runtimeSettings, sanitizeArticleContent,
   startOfVietnamDay, UserError, type Actor, type JobStatus, type DeliveryStatus, type Outline, type ResearchReview, type SeoReport,
 } from '@crm/core'
 import { sql, type Database } from '@crm/db'
@@ -54,7 +54,7 @@ export function jobQuery({ db, actor, companyAdmin }: Context, params: Params) {
 
 export const commonColumns = [
   'j.id', 'j.site_id', 'j.keyword', 'j.status', 'j.writing_stage', 'j.created_at', 'j.scheduled_at', 'j.started_at',
-  'j.completed_at', 'j.publication_canceled_at', 'j.lease_expires_at', 's.domain', 'd.status as delivery', 'd.id_post',
+  'j.completed_at', 'j.publication_canceled_at', 'j.lease_expires_at', 'j.cancel_requested_at', 's.domain', 'd.status as delivery', 'd.id_post',
 ] as const
 
 export const failedWrite = sql<boolean>`j.status = 'failed' and not exists (
@@ -182,20 +182,46 @@ export async function readArticle(ctx: Context, id: string) {
     row.is_translation ? db.selectFrom('job_inputs').select('translation_source').where('job_id', '=', job.id).executeTakeFirst() : null,
     ctx.companyAdmin && job.keyMode === 'service' ? jobCostVnd(db, job.id) : null,
   ])
+  const [request, site, acknowledged, sending, holds] = await Promise.all([
+    db.selectFrom('jobs').select(['client_request_id', 'image_model_code', 'image_provider_code', 'image_cover', 'inline_images', 'customer_id'])
+      .where('id', '=', job.id).executeTakeFirstOrThrow(),
+    db.selectFrom('sites').select('webhook_url').where('id', '=', job.siteId).executeTakeFirst(),
+    db.selectFrom('deliveries').select(['id', 'acknowledged_at']).where('job_id', '=', job.id).execute(),
+    deliverySettings(db),
+    job.generateImages ? imageHolds(db, job.id) : {},
+  ])
+  // Gói Credit: mức giữ cho một lần tạo lại ảnh, để hiện trước khi bấm.
+  let imageQuote: string | null = null
+  if (job.generateImages && request.image_model_code && request.image_provider_code !== ownProviderCode) {
+    const customer = await db.selectFrom('customers').select(['key_mode', 'quota_mode', 'daily_limit', 'monthly_limit', 'credit_value_vnd', 'max_length', 'starts_at', 'ends_at'])
+      .where('id', '=', request.customer_id).executeTakeFirst()
+    const plan = customer ? planOf(customer, []) : null
+    if (plan?.kind === 'credits') imageQuote = await imageCreditHold(db, { creditValueVnd: plan.creditValueVnd, imageModel: request.image_model_code })
+      .then(hold => hold.amount, () => null)
+  }
   const article = job.article
   const report = saved?.seo_report as unknown as SeoReport | null
-  const seo = !article ? null : Array.isArray(report?.findings) && report.metrics ? report : evaluateSeoFields({
+  const seo = !article ? null : report?.version === seoReportVersion && Array.isArray(report.findings) && report.metrics ? report : evaluateSeoFields({
     keyword: article.FocusKeyword || job.keyword, title: article.SeoTitle, articleTitle: article.Title,
     description: article.Description, slug: article.Slug, contentHtml: article.Content, siteUrl: 'https://' + row.domain,
-    locale: job.locale, targetWords: job.targetWords,
+    locale: job.locale, targetWords: job.targetWords, relatedKeywords: article.Keywords ?? [],
   })
   const html = article ? sanitizeArticleContent(article.Content, { mediaPrefix: mediaPrefix(baseUrl) }) : ''
   const outline = (progress?.outline as unknown as { outline?: Outline } | null)?.outline
   const research = progress?.research_review as unknown as ResearchReview | null
-  const links = saved?.internal_link_report as { candidates: number, used: string[] } | null
+  const links = saved?.internal_link_report as { candidates: number, used: string[], items?: { title: string, url: string }[] } | null
   const parent = input?.translation_source as { Content?: string } | null
   const original = parent?.Content ? sanitizeArticleContent(parent.Content) : null
-  return { job, row, versions, deliveries, calls, seo, html, outline, research, links, original, cost }
+  const extra = {
+    clientRequestId: request.client_request_id, imageModel: request.image_model_code, customerId: request.customer_id,
+    imageCover: Number(request.image_cover) === 1, inlineImages: Number(request.inline_images),
+    webhookUrl: site?.webhook_url ?? null, readyMaxAttempts, retryMinutes: sending.retryMinutes, failedMaxAttempts: sending.failedMaxAttempts,
+    acknowledged: Object.fromEntries(acknowledged.map(d => [d.id, d.acknowledged_at])) as Record<string, Date | null>,
+    imageHolds: holds as Record<string, string>, imageQuote, maxImageRegenerations, ownImages: request.image_provider_code === ownProviderCode,
+    imageCounts: Object.fromEntries((await db.selectFrom('article_images').select(['id', 'regenerate_count']).where('job_id', '=', job.id).execute())
+      .map(row => [row.id, row.regenerate_count])) as Record<string, number>,
+  }
+  return { job, row, versions, deliveries, calls, seo, html, outline, research, links, original, cost, extra }
 }
 export type ArticleDetail = Awaited<ReturnType<typeof readArticle>>
 
@@ -220,12 +246,13 @@ export async function writerOptions(ctx: Context, customer: string, at: Date, wo
   const selected = models.find(m => m.code === model) ?? models.find(m => plan?.kind !== 'credits' || m.quote) ?? models[0]
   const imageModels = await Promise.all((!company || (owner?.allow_images && plan?.kind !== 'own') ? images : []).map(async m => {
     const priced = plan?.kind !== 'credits' || (await currentPrice(db, m.code, at))?.mode === 'image'
-    const hold = plan?.kind === 'credits' && selected?.quote && priced
-      ? await creditHold(db, { ...plan, textModel: selected.code, imageModel: m.code, words, at }) : null
-    return { code: m.code, label: m.name, provider: names.get(m.providerCode), priced, total: hold ? Number(hold.amount) : null }
+    // Mức giữ theo số ảnh: holds[i] là tổng Credit giữ khi tạo i + 1 ảnh.
+    const holds = plan?.kind === 'credits' && selected?.quote && priced
+      ? await creditHoldsByImages(db, { ...plan, textModel: selected.code, imageModel: m.code, words, at }) : null
+    return { code: m.code, label: m.name, provider: names.get(m.providerCode), priced, holds }
   }))
   return {
-    customer: id, balance, models, imageModels, model: selected?.code ?? '', research: settings.researchEnabled,
+    customer: id, balance, models, imageModels, maxInlineImages, model: selected?.code ?? '', research: settings.researchEnabled,
     keys: connections.filter(c => c.purpose === 'text').map(({ id, name, model, isDefault }) => ({ id, name, model, isDefault })),
     ownImage: connections.find(c => c.purpose === 'image' && c.isDefault)?.model,
   }

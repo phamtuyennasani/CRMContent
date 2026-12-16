@@ -4,7 +4,9 @@ import { Badge, ButtonLink, Card, EmptyState, Notice, StatusBadge, Topbar } from
 import { ArticleAction, CopyText, MainAction, PrintArticle } from '@/components/articles/actions'
 import { LiveUpdates } from '@/components/articles/live'
 import { language, number, sendState, shortId, source, stamp, time, value, writeState, type Params } from '@/components/articles/format'
+import { WritingView } from '@/components/articles/writing-view'
 import { activeJob, articleContext, readArticle, type ArticleDetail } from '@/server/articles'
+import { readWritingLive } from '@/server/writing'
 import { DeliveryLog, Editorial, Technical } from './panels'
 import styles from './detail.module.css'
 
@@ -86,7 +88,39 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
     : row.delivery === 'sending' || row.delivery === 'pending' ? 'Bài đang chờ giao hoặc đang giao' : ''
   const locales = [...new Set(versions.map(v => v.locale))]
   const localized = versions.filter(v => v.locale === job.locale)
-  const live = activeJob(row)
+  const live = activeJob(row) || job.images.some(image => image.status === 'queued' || image.status === 'generating')
+  const languages = <div className={styles.languages}>
+      Ngôn ngữ
+      {locales.map(code => {
+        const v = versions.find(item => item.locale === code)!
+        const error = code === job.locale ? job.status === 'failed' : v.status === 'failed'
+        return <Link key={code} href={code === job.locale ? path : '/bai-viet/' + v.id}
+          data-error={error} aria-current={code === job.locale ? 'page' : undefined}>
+          {error && '! '}{language(code)}{error && ' · Lỗi viết'}
+        </Link>
+      })}
+      <details>
+        <summary>Lần viết {shortId(job.id)}{localized[0]?.id === job.id && ' · mới nhất'}<ChevronDown14 /></summary>
+        <div>{localized.map(v => <Link key={v.id} href={'/bai-viet/' + v.id} aria-current={job.id === v.id ? 'page' : undefined}>
+          {shortId(v.id)} · {stamp(v.created_at)}
+        </Link>)}</div>
+      </details>
+    </div>
+
+  // Bài chưa xong (hoặc đã dừng giữa chừng): trang theo dõi tiến trình, tự hỏi lại mỗi vài giây.
+  if (['scheduled', 'queued', 'writing'].includes(job.status) || (job.status === 'canceled' && !article)) {
+    const progress = await readWritingLive(ctx, job.id)
+    return <>
+      <div className={styles.bar}>
+        <Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: job.keyword }]} actions={
+          <span className="live-label"><span className="pulse-dot" />Cập nhật trực tiếp</span>
+        } />
+      </div>
+      <WritingView initial={progress} send={[sendTone, sendLabel]} source={`${source(row)} · ${stamp(job.scheduledAt ?? job.createdAt)}`}
+        languages={languages} canDelete={!blocked && job.status === 'canceled'} canRewrite={!ctx.companyAdmin || job.keyMode === 'service'} />
+    </>
+  }
+
   return <>
     <div className={styles.bar}>
       <Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: job.keyword }]} actions={
@@ -102,23 +136,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
           {job.missingImages > 0 && <Link href={path + '?tab=edit'}><Badge status="attention">Thiếu {job.missingImages} ảnh</Badge></Link>}
         </div>
         <h1>{article?.Title || job.keyword}</h1>
-        <div className={styles.languages}>
-          Ngôn ngữ
-          {locales.map(code => {
-            const v = versions.find(item => item.locale === code)!
-            const error = code === job.locale ? job.status === 'failed' : v.status === 'failed'
-            return <Link key={code} href={code === job.locale ? path : '/bai-viet/' + v.id}
-              data-error={error} aria-current={code === job.locale ? 'page' : undefined}>
-              {error && '! '}{language(code)}{error && ' · Lỗi viết'}
-            </Link>
-          })}
-          <details>
-            <summary>Lần viết {shortId(job.id)}{localized[0]?.id === job.id && ' · mới nhất'}<ChevronDown14 /></summary>
-            <div>{localized.map(v => <Link key={v.id} href={'/bai-viet/' + v.id} aria-current={job.id === v.id ? 'page' : undefined}>
-              {shortId(v.id)} · {stamp(v.created_at)}
-            </Link>)}</div>
-          </details>
-        </div>
+        {languages}
       </div>
       <div className={styles.primary}>
         {seo && <Link className={styles.score} href={path + '?tab=edit'}>
@@ -143,7 +161,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
       </Link>)}
     </nav>
     {!tab && <div className={styles.layout}>
-      {article ? <Card className={styles.article}>
+      {article ? <Card className={styles.article} data-pdf="article">
         {article.Image && <img src={article.Image.Url} alt={article.Image.Alt} />}
         {article.Desc && <p className={styles.lead}>{article.Desc}</p>}
         <article lang={job.locale} dangerouslySetInnerHTML={{ __html: html }} />
@@ -151,12 +169,13 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
         : live ? 'Tiến độ được cập nhật tự động.' : 'Chưa có nội dung bài viết.'} />}
       <aside className="stack"><SeoPanel data={data} /><Timeline data={data} now={now} /></aside>
     </div>}
-    {tab === 'edit' && <Editorial data={data} />}
-    {tab === 'delivery' && <DeliveryLog data={data} />}
-    {tab === 'tech' && <Technical data={data} pricing={ctx.companyAdmin && job.keyMode === 'service'} />}
+    {tab === 'edit' && <Editorial data={data} admin={ctx.companyAdmin} />}
+    {tab === 'delivery' && <DeliveryLog data={data} selected={value(query.d)} admin={ctx.companyAdmin} />}
+    {tab === 'tech' && <Technical data={data} pricing={ctx.companyAdmin && job.keyMode === 'service'} errorsOnly={value(query.calls) === 'error'}
+      companyAdmin={ctx.companyAdmin} />}
     <div className={styles.secondary}>
       {article && <>
-        <ArticleAction {...action} operation="copy" /><PrintArticle />
+        <ArticleAction {...action} operation="copy" />{!tab && <PrintArticle title={article.Title} slug={article.Slug} />}
         {(!ctx.companyAdmin || job.keyMode === 'service') && <ArticleAction {...action} operation="rewrite" images={job.generateImages} own={job.keyMode === 'own'} />}
       </>}
       {!['scheduled', 'queued'].includes(job.status) && <ArticleAction {...action} operation="delete" disabled={!!blocked}>Xóa bài</ArticleAction>}

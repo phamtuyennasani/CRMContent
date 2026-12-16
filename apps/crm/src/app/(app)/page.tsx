@@ -1,8 +1,9 @@
+import Form from 'next/form'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { canUse, featureLabel, homePath, vietnamDay } from '@crm/core'
 import { ArrowUpRight, Bell, Check16, Clock14, Plus, Warning17 } from '@/components/icons'
-import { Badge, Button, ButtonLink, Card, EmptyState, Field, PageHeader, StatTile, StatusBadge, Table, Tabs, TextInput, Topbar } from '@/components/ui'
+import { Badge, Button, ButtonLink, Card, DateRangePicker, EmptyState, Field, PageHeader, StatTile, StatusBadge, Table, Tabs, Topbar } from '@/components/ui'
 import { ArticleAction } from '@/components/articles/actions'
 import { DashboardChart } from '@/components/articles/dashboard-chart'
 import { DashboardSearch } from '@/components/articles/dashboard-controls'
@@ -98,13 +99,12 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
     <div className={styles.filters}>
       <Tabs label="Khoảng ngày" items={tabs} current={tabs.find((_, i) => ['today', '', 'month', 'custom'][i] === period)?.href ?? tabs[1]!.href} />
       <ScopeFilters scope={scope} path="/" params={params} />
-      {period === 'custom' && <form>
+      {period === 'custom' && <Form action="/" scroll={false}>
         <input type="hidden" name="period" value="custom" />
         {Object.entries(filters).map(([k, v]) => <input type="hidden" key={k} name={k} value={value(v)} />)}
-        <Field label="Từ ngày"><TextInput type="date" name="from" defaultValue={range.from} required /></Field>
-        <Field label="Đến ngày"><TextInput type="date" name="to" defaultValue={range.until} required /></Field>
+        <Field label="Khoảng ngày"><DateRangePicker names={['from', 'to']} defaultValue={{ from: range.from, to: range.until }} required /></Field>
         <Button type="submit">Áp dụng</Button>
-      </form>}
+      </Form>}
     </div>
     <div className={styles.sections}>
       {!!checklist.length && <Card title="Bắt đầu">

@@ -21,7 +21,7 @@
 .table :is(th, td):first-child { padding-inline: 10px 2px; }
 .table code { font: var(--type-code); color: var(--ink-body); }
 .table td a { font: var(--type-caption); color: var(--accent); text-decoration: none; }
-.table td a:hover { text-decoration: underline; }
+.table td a:hover { color: var(--accent-ink); }
 .table :global(.ck) { vertical-align: middle; }
 .table :global(.bx) { border-radius: 5px; }
 .table :global(.badge) { padding-block: 3px; }

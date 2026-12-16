@@ -1,14 +1,14 @@
 'use client'
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { Filter, Search17, X13 } from '@/components/icons'
-import { Button, Checkbox, Dialog, Drawer, Field, Select, StatusBadge, Table, TextInput } from '@/components/ui'
+import { Button, Checkbox, DateRangePicker, Dialog, Drawer, Field, Select, StatusBadge, Table, TextInput } from '@/components/ui'
 import { ArticleAction, MainAction } from '@/components/articles/actions'
 import { credit, date, dateLabel, delivery, elapsed, href, language, number, sendState, shortId, source, stages, stalled, stamp, time, value, writeState, writing, type Params } from '@/components/articles/format'
 import type { ArticleRow, Scope } from '@/server/articles'
 import styles from './list.module.css'
+import { useAppRouter } from '@/components/shell/navigation'
 
 const quick = { running: 'Đang chạy', failed: 'Lỗi viết', delivery: 'Lỗi giao', scheduled: 'Chờ đến lịch' }
 const special: Record<string, string> = { errors: 'Tất cả lỗi', overdue: 'Lịch đã quá giờ', recovery: 'Chờ phục hồi', cost: 'Chưa có chi phí', credit: 'Chờ đối soát' }
@@ -22,7 +22,7 @@ const options: Record<string, Record<string, string>> = {
 export function Filters({ scope, params, counts, now }: {
   scope: Scope, params: Params, counts: Record<keyof typeof quick, number>, now: Date
 }) {
-  const router = useRouter()
+  const router = useAppRouter()
   const [open, setOpen] = useState(false)
   const [customer, setCustomer] = useState(value(params.customer))
   const [search, setSearch] = useState(value(params.q))
@@ -86,8 +86,7 @@ export function Filters({ scope, params, counts, now }: {
             {Object.entries(options[key]!).map(([v, name]) => <option value={v} key={v}>{name}</option>)}
           </Select>
         </Field>)}
-        <Field label="Từ ngày"><TextInput type="date" name="from" defaultValue={from} /></Field>
-        <Field label="Đến ngày"><TextInput type="date" name="to" defaultValue={to} /></Field>
+        <Field label="Khoảng ngày"><DateRangePicker names={['from', 'to']} defaultValue={{ from, to }} /></Field>
         <Button variant="secondary" onClick={() => {
           const localDay = (days: number) => new Date(now.getTime() + 25_200_000 - days * 86_400_000).toISOString().slice(0, 10)
           router.push(link({ from: localDay(13), to: localDay(0) }))

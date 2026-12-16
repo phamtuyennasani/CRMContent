@@ -306,6 +306,10 @@ export interface Jobs {
    */
   available_at: Date;
   /**
+   * Yêu cầu dừng bài đang viết
+   */
+  cancel_requested_at: Date | null;
+  /**
    * Idempotency-Key
    */
   client_request_id: string;
@@ -325,8 +329,16 @@ export interface Jobs {
    * Key tạo ảnh riêng; xóa khi bài kết thúc
    */
   image_connection_encrypted: string | null;
+  /**
+   * Có tạo ảnh đại diện
+   */
+  image_cover: Generated<number>;
   image_model_code: string | null;
   image_provider_code: string | null;
+  /**
+   * Số ảnh trong bài
+   */
+  inline_images: Generated<number>;
   is_translation: Generated<number>;
   key_mode: "own" | "service";
   keyword: string;

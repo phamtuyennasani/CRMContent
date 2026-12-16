@@ -14,7 +14,8 @@
 .chips { gap: 8px; }
 .chips a { display: flex; align-items: center; gap: 14px; padding: 7px 10px; background: var(--accent-soft); font: var(--type-caption-medium); text-decoration: none; border-radius: 16px; overflow-wrap: anywhere; }
 .chips a:last-child { background: none; color: var(--ink-2); font-weight: 600; }
-.chips a:hover, .versions a:hover, .table a:hover { text-decoration: underline; }
+.chips a:hover { color: var(--accent-ink); }
+.versions a:hover, .table a:not(:global(.btn)):hover { color: var(--accent); }
 .bulk { background: var(--ink); padding: 10px 12px 10px 16px; border-radius: 14px; gap: 12px; margin-bottom: 12px; color: var(--ink-on-accent); font: var(--type-label); }
 .bulk > span { margin-right: auto; opacity: .7; font: var(--type-caption); }
 .bulk > button { min-height: 34px; }
@@ -24,11 +25,11 @@
 .bulk > button:hover { color: var(--ink); }
 .table { table-layout: fixed; }
 .table th:first-child { width: 38px; }
-.table th:nth-child(3) { width: 14%; }
+.table th:nth-child(3) { width: 16%; }
 .table th:nth-child(4) { width: 11%; }
 .table .customer { width: 9%; }
 .table .model { width: 7%; }
-.table th:has(+ .cost), .table th:nth-last-child(2):not(.cost) { width: 12%; }
+.table th:has(+ .cost), .table th:nth-last-child(2):not(.cost) { width: 11%; }
 .table .cost { width: 7%; text-align: right; }
 .table th:last-child { width: 144px; }
 .table td:last-child { padding-inline: 4px 8px; }

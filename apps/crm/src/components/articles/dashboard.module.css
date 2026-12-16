@@ -1,7 +1,7 @@
 /* Chỉ trang tổng quan có thanh tìm kiếm riêng thay cho thanh mặc định của khung. */
-:global(main):has(> .dashboard) > :global(.topbar) { display: none; }
+:global(main):has(.dashboard) > :global(.topbar) { display: none; }
 .dashboard { --field-height: 40px; }
-.dashboard :global(.topbar) form { width: min(280px, 100%); font: var(--type-secondary); }
+.dashboard :global(.topbar) form { width: 280px; max-width: 100%; font: var(--type-secondary); }
 .dashboard :global(.topbar) input { font: var(--type-secondary); text-overflow: ellipsis; }
 .dashboard :global(.topbar) kbd { background: var(--bg-app); color: var(--ink-2); white-space: nowrap; }
 .dashboard :global(.page-header) { padding-top: 2px; }
@@ -26,7 +26,7 @@
 .sections :global(.card-header) > :global(.ui-actions) { font: var(--type-caption); color: var(--ink-3); }
 .sections :global(.card-header) h3 { color: var(--ink); }
 .sections :global(.card-header) a:not(:global(.tabs) a) { text-decoration: none; font: var(--type-label-bold); }
-.sections a:hover { text-decoration: underline; }
+.sections a:not(:global(.btn)):not(:global(.tabs) a):hover { color: var(--accent-ink); }
 .clean { color: var(--status-success-ink); font: var(--type-label-bold); background: var(--accent-tint); padding: 14px 20px; border-radius: 14px; }
 .sections .issues { padding: 22px; }
 .issues h2 > span { color: var(--status-error-ink); background: var(--status-error-bg); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; }

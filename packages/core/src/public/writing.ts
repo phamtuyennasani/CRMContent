@@ -5,7 +5,7 @@ import { seal, unseal } from '../crypto.ts'
 import { normalizeBaseUrl } from '../ai/openai.ts'
 import { availableModels } from '../ai/providers.ts'
 import { planActive, planOf, type Plan } from '../customers/plan.ts'
-import { creditQuote, customerBalance } from '../customers/quota.ts'
+import { creditQuote, customerBalance, maxInlineImages } from '../customers/quota.ts'
 import { createJob, type CreateOptions, type CreatedJob, type JobLink } from '../jobs/create.ts'
 import { composeArticle } from '../jobs/manage.ts'
 import { contentIdSchema } from '../sites/catalog.ts'
@@ -43,6 +43,9 @@ export const writingFields = z.object({
   article_ref: articleRefSchema.optional(),
   translation_of_job_id: z.uuid().optional(),
   generate_images: z.boolean().optional(),
+  /** Có ảnh đại diện (mặc định có) và số ảnh trong bài (mặc định 2), khi generate_images. */
+  image_cover: z.boolean().optional(),
+  inline_images: z.number().int().min(0).max(maxInlineImages).optional(),
   image_model: z.string().trim().min(1).max(160).optional(),
 })
 export type Writing = z.infer<typeof writingFields>
@@ -155,6 +158,8 @@ export async function createSiteJob(ctx: PublicContext, writing: Writing, option
     scheduleAt: options.scheduledAt ?? null, autoDeliver: options.mode === 'scheduled', clientRequestId: options.clientRequestId,
     key: keyMode === 'own' ? { source: 'own' } : { source: 'service', model: writing.model },
     ...(writing.generate_images ? { generateImages: true } : {}), ...(writing.image_model ? { imageModel: writing.image_model } : {}),
+    ...(writing.generate_images && (writing.image_cover !== undefined || writing.inline_images !== undefined)
+      ? { images: { ...(writing.image_cover !== undefined ? { cover: writing.image_cover } : {}), ...(writing.inline_images !== undefined ? { inline: writing.inline_images } : {}) } } : {}),
   }, now, createOptions)
 }
 

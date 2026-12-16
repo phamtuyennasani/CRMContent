@@ -1,10 +1,11 @@
 'use client'
 
+import Form from 'next/form'
 import { useEffect, useRef, useState } from 'react'
 import type { DeliveryStatus } from '@crm/core'
 import { routes } from '@crm/core/mode'
 import { Filter, Search17 } from '@/components/icons'
-import { Button, ButtonLink, Chip, Field, Select, TextInput } from '@/components/ui'
+import { Button, ButtonLink, Chip, DateRangePicker, Field, Select, TextInput } from '@/components/ui'
 import { number } from '@/components/providers/format'
 import type { DeliveryData } from '@/server/deliveries'
 import { events, statuses } from './status'
@@ -37,7 +38,7 @@ export function DeliveryFilters({ filters, sites, customers, counts }: Pick<Deli
     }
   }, [expanded])
   return (
-    <form action={routes.deliveries} method="get" className={styles.filters}>
+    <Form action={routes.deliveries} scroll={false} className={styles.filters}>
       <TextInput name="q" type="search" maxLength={500} defaultValue={filters.q} icon={<Search17 />}
         aria-label="Tìm bài, ID bài hoặc mã yêu cầu" placeholder="Tìm bài, ID bài hoặc mã yêu cầu" />
       <button type="submit" name="status" value={filters.status} className="visually-hidden" tabIndex={-1}>Tìm kiếm</button>
@@ -68,14 +69,13 @@ export function DeliveryFilters({ filters, sites, customers, counts }: Pick<Deli
             <option value="">Tất cả website</option>
             {sites.filter(item => !customer || item.customer_id === customer).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select></Field>
-          <Field label="Từ ngày"><TextInput type="date" name="tu" defaultValue={filters.tu} lang="vi" /></Field>
-          <Field label="Đến ngày"><TextInput type="date" name="den" defaultValue={filters.den} lang="vi" /></Field>
+          <Field label="Khoảng ngày"><DateRangePicker names={['tu', 'den']} defaultValue={{ from: filters.tu, to: filters.den }} /></Field>
           <div className="ui-actions">
             <ButtonLink variant="secondary" href={routes.deliveries}>Xóa bộ lọc</ButtonLink>
             <Button type="submit" name="status" value={filters.status}>Áp dụng</Button>
           </div>
         </div>
       </div>
-    </form>
+    </Form>
   )
 }

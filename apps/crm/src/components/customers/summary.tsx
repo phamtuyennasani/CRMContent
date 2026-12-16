@@ -1,7 +1,7 @@
 import type { Balance, PeriodBalance } from '@crm/core'
 import { planLabel } from '@crm/core'
 import { Card, Meter } from '@/components/ui'
-import { date, number, unit, validity, vnd } from './format'
+import { balance, date, number, unit, validity, vnd } from './format'
 import styles from '@/app/(app)/khach-hang/customers.module.css'
 import tone from './summary.module.css'
 
@@ -20,10 +20,10 @@ function Period({ label, period, monthly, inverse = false }: {
     <div className={inverse ? tone.dim : undefined}>
       <strong>{title}</strong><span>{monthly ? `Cấp lại ${inverse ? reset.slice(0, 5) : reset}` : date(new Date())}</span>
     </div>
-    <p><b>{number(period.remaining)}</b> {!inverse && `/ ${number(period.limit)} ${label} `}
+    <p><b>{balance(period.remaining, 'down')}</b> {!inverse && `/ ${number(period.limit)} ${label} `}
       {inverse ? <span className={tone.rest}>còn lại</span> : 'còn lại'}</p>
     <Meter used={period.used} held={period.reserved} total={period.limit} label={title} inverse={inverse} />
-    <small>Đã dùng {number(period.used)} · {inverse ? 'đang' : 'Đang'} giữ {number(period.reserved)}</small>
+    <small>Đã dùng {balance(period.used, 'up')} · {inverse ? 'đang' : 'Đang'} giữ {balance(period.reserved, 'up')}</small>
   </div>
 }
 

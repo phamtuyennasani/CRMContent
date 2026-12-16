@@ -1,5 +1,5 @@
 import { cloneElement, useId, type ComponentProps, type ReactElement, type ReactNode } from 'react'
-import { Alert16, CheckBold, ChevronDown, MinusLong } from '@/components/icons'
+import { Alert16, CheckBold, MinusLong } from '@/components/icons'
 import { MixedCheckbox } from './mixed-checkbox'
 
 type FieldProps = {
@@ -49,15 +49,6 @@ export function TextInput({ icon, suffix, className = '', type = 'text', ...prop
       {icon}
       <input {...props} type={type} className={className} />
       {suffix}
-    </span>
-  )
-}
-
-export function Select({ className = '', ...props }: ComponentProps<'select'>) {
-  return (
-    <span className="control select-control">
-      <select {...props} className={className} />
-      <ChevronDown />
     </span>
   )
 }

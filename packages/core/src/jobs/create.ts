@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { ER_DUP_ENTRY, mysqlErrno, withTransaction, type Database, type Tx } from '@crm/db'
+import { ER_DUP_ENTRY, mysqlErrno, sql, withTransaction, type Database, type Tx } from '@crm/db'
 import { availableModels } from '../ai/providers.ts'
 import { digest } from '../crypto.ts'
 import { notFound, UserError } from '../errors.ts'
 import type { CrmMode, Role } from '../mode.ts'
 import { articleLength, planActive, planOf, type Plan } from '../customers/plan.ts'
-import { creditHold, releaseQuota, reserveQuota, settleCredits, type CreditHold } from '../customers/quota.ts'
+import { creditHold, defaultImageOptions, imageCount, maxInlineImages, releaseQuota, reserveQuota, settleCredits, type CreditHold, type ImageOptions } from '../customers/quota.ts'
 import { languageTag, type LanguageConfig, type TranslationSource } from '../writing/languages.ts'
 import { jobCostVnd } from './cost.ts'
 import { keywordBrief } from '../keywords/service.ts'
@@ -40,6 +40,8 @@ export interface CreateJobInput {
   /** Key của hệ thống (chọn model) hoặc key riêng của khách (chọn key đã lưu). */
   key: { source: 'service', model?: string } | { source: 'own', connectionId?: string }
   generateImages?: boolean
+  /** Ảnh sẽ tạo khi generateImages: ảnh đại diện và số ảnh trong bài. Bỏ trống: 1 ảnh đại diện, 2 ảnh trong bài. */
+  images?: Partial<ImageOptions>
   /** Model ảnh của hệ thống; bỏ trống dùng model mặc định. */
   imageModel?: string
   /** Idempotency-Key. Gửi lại cùng mã và cùng nội dung thì trả về bài cũ. */
@@ -94,6 +96,18 @@ export const maxPendingJobs = 100
 /** Model của key riêng được ghi vào cột provider_code dưới mã này. */
 export const ownProviderCode = 'own'
 
+/** Ảnh của bài theo yêu cầu. Tạo ảnh thì phải có ít nhất 1 ảnh; có ảnh trong bài thì tối thiểu 1 ảnh. */
+export function resolveImageOptions(input: Pick<CreateJobInput, 'generateImages' | 'images'>): ImageOptions | null {
+  if (!input.generateImages) return null
+  const cover = input.images?.cover ?? defaultImageOptions.cover
+  const inline = input.images?.inline ?? defaultImageOptions.inline
+  if (!Number.isInteger(inline) || inline < 0 || inline > maxInlineImages) {
+    throw new UserError('invalid_input', `Số ảnh trong bài từ 1 đến ${maxInlineImages}.`, 'invalid_image_count', { max: maxInlineImages })
+  }
+  if (!cover && !inline) throw new UserError('invalid_input', 'Chọn ảnh đại diện hoặc ảnh trong bài, hoặc bỏ chọn "Tạo ảnh".', 'invalid_image_count')
+  return { cover, inline }
+}
+
 const fields = z.object({
   keyword: z.string().trim().min(1, 'Nhập từ khóa chính.').max(500, 'Từ khóa tối đa 500 ký tự.'),
   tone: z.string().trim().max(240, 'Giọng văn tối đa 240 ký tự.').optional().transform(value => value || 'Thân thiện, chuyên nghiệp'),
@@ -117,7 +131,8 @@ interface Resolved {
   credit: CreditHold | undefined
 }
 
-async function resolveKeys(db: Database, actor: Actor, customerId: string, input: CreateJobInput, words: number, when: Date, options: CreateOptions): Promise<Resolved> {
+async function resolveKeys(db: Database, actor: Actor, customerId: string, input: CreateJobInput, words: number, when: Date, options: CreateOptions,
+  images: ImageOptions | null): Promise<Resolved> {
   const customer = await db.selectFrom('customers').selectAll().where('id', '=', customerId).executeTakeFirstOrThrow()
   const models = (await db.selectFrom('customer_models').select('model_code').where('customer_id', '=', customerId).execute()).map(row => row.model_code)
   const plan: Plan = planOf(customer, models)
@@ -168,7 +183,8 @@ async function resolveKeys(db: Database, actor: Actor, customerId: string, input
   }
 
   const credit = plan.kind === 'credits'
-    ? await creditHold(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, words, textModel: model.code, imageModel: image?.modelCode ?? null, at: when })
+    ? await creditHold(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, words, textModel: model.code, imageModel: image?.modelCode ?? null,
+      ...(images ? { images: imageCount(images) } : {}), at: when })
     : undefined
   const expected = options.expectedQuota
   if (expected && (expected.mode !== plan.kind
@@ -241,12 +257,15 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
     throw new UserError('not_available', 'Website chưa sẵn sàng nhận bài: cần URL webhook và khóa webhook. Tắt "Tự gửi về website" hoặc hoàn tất bước 3 ở trang website.', 'webhook_not_configured')
   }
   const when = at ?? now
-  const resolved = await resolveKeys(db, actor, site.customer_id, input, values.length, when, options)
+  const images = resolveImageOptions(input)
+  const resolved = await resolveKeys(db, actor, site.customer_id, input, values.length, when, options, images)
 
   const clientRequestId = values.clientRequestId ?? randomUUID()
   const requestHash = options.requestHash ?? digest(JSON.stringify([values.keyword, values.tone, values.style, values.length, values.instructions, values.locale,
     at?.toISOString() ?? null, input.autoDeliver, input.key, Boolean(input.generateImages), input.imageModel ?? null, options.link ?? null,
-    ...(options.keywordAnalysisId ? [options.keywordAnalysisId] : [])]))
+    ...(options.keywordAnalysisId ? [options.keywordAnalysisId] : []),
+    // Chỉ thêm khi khác mặc định, để mã của các yêu cầu cũ không đổi.
+    ...(images && (images.cover !== defaultImageOptions.cover || images.inline !== defaultImageOptions.inline) ? [images] : [])]))
   const jobId = randomUUID()
   const lead = actor.role === 'customer' && options.publishAt !== false ? customerLeadMs : 0
   const availableAt = at ? new Date(Math.max(now.getTime(), at.getTime() - lead)) : now
@@ -260,7 +279,7 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
         .where('site_id', '=', site.id).where('client_request_id', '=', clientRequestId).executeTakeFirst()
       if (existing) {
         if (existing.request_hash !== requestHash || (options.widgetOrigin && existing.widget_origin !== options.widgetOrigin)) {
-          throw new UserError('conflict', 'Mã yêu cầu này đã được dùng với nội dung khác.', 'idempotency_conflict')
+          throw new UserError('conflict', 'Mã yêu cầu này đã được dùng với nội dung khác.', 'idempotency_conflict', { reason: 'request_reused' })
         }
         return { jobId: existing.id, status: existing.status === 'scheduled' ? 'scheduled' : 'queued', replayed: true }
       }
@@ -289,6 +308,7 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
         target_words: values.length, use_research: options.useResearch ? 1 : 0, provider_code: resolved.providerCode, model_code: resolved.modelCode,
         key_mode: resolved.keyMode, quota_mode: resolved.quotaMode, connection_encrypted: resolved.connection,
         generate_images: resolved.image ? 1 : 0, image_provider_code: resolved.image?.providerCode ?? null,
+        image_cover: resolved.image && images?.cover ? 1 : 0, inline_images: resolved.image ? images?.inline ?? 0 : 0,
         image_model_code: resolved.image?.modelCode ?? null, image_connection_encrypted: resolved.image?.connection ?? null,
         status, auto_deliver: input.autoDeliver ? 1 : 0, available_at: availableAt, scheduled_at: at,
         publish_at: at && input.autoDeliver && options.publishAt !== false ? at : null, created_at: now,
@@ -318,19 +338,59 @@ export async function refundCanceled(tx: Tx, job: { id: string, quota_mode: stri
   else await releaseQuota(tx, job.id)
 }
 
-/** Hủy bài đang chờ hoặc đã lên lịch. Bài đang viết không hủy được. Hoàn hạn mức đã giữ. */
-export async function cancelJob(db: Database, actor: Actor, jobId: string, now = new Date()): Promise<void> {
-  await withTransaction(db, async tx => {
-    let query = tx.selectFrom('jobs').select(['id', 'customer_id', 'status', 'quota_mode', 'attempt_count']).where('id', '=', jobId)
+/**
+ * Kết thúc bài đang viết theo yêu cầu dừng: chuyển sang Đã hủy, bỏ bản nháp và ảnh chưa xong,
+ * trả hạn mức (gói Credit trừ phần AI đã chạy). Gọi trong transaction đã khóa dòng job.
+ */
+export async function finishCanceled(tx: Tx, job: { id: string, customer_id: string, quota_mode: string | null, attempt_count: number }, now: Date) {
+  await tx.updateTable('jobs').set(eb => ({
+    status: 'canceled', writing_stage: null, lease_token: null, lease_expires_at: null, completed_at: now,
+    connection_encrypted: null, image_connection_encrypted: null, error_code: null, error_message: null, version: eb('version', '+', 1),
+  })).where('id', '=', job.id).execute()
+  await tx.deleteFrom('articles').where('job_id', '=', job.id).execute()
+  await tx.deleteFrom('article_images').where('job_id', '=', job.id).where('status', '<>', 'ready').execute()
+  await refundCanceled(tx, job)
+  await emit(tx, job.customer_id, job.id)
+}
+
+export type CancelResult = 'canceled' | 'stopping'
+
+/**
+ * Hủy bài đang chờ hoặc đã lên lịch, hoặc dừng bài đang viết. Hoàn hạn mức đã giữ.
+ * Bài đang viết: ghi yêu cầu dừng ("stopping"); worker dừng trong vài giây rồi chốt chi phí.
+ * Worker đã ngừng (hết lease) thì hủy luôn, lần gọi AI dở chờ đối soát chi phí.
+ */
+export async function cancelJob(db: Database, actor: Actor, jobId: string, now = new Date()): Promise<CancelResult> {
+  return withTransaction(db, async tx => {
+    let query = tx.selectFrom('jobs').select(['id', 'customer_id', 'status', 'quota_mode', 'attempt_count', 'lease_token', 'lease_expires_at', 'cancel_requested_at'])
+      .where('id', '=', jobId)
     if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
     const job = await query.forUpdate().executeTakeFirst()
     if (!job) throw notFound('bài viết')
-    if (job.status === 'writing') throw new UserError('conflict', 'Bài đang được viết, không hủy được. Đợi viết xong rồi xóa nếu không cần.')
-    if (job.status !== 'scheduled' && job.status !== 'queued') throw new UserError('conflict', 'Chỉ hủy được bài đang chờ hoặc đã lên lịch.')
+    if (job.status === 'writing') {
+      if (job.lease_expires_at && job.lease_expires_at <= now) {
+        if (job.lease_token) {
+          await tx.updateTable('ai_calls').set({
+            status: 'abandoned', finished_at: now, error_code: 'canceled',
+            cost_source: sql<'pending' | null>`IF(key_mode = 'service', 'pending', NULL)`,
+          }).where('job_id', '=', jobId).where('lease_token', '=', job.lease_token).where('status', '=', 'running').execute()
+        }
+        await finishCanceled(tx, job, now)
+        return 'canceled'
+      }
+      if (!job.cancel_requested_at) {
+        await tx.updateTable('jobs').set({ cancel_requested_at: now }).where('id', '=', jobId).execute()
+        await emit(tx, job.customer_id, jobId)
+      }
+      return 'stopping'
+    }
+    if (job.status === 'ready') throw new UserError('conflict', 'Bài vừa viết xong nên không dừng được nữa. Xóa bài nếu không cần.')
+    if (job.status !== 'scheduled' && job.status !== 'queued') throw new UserError('conflict', 'Chỉ hủy được bài đang chờ, đã lên lịch hoặc đang viết.')
     await tx.updateTable('jobs').set(eb => ({
       status: 'canceled', completed_at: now, connection_encrypted: null, image_connection_encrypted: null, version: eb('version', '+', 1),
     })).where('id', '=', jobId).execute()
     await refundCanceled(tx, job)
     await emit(tx, job.customer_id, jobId)
+    return 'canceled'
   })
 }

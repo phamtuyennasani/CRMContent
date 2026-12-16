@@ -1,5 +1,7 @@
 import { redirect } from 'next/navigation'
+import { Suspense } from 'react'
 import { canUse, featureLabel, homePath, navigation, roleLabel } from '@crm/core/mode'
+import { NavigationProgress, PageTransition } from '@/components/shell/navigation'
 import { Sidebar } from '@/components/shell/sidebar'
 import styles from '@/components/shell/shell.module.css'
 import { runtime } from '@/server/runtime'
@@ -15,11 +17,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const { role, displayName } = session
   return (
     <div className={styles.shell}>
+      <Suspense><NavigationProgress /></Suspense>
       <Sidebar initial={await readShell()} name={displayName} role={roleLabel(mode, role)}
         groups={navigation(mode, role)} home={homePath(mode, role)} />
       <main className={styles.panel}>
         <LegacyTopbar overview={featureLabel(mode, 'overview')} canWrite={canUse(mode, role, 'articles')} />
-        {children}
+        <PageTransition className={styles.page}>{children}</PageTransition>
       </main>
     </div>
   )

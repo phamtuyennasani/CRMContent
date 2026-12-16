@@ -1,0 +1,149 @@
+import { withTransaction, type Database, type Tx } from '@crm/db'
+import { imageCreditHold, reserveQuota } from '../customers/quota.ts'
+import { planActive, planOf } from '../customers/plan.ts'
+import { notFound, UserError } from '../errors.ts'
+import { ownProviderCode, type Actor } from './create.ts'
+
+/**
+ * Sửa từng ảnh của bài đã viết xong: tạo lại với mô tả mới, hủy tạo lại, sửa chữ thay thế, bỏ ảnh khỏi bài và đưa lại.
+ * Tạo lại chỉ đưa ảnh vào hàng đợi (status queued); worker tạo ảnh mới, ảnh cũ vẫn dùng tới khi có ảnh mới.
+ * Gói Credit giữ trước giá một ảnh cho mỗi lần tạo lại (charge_key "image:<id>:<lần>"), xong thì trừ theo chi phí thật.
+ */
+
+/** Số lần tạo lại tối đa của mỗi ảnh (tính cả lần đã hủy). */
+export const maxImageRegenerations = 5
+export const imagePromptLimits = { min: 10, max: 2000 } as const
+export const imageAltMax = 300
+
+export const imageChargeKey = (imageId: string, count: number) => `image:${imageId}:${count}`
+
+async function emit(tx: Tx, customerId: string, jobId: string) {
+  await tx.insertInto('realtime_events').values({ customer_id: customerId, topic: 'job', entity_id: jobId }).execute()
+}
+
+/** Khóa bài và ảnh. Chỉ sửa được ảnh của bài đã viết xong và không đang chờ giao hoặc đang giao. */
+async function lockImage(tx: Tx, actor: Actor, jobId: string, imageId: string) {
+  let query = tx.selectFrom('jobs').select(['id', 'customer_id', 'status', 'key_mode', 'generate_images', 'image_provider_code', 'image_model_code'])
+    .where('id', '=', jobId)
+  if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
+  const job = await query.forUpdate().executeTakeFirst()
+  if (!job) throw notFound('bài viết')
+  if (job.status !== 'ready') throw new UserError('conflict', 'Chỉ sửa được ảnh của bài đã viết xong.')
+  const sending = await tx.selectFrom('deliveries').select('id').where('job_id', '=', jobId).where('status', 'in', ['pending', 'sending']).executeTakeFirst()
+  if (sending) throw new UserError('conflict', 'Bài đang chờ giao hoặc đang giao. Đợi giao xong rồi sửa ảnh.')
+  const image = await tx.selectFrom('article_images').select(['id', 'status', 'media_id', 'regenerate_count'])
+    .where('id', '=', imageId).where('job_id', '=', jobId).forUpdate().executeTakeFirst()
+  if (!image) throw notFound('ảnh')
+  return { job, image }
+}
+
+export async function updateImageAlt(db: Database, actor: Actor, jobId: string, imageId: string, alt: string): Promise<void> {
+  const value = typeof alt === 'string' ? alt.replace(/\s+/g, ' ').trim() : ''
+  if (!value) throw new UserError('invalid_input', 'Nhập chữ thay thế cho ảnh.')
+  if (value.length > imageAltMax) throw new UserError('invalid_input', `Chữ thay thế tối đa ${imageAltMax} ký tự.`)
+  await withTransaction(db, async tx => {
+    const { job } = await lockImage(tx, actor, jobId, imageId)
+    await tx.updateTable('article_images').set({ alt: value }).where('id', '=', imageId).execute()
+    await emit(tx, job.customer_id, jobId)
+  })
+}
+
+/** Bỏ ảnh khỏi bài. Giữ file ảnh để đưa lại được; lần gửi sau website nhận bài không có ảnh này. */
+export async function removeImage(db: Database, actor: Actor, jobId: string, imageId: string): Promise<void> {
+  await withTransaction(db, async tx => {
+    const { job, image } = await lockImage(tx, actor, jobId, imageId)
+    if (image.status === 'removed') return
+    if (image.status === 'queued' || image.status === 'generating') throw new UserError('conflict', 'Ảnh đang tạo lại. Hủy tạo lại hoặc đợi tạo xong rồi bỏ ảnh.')
+    await tx.updateTable('article_images').set({ status: 'removed' }).where('id', '=', imageId).execute()
+    await emit(tx, job.customer_id, jobId)
+  })
+}
+
+export async function restoreImage(db: Database, actor: Actor, jobId: string, imageId: string): Promise<void> {
+  await withTransaction(db, async tx => {
+    const { job, image } = await lockImage(tx, actor, jobId, imageId)
+    if (image.status !== 'removed') return
+    await tx.updateTable('article_images').set(image.media_id ? { status: 'ready', error_code: null, error_message: null }
+      : { status: 'failed', error_code: 'image_missing', error_message: 'Ảnh chưa được tạo. Bấm tạo lại để tạo ảnh.' }).where('id', '=', imageId).execute()
+    await emit(tx, job.customer_id, jobId)
+  })
+}
+
+export interface RegenerateResult {
+  /** Số Credit tạm giữ (gói Credit); null khi không giữ. */
+  held: string | null
+}
+
+/** Đưa ảnh vào hàng đợi tạo lại với mô tả mới. Ảnh cũ vẫn nằm trong bài tới khi worker tạo xong ảnh mới. */
+export async function regenerateImage(db: Database, actor: Actor, jobId: string, imageId: string, prompt: string, now = new Date()): Promise<RegenerateResult> {
+  const value = typeof prompt === 'string' ? prompt.trim() : ''
+  if (value.length < imagePromptLimits.min) throw new UserError('invalid_input', `Mô tả ảnh cần ít nhất ${imagePromptLimits.min} ký tự.`)
+  if (value.length > imagePromptLimits.max) throw new UserError('invalid_input', `Mô tả ảnh tối đa ${imagePromptLimits.max.toLocaleString('vi-VN')} ký tự.`)
+  return withTransaction(db, async tx => {
+    const { job, image } = await lockImage(tx, actor, jobId, imageId)
+    if (!job.generate_images || !job.image_model_code) throw new UserError('not_available', 'Bài này không tạo ảnh.')
+    if (image.status === 'queued' || image.status === 'generating') throw new UserError('conflict', 'Ảnh đang được tạo lại.')
+    if (image.status === 'removed') throw new UserError('conflict', 'Ảnh đã bỏ khỏi bài. Đưa ảnh lại vào bài trước khi tạo lại.')
+    if (image.regenerate_count >= maxImageRegenerations) throw new UserError('not_allowed', `Mỗi ảnh tạo lại được tối đa ${maxImageRegenerations} lần.`)
+    const customer = await tx.selectFrom('customers').select(['allow_images', 'key_mode', 'quota_mode', 'daily_limit', 'monthly_limit', 'credit_value_vnd',
+      'max_length', 'starts_at', 'ends_at']).where('id', '=', job.customer_id).forUpdate().executeTakeFirstOrThrow()
+    if (actor.mode === 'company' && !customer.allow_images) throw new UserError('not_allowed', 'Khách hàng chưa được phép tạo ảnh.', 'images_not_allowed')
+
+    const count = image.regenerate_count + 1
+    let held: string | null = null
+    if (job.image_provider_code === ownProviderCode) {
+      if (actor.mode === 'company' && !actor.customerId) throw new UserError('not_allowed', 'Ảnh tạo bằng key riêng của khách. Chỉ khách hàng được dùng key của mình để tạo lại ảnh.')
+      // Ảnh bằng key riêng: dùng key tạo ảnh mặc định hiện tại của khách (key lúc viết bài đã được xóa khi bài xong).
+      const own = await tx.selectFrom('customer_ai_connections').select(['model', 'connection_encrypted'])
+        .where('customer_id', '=', job.customer_id).where('purpose', '=', 'image').where('is_default', '=', 1).executeTakeFirst()
+      if (!own) throw new UserError('not_available', 'Chưa có API key tạo ảnh riêng. Thêm key tạo ảnh ở "Gói & API key".', 'images_not_available')
+      await tx.updateTable('jobs').set({ image_connection_encrypted: own.connection_encrypted, image_model_code: own.model }).where('id', '=', jobId).execute()
+    } else {
+      const model = await tx.selectFrom('ai_models as m').innerJoin('ai_providers as p', 'p.code', 'm.provider_code')
+        .select(['m.enabled', 'p.enabled as provider_enabled']).where('m.code', '=', job.image_model_code).executeTakeFirst()
+      if (!model?.enabled || !model.provider_enabled) throw new UserError('not_available', `Model ảnh "${job.image_model_code}" đã tắt. Bật lại model để tạo lại ảnh.`, 'model_unavailable')
+      const plan = planOf(customer, [])
+      if (plan.kind === 'own') throw new UserError('not_allowed', 'Gói của khách chỉ dùng API key riêng nên không tạo lại ảnh bằng key hệ thống.')
+      if (!planActive(plan, now)) throw new UserError('not_allowed', 'Gói của khách đã hết hạn.')
+      if (plan.kind === 'credits') {
+        const credit = await imageCreditHold(tx, { creditValueVnd: plan.creditValueVnd, imageModel: job.image_model_code, at: now })
+        const reservation = await reserveQuota(tx, { customerId: job.customer_id, jobId, chargeKey: imageChargeKey(imageId, count), when: now, keyMode: 'service', credit })
+        held = reservation?.amount ?? null
+      }
+    }
+    await tx.updateTable('article_images').set({
+      prompt: value, status: 'queued', regenerate_count: count, attempt_count: 0, available_at: now, error_code: null, error_message: null,
+    }).where('id', '=', imageId).execute()
+    await emit(tx, job.customer_id, jobId)
+    return { held }
+  })
+}
+
+/** Hủy khi ảnh còn trong hàng đợi: hoàn Credit đã giữ, giữ nguyên ảnh cũ. Ảnh đang tạo thì không hủy được. */
+export async function cancelImageRegeneration(db: Database, actor: Actor, jobId: string, imageId: string): Promise<void> {
+  await withTransaction(db, async tx => {
+    const { job, image } = await lockImage(tx, actor, jobId, imageId)
+    if (image.status === 'generating') throw new UserError('conflict', 'Ảnh đang được tạo nên không hủy được nữa.')
+    if (image.status !== 'queued') return
+    await tx.updateTable('quota_reservations').set({ status: 'released', settled_at: new Date() })
+      .where('job_id', '=', jobId).where('charge_key', '=', imageChargeKey(imageId, image.regenerate_count))
+      .where('status', '=', 'reserved').where('pending_reason', 'is', null).execute()
+    await tx.updateTable('article_images').set(image.media_id ? { status: 'ready', error_code: null, error_message: null }
+      : { status: 'failed', error_code: 'canceled', error_message: 'Đã hủy tạo lại ảnh.' }).where('id', '=', imageId).execute()
+    await clearOwnImageKey(tx, jobId)
+    await emit(tx, job.customer_id, jobId)
+  })
+}
+
+/** Không còn ảnh nào chờ tạo: xóa key tạo ảnh riêng đã chép sang bài. */
+export async function clearOwnImageKey(tx: Tx, jobId: string): Promise<void> {
+  const busy = await tx.selectFrom('article_images').select('id').where('job_id', '=', jobId).where('status', 'in', ['queued', 'generating']).executeTakeFirst()
+  if (!busy) await tx.updateTable('jobs').set({ image_connection_encrypted: null }).where('id', '=', jobId).where('status', '=', 'ready').execute()
+}
+
+/** Số Credit đang giữ cho lần tạo lại hiện tại của từng ảnh. */
+export async function imageHolds(db: Database, jobId: string): Promise<Record<string, string>> {
+  const rows = await db.selectFrom('quota_reservations').select(['charge_key', 'amount'])
+    .where('job_id', '=', jobId).where('charge_key', 'like', 'image:%').where('status', '=', 'reserved').execute()
+  return Object.fromEntries(rows.map(row => [row.charge_key.split(':')[1]!, String(row.amount)]))
+}
