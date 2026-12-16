@@ -17,7 +17,7 @@ export function ScopeFilters({ scope, path, params }: { scope: Scope, path: stri
           {scope.customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </Select>
       </div>}
-      <div style={{ width: 155 }}>
+      <div style={{ width: 220, maxWidth: "100%" }}>
         <Select aria-label="Website" value={value(params.site)}
           onChange={e => router.push(href(path, params, { site: e.target.value, page: '' }))}>
           <option value="">Tất cả website</option>
