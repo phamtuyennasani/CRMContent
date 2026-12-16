@@ -17,7 +17,7 @@
   border-radius: 0;
   overflow: visible;
 }
-.tabs a, .tabs summary {
+.tabs a {
   display: block;
   padding: 13px 5px 12px;
   border-radius: 0;
@@ -27,8 +27,6 @@
   white-space: nowrap;
   text-decoration: none;
 }
-.tabs summary { display: list-item; }
-.tabs details { display: flex; gap: 24px; }
 .tabs a[aria-current] {
   color: var(--ink);
   border-bottom-color: var(--accent);

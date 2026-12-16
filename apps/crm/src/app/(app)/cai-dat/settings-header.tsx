@@ -1,7 +1,6 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import Link from 'next/link'
 import { routes, type CrmMode } from '@crm/core/mode'
 import { Button, ButtonLink, PageHeader, Tabs, Topbar } from '@/components/ui'
 import { dateTime } from '@/components/settings/format'
@@ -33,15 +32,8 @@ export function SettingsHeader({ mode, dates }: { mode: CrmMode, dates: Record<s
             <ButtonLink variant="secondary" href="/tu-khoa">Phân tích từ khóa</ButtonLink>
           )} />
       <div className={styles.tabs}>
-        {mode === 'company' ? <Tabs label="Cài đặt" items={tabs} current={path} /> : (
-          <>
-            <Tabs label="Cơ bản" items={[smtp, retention, devices]} current={path} />
-            <details open={current === operations}>
-              <summary>Nâng cao</summary>
-              <Link href={operations.href} aria-current={current === operations ? 'page' : undefined}>Vận hành</Link>
-            </details>
-          </>
-        )}
+        {/* Cùng thứ tự với Figma. Từ khóa chỉ có ở chế độ công ty. */}
+        <Tabs label="Cài đặt" items={mode === 'company' ? tabs : tabs.filter(tab => tab !== keywords)} current={path} />
       </div>
     </>
   )
