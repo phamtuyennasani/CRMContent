@@ -18,9 +18,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className={styles.shell}>
       <Suspense><NavigationProgress /></Suspense>
+      <a href="#main-content" className={styles.skip}>Đến nội dung chính</a>
       <Sidebar initial={await readShell()} name={displayName} role={roleLabel(mode, role)}
         groups={navigation(mode, role)} home={homePath(mode, role)} />
-      <main className={styles.panel}>
+      <main id="main-content" tabIndex={-1} className={styles.panel}>
         <LegacyTopbar overview={featureLabel(mode, 'overview')} canWrite={canUse(mode, role, 'articles')} />
         <PageTransition className={styles.page}>{children}</PageTransition>
       </main>

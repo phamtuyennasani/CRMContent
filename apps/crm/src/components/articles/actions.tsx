@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useId, useState, useTransition } from 'react'
+import { useId, useState, useTransition, type ReactNode } from 'react'
 import { manageArticles, previewRewrite, type Operation } from '@/app/(app)/bai-viet/actions'
 import { Alert16, Check, Copy, Refresh, SendBold } from '@/components/icons'
 import { Button, ButtonLink, Checkbox, Dialog, Field, Notice, Textarea, type ButtonProps } from '@/components/ui'
@@ -28,6 +28,7 @@ type Props = ButtonProps & {
   label?: string
   message?: string
   ids: string[]
+  selection?: ReactNode
   keyword?: string
   images?: boolean
   own?: boolean
@@ -36,7 +37,7 @@ type Props = ButtonProps & {
   onRewrite?: (id: string) => void
 }
 
-export function ArticleAction({ operation, ids, keyword, images, own, detail, label, message, onComplete, onRewrite, children, ...props }: Props) {
+export function ArticleAction({ operation, ids, selection, keyword, images, own, detail, label, message, onComplete, onRewrite, children, ...props }: Props) {
   const router = useAppRouter()
   const [pending, start] = useTransition()
   const [open, setOpen] = useState(false)
@@ -115,6 +116,7 @@ export function ArticleAction({ operation, ids, keyword, images, own, detail, la
         {errors.length ? errors.map((message, i) => <Notice key={i} tone="error">{message}</Notice>) : <>
           <strong style={{ overflowWrap: 'anywhere' }}>{keyword ?? `Đã chọn ${ids.length} bài`}</strong>
           <p>{message ?? messages[operation]}</p>
+          {selection}
           {operation === 'rewrite' && <>
             <Field label="Hướng dẫn viết lại" hint="Để trống để dùng lại hướng dẫn cũ.">
               <Textarea name="instructions" maxLength={4000} />

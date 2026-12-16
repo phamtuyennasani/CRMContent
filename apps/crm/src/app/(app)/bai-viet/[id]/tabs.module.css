@@ -32,8 +32,8 @@
   background: none; color: var(--ink-2); font: 500 13px/16px var(--font-ui); cursor: pointer; white-space: nowrap;
 }
 .segmented span { color: var(--ink-3); font-weight: 600; }
-.segmented [aria-current] { background: var(--bg-card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 1px #18201c14; }
-.segmented :is(button, a):not([aria-current]):hover { color: var(--ink); }
+.segmented :is([aria-current], [aria-pressed=true]) { background: var(--bg-card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 1px #18201c14; }
+.segmented :is(button, a):hover { color: var(--ink); }
 
 .code {
   margin: 0; padding: 14px 16px; overflow: auto; border-radius: 14px; background: var(--bg-subtle);
@@ -259,6 +259,8 @@
 }
 @media (width < 600px) {
   .card { padding: 16px; }
+  .card > header:has(> :global(.ui-actions), > .segmented) { flex-wrap: wrap; }
+  .segmented :is(button, a) { min-height: 40px; }
   .metrics, .facts, .grid4 { grid-template-columns: minmax(0, 1fr); }
   .criteria li { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .criteria li > :global(.badge) { justify-self: start; }

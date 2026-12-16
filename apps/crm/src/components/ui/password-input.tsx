@@ -6,10 +6,13 @@ import { TextInput, type TextInputProps } from './fields'
 
 export function PasswordInput(props: Omit<TextInputProps, 'type' | 'suffix'>) {
   const [visible, setVisible] = useState(false)
+  const label = visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'
   return (
     <TextInput {...props} type={visible ? 'text' : 'password'} suffix={
       <button type="button" className="reveal" aria-pressed={visible} disabled={props.disabled}
-        aria-label={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} onClick={() => setVisible(!visible)}>
+        aria-label={label} title={label} onMouseDown={event => {
+          if (event.currentTarget.previousElementSibling === document.activeElement) event.preventDefault()
+        }} onClick={() => setVisible(!visible)}>
         <Eye />
       </button>
     } />

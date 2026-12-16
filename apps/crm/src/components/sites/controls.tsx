@@ -2,24 +2,10 @@
 
 import { useId, useState, useTransition } from 'react'
 import type { ReceiverFile } from '@crm/core'
-import { Copy } from '@/components/icons'
-import { Button, Dialog, Field, Notice, Textarea } from '@/components/ui'
+import { Button, CopyButton, Dialog, Field, Notice, Textarea } from '@/components/ui'
 import { Confirm, Feedback, OverlayForm, useMutation } from '@/components/customers/forms'
 import { catalogAction, issueSecretAction, receiverCodeAction, revokeAction, signingAction } from '@/app/(app)/website/actions'
 import styles from '@/app/(app)/website/sites.module.css'
-
-/** Mặc định cỡ 32 cho thanh tiêu đề thẻ; trong chân hộp thoại dùng 40 để cao bằng nút chính. */
-export function CopyButton({ value, size = 32 }: { value: string, size?: 32 | 40 }) {
-  const [label, setLabel] = useState('Sao chép')
-  return <Button icon={<Copy />} size={size} variant="secondary" onClick={async () => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setLabel('Đã sao chép')
-    } catch {
-      setLabel('Hãy chọn và sao chép thủ công')
-    }
-  }}><span aria-live="polite">{label}</span></Button>
-}
 
 function IssueDialog({ id, kind, close }: { id: string, kind: 'token' | 'webhook', close: () => void }) {
   const form = useId()

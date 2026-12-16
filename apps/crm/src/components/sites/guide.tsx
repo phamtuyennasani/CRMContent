@@ -1,6 +1,6 @@
 import { webhookReceiverLaravel, webhookReceiverPhp, webhookSecretPlaceholder, type ReceiverFile } from '@crm/core'
-import { Card, Notice } from '@/components/ui'
-import { CopyButton, ReceiverFiles } from './controls'
+import { Card, CopyButton, Notice } from '@/components/ui'
+import { ReceiverFiles } from './controls'
 import styles from '@/app/(app)/website/sites.module.css'
 
 /** Đoạn nhúng widget: script của CRM và AIConfig đặt trước script. */

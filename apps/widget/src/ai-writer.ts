@@ -129,6 +129,14 @@ function richEditor(element: Element): RichEditor | undefined {
   return undefined;
 }
 
+function hasEditorContent(html: string) {
+  // Trình soạn thảo trống có thể trả về <p><br></p>. Bài chỉ chứa ảnh vẫn cần hỏi trước khi thay.
+  const template = document.createElement('template')
+  template.innerHTML = html
+  return Boolean(template.content.textContent?.trim() ||
+    template.content.querySelector('img, video, audio, iframe, object, embed, svg, canvas, table, hr'))
+}
+
 function readField<T>(record: Partial<Record<Field | LegacyField, T>>, field: Field) {
   const value = record[field];
   const legacy = legacyFields[field];
@@ -780,28 +788,28 @@ function mount(config: Config) {
     status.classList.toggle('error', error)
   }
 
-  function showAccessError(error: unknown) {
-    if (!(error instanceof WidgetError)) return false
-    const expired = false
-    const denied = error.status === 401 || ['403', 'invalid_site_token', 'invalid_widget_origin', 'widget_key_forbidden'].includes(error.code)
-    if (!expired && !denied && !(pending?.unconfirmedCredit && error.disposition === 'access')) return false
+  function showConnectionError(title: string, message: string, action: string) {
     form.hidden = failure.hidden = preview.hidden = activity.hidden = true
     access.hidden = false
     heading('Viết bài AI', 'Kiểm tra kết nối với CRM', false, true)
-    select('.access strong').textContent = expired ? 'Phiên viết bài đã hết hạn' : 'Website không có quyền viết bài'
-    select('.access p').textContent = expired
-      ? 'Hãy lưu các thay đổi trên website rồi tải lại trang để tiếp tục.'
-      : error.code === 'invalid_widget_origin' ? 'Widget chỉ chạy trên tên miền đã khai báo cho website trong CRM.'
-        : 'Kiểm tra token trong AIConfig khớp token website ở CRM, mục Website › Kết nối, sau đó thử lại.'
-    accessAction.textContent = expired ? 'Tải lại trang' : 'Kiểm tra lại'
+    select('.access strong').textContent = title
+    select('.access p').textContent = message
+    accessAction.textContent = action
     accessAction.onclick = () => {
-      if (expired) location.reload()
-      else {
-        showRequest()
-        void refreshRequest()
-      }
+      showRequest()
+      void refreshRequest()
     }
-    accessAction.focus({ preventScroll: true })
+    accessAction.focus()
+  }
+
+  function showAccessError(error: unknown) {
+    if (!(error instanceof WidgetError)) return false
+    const denied = error.status === 401 || ['403', 'invalid_site_token', 'invalid_widget_origin', 'widget_key_forbidden'].includes(error.code)
+    if (!denied && !(pending?.unconfirmedCredit && error.disposition === 'access')) return false
+    showConnectionError('Website không có quyền viết bài',
+      error.code === 'invalid_widget_origin' ? 'Widget chỉ chạy trên tên miền đã khai báo cho website trong CRM.'
+        : 'Kiểm tra token trong AIConfig khớp token website ở CRM, mục Website › Kết nối, sau đó thử lại.',
+      'Kiểm tra lại')
     return true
   }
 
@@ -1265,19 +1273,17 @@ function mount(config: Config) {
     } catch (error) {
       if (!loading.signal.aborted) {
         catalogReady = false;
-        showQuote('Chưa xác nhận được nguồn viết bài')
-        ownKeyOption.hidden = true;
-        model.disabled = true;
-        model.replaceChildren(new Option('Tải model thất bại. Đóng rồi mở lại để thử.', ''));
-        if (!showAccessError(error)) setStatus(error instanceof WidgetError || error instanceof ConnectionError
-          ? error.message : 'Không tải được cấu hình widget. Đóng rồi mở lại để thử.', true)
+        if (!showAccessError(error)) showConnectionError('Chưa tải được nguồn viết bài',
+          error instanceof WidgetError || error instanceof ConnectionError
+            ? error.message : 'Không đọc được cấu hình widget từ CRM. Vui lòng thử lại.',
+          'Tải lại')
       }
     } finally {
       if (catalogRequest === loading) {
         catalogRequest = undefined
         form.classList.remove('loading')
         updateSubmit()
-        if (dialog.open && catalogReady && !form.hidden) keywordInput.focus({ preventScroll: true })
+        if (dialog.open && catalogReady && !form.hidden) keywordInput.focus()
       }
     }
   }
@@ -1323,6 +1329,11 @@ function mount(config: Config) {
       }
       findings.append(row);
     }
+  }
+
+  function focusPreview(focusResult = true) {
+    if (focusResult && preview.scrollHeight <= preview.clientHeight && !accept.disabled) accept.focus({ preventScroll: true })
+    else previewLanguage.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
   }
 
   function showArticle(draft: Draft, focusResult = true) {
@@ -1399,8 +1410,7 @@ function mount(config: Config) {
     activity.hidden = failure.hidden = form.hidden = true
     preview.hidden = false
     updateSubmit();
-    if (focusResult && preview.scrollHeight <= preview.clientHeight && !accept.disabled) accept.focus({ preventScroll: true })
-    else previewLanguage.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
+    focusPreview(focusResult)
   }
   previewLanguage.onkeydown = event => {
     const tabs = [...previewLanguage.querySelectorAll<HTMLButtonElement>('[role="tab"]:enabled')]
@@ -1521,7 +1531,7 @@ function mount(config: Config) {
         controller = undefined
         progress.stop()
         updateSubmit()
-        if (!translating && !preview.hidden && status.hidden) accept.focus({ preventScroll: true })
+        if (!translating && !preview.hidden && status.hidden) focusPreview()
       }
     }
   }
@@ -1564,8 +1574,7 @@ function mount(config: Config) {
         translating = false
         translate.textContent = 'Thử lại bản dịch'
         updateSubmit()
-        if (!accept.disabled) accept.focus({ preventScroll: true })
-        else previewLanguage.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
+        focusPreview()
       }
     }
   }
@@ -1783,7 +1792,9 @@ function mount(config: Config) {
   };
   function confirmOverwrite(locales: string[]) {
     const names = locales.map(languageLabel).join(', ')
-    select('#confirm-hint').textContent = `Bản nháp sẽ thay nội dung hiện có (${names}). Mỗi bản dịch sẽ được điền vào ô ngôn ngữ tương ứng.`
+    select('#confirm-hint').textContent = translationRequested
+      ? `Bản nháp sẽ thay nội dung hiện có (${names}). Mỗi bản dịch sẽ được điền vào ô ngôn ngữ tương ứng.`
+      : 'Bản nháp sẽ thay nội dung đang có trong biểu mẫu. Bạn có muốn ghi đè không?'
     return new Promise<boolean>(resolve => {
       confirm.returnValue = ''
       confirm.addEventListener('close', () => resolve(confirm.returnValue === 'overwrite'), { once: true })
@@ -1806,10 +1817,10 @@ function mount(config: Config) {
         const element = find(typeof target === 'string' ? target : target.selector, hostForm);
         const editor = typeof target === 'object' && target.getValue ? undefined : richEditor(element);
         return Boolean(typeof target === 'object' && target.getValue ? target.getValue(element).trim()
-          : editor ? editor.read().replace(/<[^>]*>|&nbsp;/g, '').trim()
+          : editor ? hasEditorContent(editor.read())
           : element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value.trim() : element.textContent?.trim());
       }));
-      if (languages && occupied.length && !await confirmOverwrite(occupied.map(draft => draft.locale))) return
+      if (occupied.length && !await confirmOverwrite(occupied.map(draft => draft.locale))) return
       const images = sourceImages()
       const apply = completed.flatMap(draft => prepareWrites(fieldsFor(draft.locale),
         { ...draft.article, Content: withImageNotes(draft.article.Content, images, false) }, draft.keyword));

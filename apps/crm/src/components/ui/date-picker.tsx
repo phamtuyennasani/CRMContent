@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { DayPicker, type DateRange, type Matcher } from 'react-day-picker'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { DayPicker, type Matcher } from 'react-day-picker'
 import { vi } from 'react-day-picker/locale'
 import 'react-day-picker/style.css'
 import { Calendar, X } from '@/components/icons'
+import { focusInvalidControl } from './validation'
 
 /**
  * Chọn ngày (react-day-picker) thay cho <input type="date">. Giá trị gửi kèm form qua ô ẩn:
@@ -38,63 +39,102 @@ type Common = {
   'aria-label'?: string
 }
 
-/** Nút mở lịch, ô ẩn gửi form và khung lịch đặt cố định theo vị trí nút (không bị cắt trong hộp thoại hay thẻ). */
-function Popover({ id, label, empty, disabled, invalid, described, ariaLabel, onClear, children, open, setOpen }: {
-  id?: string, label: string, empty: boolean, disabled?: boolean, invalid?: Common['aria-invalid'], described?: string, ariaLabel?: string,
-  onClear?: () => void, children: ReactNode, open: boolean, setOpen: (open: boolean) => void,
+/** Lịch luôn nằm trong khung nhìn, kể cả khi được mở từ drawer hoặc trang đã cuộn. */
+function Popover({ id, label, empty, disabled, required, values, invalid, described, ariaLabel, onClear, children }: {
+  id?: string, label: string, empty: boolean, disabled?: boolean, required?: boolean, values: [string | undefined, string][],
+  invalid?: Common['aria-invalid'], described?: string, ariaLabel?: string, onClear: () => void,
+  children: (close: () => void, compact: boolean) => ReactNode,
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
-  const [place, setPlace] = useState<{ top: number, left: number } | null>(null)
+  const [open, setOpen] = useState(false)
+  const [compact, setCompact] = useState(false)
+  const [missing, setMissing] = useState(false)
+  const errorId = useId()
+  const error = !disabled && required && missing && values.some(([, value]) => !value)
+  const close = () => {
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
 
   useLayoutEffect(() => {
     if (!open) return
+    const button = trigger.current!
+    const calendar = panel.current!
     const update = () => {
-      const box = trigger.current!.getBoundingClientRect()
-      const width = panel.current?.offsetWidth ?? 320
-      const height = panel.current?.offsetHeight ?? 360
-      const below = box.bottom + 6 + height <= window.innerHeight || box.top < height + 6
-      setPlace({
-        top: below ? box.bottom + 6 : box.top - height - 6,
-        left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)),
-      })
+      const box = button.getBoundingClientRect()
+      const viewport = window.visualViewport
+      const width = viewport?.width ?? window.innerWidth
+      const height = viewport?.height ?? window.innerHeight
+      const left = viewport?.offsetLeft ?? 0
+      const top = viewport?.offsetTop ?? 0
+      setCompact(width < 700)
+      calendar.style.maxHeight = Math.max(0, height - 16) + 'px'
+      const above = box.top - calendar.offsetHeight - 6
+      const below = box.bottom + 6
+      const y = below + calendar.offsetHeight > top + height - 8 && above >= top + 8 ? above : below
+      calendar.style.top = Math.max(top + 8, Math.min(y, top + height - calendar.offsetHeight - 8)) + 'px'
+      const x = width < 480 ? left + (width - calendar.offsetWidth) / 2 : box.left
+      calendar.style.left = Math.max(left + 8, Math.min(x, left + width - calendar.offsetWidth - 8)) + 'px'
     }
     update()
+    const resize = new ResizeObserver(update)
+    resize.observe(calendar)
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
-    return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true) }
+    window.visualViewport?.addEventListener('resize', update)
+    window.visualViewport?.addEventListener('scroll', update)
+    return () => {
+      resize.disconnect()
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+      window.visualViewport?.removeEventListener('resize', update)
+      window.visualViewport?.removeEventListener('scroll', update)
+    }
   }, [open])
 
   useEffect(() => {
     if (!open) return
-    const away = (event: PointerEvent) => {
+    const away = (event: Event) => {
       const target = event.target as Node
       if (!panel.current?.contains(target) && !trigger.current?.contains(target)) setOpen(false)
     }
     document.addEventListener('pointerdown', away)
-    return () => document.removeEventListener('pointerdown', away)
-  }, [open, setOpen])
+    document.addEventListener('focusin', away)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('focusin', away)
+    }
+  }, [open])
 
   return <>
     <span className={`control date-control ${disabled ? 'is-disabled' : ''}`}>
       <button ref={trigger} type="button" id={id} className={empty ? 'date-trigger is-empty' : 'date-trigger'} disabled={disabled}
-        aria-haspopup="dialog" aria-expanded={open} aria-invalid={invalid} aria-describedby={described} aria-label={ariaLabel}
+        aria-haspopup="dialog" aria-expanded={open} aria-invalid={error || invalid} aria-describedby={error ? errorId : described} aria-label={ariaLabel}
         onClick={() => setOpen(!open)}
-        onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); setOpen(false) } }}>
+        onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close() } }}>
         <Calendar />
         <span>{label}</span>
       </button>
-      {onClear && !empty && !disabled && <button type="button" className="date-clear" aria-label="Xóa ngày" onClick={onClear}><X /></button>}
+      {!required && !empty && !disabled && <button type="button" className="date-clear" aria-label="Xóa ngày" onClick={() => { onClear(); close() }}><X /></button>}
     </span>
     {open && <div ref={panel} className="date-panel" role="dialog" aria-label="Chọn ngày"
-      style={place ? { top: place.top, left: place.left } : { visibility: 'hidden' }}
       onKeyDown={event => {
         if (event.key !== 'Escape') return
-        // Không để Esc đóng luôn hộp thoại chứa ô ngày.
-        event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus()
+        event.preventDefault()
+        event.stopPropagation()
+        close()
       }}>
-      {children}
+      {children(close, compact)}
     </div>}
+    {values.map(([name, value], index) => required
+      ? <input key={index} className="select-required" tabIndex={-1} aria-hidden="true" name={name} required value={value} disabled={disabled}
+        onChange={() => undefined} onFocus={() => trigger.current?.focus()} onInvalid={event => {
+          setMissing(true)
+          focusInvalidControl(event, () => trigger.current?.focus())
+        }} />
+      : <input key={index} type="hidden" name={name} value={value} disabled={disabled} />)}
+    {error && <span id={errorId} role="alert" className="field-error">{values.length > 1 ? 'Chọn ngày bắt đầu và ngày kết thúc.' : 'Vui lòng chọn ngày.'}</span>}
   </>
 }
 
@@ -116,7 +156,6 @@ export function DatePicker({
   id, name, value, defaultValue, onChange, time = false, format = 'iso', required, disabled, placeholder, min, max, ...aria
 }: DatePickerProps) {
   const [internal, setInternal] = useState(defaultValue ?? '')
-  const [open, setOpen] = useState(false)
   const current = value ?? internal
   const date = parse(current)
   const clock = timeOf(current) || '09:00'
@@ -124,21 +163,20 @@ export function DatePicker({
   const compose = (day: Date | undefined, at = clock) => !day ? '' : time ? `${iso(day)}T${at}` : format === 'vn' ? vn(day) : iso(day)
 
   return <span className="date-field">
-    <Popover id={id} open={open} setOpen={setOpen} disabled={disabled} empty={!date} invalid={aria['aria-invalid']}
+    <Popover id={id} values={[[name, current]]} required={required} disabled={disabled} empty={!date} invalid={aria['aria-invalid']}
       described={aria['aria-describedby']} ariaLabel={aria['aria-label']}
       label={date ? vn(date) + (time ? ' · ' + clock : '') : placeholder ?? (time ? 'Chọn ngày giờ' : 'Chọn ngày')}
-      onClear={required ? undefined : () => set('')}>
-      <DayPicker mode="single" locale={vi} selected={date} defaultMonth={date ?? min} disabled={limits(min, max)}
-        captionLayout="dropdown" startMonth={new Date(2020, 0)} endMonth={new Date(new Date().getFullYear() + 2, 11)}
-        onSelect={day => { set(compose(day)); if (!time && day) setOpen(false) }} />
-      {time && <div className="date-time">
-        <label>Giờ <input type="time" value={clock} step={300} onChange={event => set(compose(date ?? new Date(), event.target.value || clock))} /></label>
-        <button type="button" className="btn btn-p btn-32" onClick={() => setOpen(false)}>Xong</button>
-      </div>}
+      onClear={() => set('')}>
+      {close => <>
+        <DayPicker mode="single" locale={vi} selected={date} defaultMonth={date ?? min} disabled={limits(min, max)} autoFocus
+          captionLayout="dropdown" startMonth={new Date(2020, 0)} endMonth={new Date(new Date().getFullYear() + 2, 11)}
+          onSelect={(_, day) => { set(compose(day)); if (!time) close() }} />
+        {time && <div className="date-time">
+          <label>Giờ <input type="time" value={clock} step={300} onChange={event => set(compose(date ?? new Date(), event.target.value || clock))} /></label>
+          <button type="button" className="btn btn-p btn-32" onClick={close}>Xong</button>
+        </div>}
+      </>}
     </Popover>
-    {required
-      ? <input className="select-required" tabIndex={-1} aria-hidden="true" name={name} required value={current} disabled={disabled} onChange={() => undefined} />
-      : <input type="hidden" name={name} value={current} disabled={disabled} />}
   </span>
 }
 
@@ -155,39 +193,30 @@ export function DateRangePicker({
   id, names, defaultValue, value, onChange, format = 'iso', required, disabled, placeholder, min, max, ...aria
 }: DateRangePickerProps) {
   const [internal, setInternal] = useState({ from: defaultValue?.from ?? '', to: defaultValue?.to ?? '' })
-  const [open, setOpen] = useState(false)
-  const [clicks, setClicks] = useState(0)
   const current = value ?? internal
-  const range: DateRange | undefined = parse(current.from) ? { from: parse(current.from), to: parse(current.to) } : undefined
-  const write = (date?: Date) => !date ? '' : format === 'vn' ? vn(date) : iso(date)
+  const from = parse(current.from)
+  const to = parse(current.to)
+  const write = (day: Date) => format === 'vn' ? vn(day) : iso(day)
   const set = (next: { from: string, to: string }) => { if (value === undefined) setInternal(next); onChange?.(next) }
-  const label = range?.from ? `${vn(range.from)} – ${range.to ? vn(range.to) : '…'}` : placeholder ?? 'Chọn khoảng ngày'
-
+  const label = from || to ? `${from ? vn(from) : '…'} – ${to ? vn(to) : '…'}` : placeholder ?? 'Chọn khoảng ngày'
   return <span className="date-field">
-    <Popover id={id} open={open} setOpen={next => { setOpen(next); setClicks(0) }} disabled={disabled} empty={!range?.from}
-      invalid={aria['aria-invalid']} described={aria['aria-describedby']} ariaLabel={aria['aria-label']} label={label}
-      onClear={required ? undefined : () => set({ from: '', to: '' })}>
-      <DayPicker mode="range" locale={vi} selected={range} numberOfMonths={2} defaultMonth={range?.from ?? min}
-        disabled={limits(min, max)} resetOnSelect
-        onSelect={(next, day) => {
-          // Lần bấm đầu chọn ngày bắt đầu, lần thứ hai chọn ngày kết thúc rồi đóng.
-          const count = clicks + 1
-          const from = count === 1 ? day : next?.from ?? day
-          const to = count === 1 ? undefined : next?.to ?? next?.from ?? day
-          set({ from: write(from), to: write(to) })
-          setClicks(count === 1 ? 1 : 0)
-          if (count > 1) setOpen(false)
-        }} />
-      <div className="date-time">
-        <span>{range?.from && !range.to ? 'Chọn ngày kết thúc' : 'Chọn ngày bắt đầu và ngày kết thúc'}</span>
-        <button type="button" className="btn btn-s btn-32" onClick={() => setOpen(false)}>Xong</button>
-      </div>
+    <Popover id={id} values={[[names[0], current.from], [names[1], current.to]]} required={required}
+      disabled={disabled} empty={!from && !to} invalid={aria['aria-invalid']} described={aria['aria-describedby']}
+      ariaLabel={aria['aria-label']} label={label} onClear={() => set({ from: '', to: '' })}>
+      {(close, compact) => <>
+        <DayPicker mode="range" locale={vi} selected={from ? { from, to } : undefined} autoFocus
+          numberOfMonths={compact ? 1 : 2} defaultMonth={from ?? to ?? min} disabled={limits(min, max)} resetOnSelect
+          onSelect={(_, day) => {
+            if (!from || to) return set({ from: write(day), to: '' })
+            const [start, end] = day < from ? [day, from] : [from, day]
+            set({ from: write(start), to: write(end) })
+            close()
+          }} />
+        <div className="date-time">
+          <span role="status">{from && !to ? 'Chọn ngày kết thúc' : 'Chọn ngày bắt đầu và ngày kết thúc'}</span>
+          <button type="button" className="btn btn-s btn-32" onClick={close}>Xong</button>
+        </div>
+      </>}
     </Popover>
-    {names.map((name, index) => {
-      const field = index === 0 ? current.from : current.to
-      return required
-        ? <input key={name} className="select-required" tabIndex={-1} aria-hidden="true" name={name} required value={field} disabled={disabled} onChange={() => undefined} />
-        : <input key={name} type="hidden" name={name} value={field} disabled={disabled} />
-    })}
   </span>
 }

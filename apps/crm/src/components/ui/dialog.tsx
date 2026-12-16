@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { X } from '@/components/icons'
 import { Button } from './button'
 
@@ -16,8 +16,10 @@ export type DialogProps = {
 
 function Overlay({ open, title, children, onClose, actions, dismissible = true, width, drawer }: DialogProps & { drawer: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const pressedOutside = useRef(false)
   const heading = useId()
-  useEffect(() => {
+  // Đóng trước khi React gỡ dialog để trình duyệt trả focus về nút đã mở nó.
+  useLayoutEffect(() => {
     const dialog = ref.current!
     if (open) dialog.showModal()
     return () => dialog.close()
@@ -26,10 +28,14 @@ function Overlay({ open, title, children, onClose, actions, dismissible = true, 
   return (
     <dialog ref={ref} aria-labelledby={heading} className={drawer ? 'overlay drawer' : 'overlay'}
       style={{ width }} onCancel={event => {
+        event.stopPropagation()
         event.preventDefault()
         if (dismissible) onClose()
+      }} onPointerDown={event => {
+        pressedOutside.current = event.target === event.currentTarget
       }} onClick={event => {
-        if (dismissible && event.target === event.currentTarget) onClose()
+        if (dismissible && pressedOutside.current && event.target === event.currentTarget) onClose()
+        pressedOutside.current = false
       }}>
       <div className="overlay-inner">
         <header>
@@ -49,4 +55,25 @@ export function Dialog(props: DialogProps) {
 
 export function Drawer(props: DialogProps) {
   return <Overlay {...props} drawer />
+}
+
+export function ActionDialog({ name, subject, icon, subtitle, children, remove, feedback, onClose, dismissible }: {
+  name: string, subject: string, icon: ReactNode, subtitle: ReactNode, children: ReactNode,
+  remove: ReactNode, feedback?: ReactNode, onClose: () => void, dismissible?: boolean
+}) {
+  return <Dialog open width={376} onClose={onClose} dismissible={dismissible} title={
+    <span className="action-heading">
+      <span className="action-icon">{icon}</span>
+      <span><span className="visually-hidden">Thao tác với {subject} </span>
+        <span className="action-name" title={name}>{name}</span>
+        <small>{subtitle}</small>
+      </span>
+    </span>
+  }>
+    <div className="action-list">
+      {children}
+      <div className="action-delete">{remove}</div>
+    </div>
+    {feedback}
+  </Dialog>
 }

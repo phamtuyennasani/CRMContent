@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { routes, type NavGroup } from '@crm/core/mode'
 import { readShell, type ShellData } from '@/server/shell'
 import { logoutAction } from '@/app/login/actions'
@@ -53,8 +53,17 @@ function useSidebarData(initial: ShellData) {
   return { data, stale }
 }
 
-function AccountMenu({ name, role }: { name: string, role: string }) {
+function AccountMenu({ name, role, onNavigate }: { name: string, role: string, onNavigate: () => void }) {
   const ref = useRef<HTMLDetailsElement>(null)
+  function close() {
+    if (!ref.current) return
+    ref.current.open = false
+    ref.current.querySelector('summary')?.focus({ preventScroll: true })
+  }
+  function navigate() {
+    close()
+    onNavigate()
+  }
   useEffect(() => {
     function closeOutside(event: Event) {
       const menu = ref.current
@@ -72,8 +81,7 @@ function AccountMenu({ name, role }: { name: string, role: string }) {
     <details ref={ref} className={styles.account} onKeyDown={event => {
       if (event.key === 'Escape' && event.currentTarget.open) {
         event.stopPropagation()
-        event.currentTarget.open = false
-        event.currentTarget.querySelector('summary')?.focus()
+        close()
       }
     }}>
       <summary>
@@ -81,10 +89,10 @@ function AccountMenu({ name, role }: { name: string, role: string }) {
         <span className={styles.identity}><strong>{name}</strong><small>{role}</small></span>
         <ChevronDown16 />
       </summary>
-      <div className={styles.menu} onClick={() => { if (ref.current) ref.current.open = false }}>
-        <Link href={routes.account}>Tài khoản</Link>
-        <Link href={`${routes.account}#mat-khau`}>Đổi mật khẩu</Link>
-        <form action={logoutAction}><button type="submit">Đăng xuất</button></form>
+      <div className={styles.menu}>
+        <Link href={routes.account} onNavigate={navigate}>Tài khoản</Link>
+        <Link href={`${routes.account}#mat-khau`} onNavigate={navigate}>Đổi mật khẩu</Link>
+        <form action={logoutAction} onSubmit={close}><button type="submit">Đăng xuất</button></form>
       </div>
     </details>
   )
@@ -111,20 +119,38 @@ export function Sidebar({ initial, groups, home, name, role }: SidebarProps) {
   const pathname = usePathname()
   const { data, stale } = useSidebarData(initial)
   const [expanded, setExpanded] = useState(false)
+  const sidebar = useRef<HTMLElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
+  const closeMenu = useCallback(() => {
+    if (!expanded) return
+    setExpanded(false)
+    toggle.current?.focus({ preventScroll: true })
+  }, [expanded])
   useEffect(() => { setExpanded(false) }, [pathname])
+  useEffect(() => {
+    if (!expanded) return
+    const desktop = window.matchMedia('(width >= 900px)')
+    const collapse = () => setExpanded(false)
+    function closeOutside(event: Event) {
+      if (!sidebar.current?.contains(event.target as Node)) collapse()
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !event.defaultPrevented) closeMenu()
+    }
+    desktop.addEventListener('change', collapse)
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('focusin', closeOutside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      desktop.removeEventListener('change', collapse)
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('focusin', closeOutside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [expanded, closeMenu])
   const live = data.status?.live && !stale && (pathname === home || pathname === routes.articles)
   return (
-    <aside className={styles.sidebar} data-live={live}
-      onBlur={event => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false)
-      }}
-      onKeyDown={event => {
-        if (event.key === 'Escape' && expanded) {
-          setExpanded(false)
-          toggle.current?.focus()
-        }
-      }}>
+    <aside ref={sidebar} className={styles.sidebar} data-live={live}>
       <Link className={styles.brand} href={home}><Brand>{data.workspace}</Brand></Link>
       <button className={styles.toggle} type="button" ref={toggle} aria-expanded={expanded} aria-controls="sidebar-links"
         aria-label={expanded ? 'Đóng menu chính' : 'Mở menu chính'} onClick={() => setExpanded(!expanded)}>
@@ -133,10 +159,8 @@ export function Sidebar({ initial, groups, home, name, role }: SidebarProps) {
           <path d={expanded ? 'M5 5l14 14M5 19L19 5' : 'M3 6h18M3 12h18M3 18h18'} />
         </svg>
       </button>
-      <div id="sidebar-links" className={styles.links} data-expanded={expanded} onClick={event => {
-        if ((event.target as Element).closest('a')) setExpanded(false)
-      }}>
-        <Nav groups={groups} errors={{ articles: data.articleErrors, deliveries: data.deliveryErrors }} />
+      <div id="sidebar-links" className={styles.links} data-expanded={expanded}>
+        <Nav groups={groups} onNavigate={closeMenu} errors={{ articles: data.articleErrors, deliveries: data.deliveryErrors }} />
         <div className={styles.bottom}>
           {data.status && (
             <div className={styles.status}>
@@ -147,7 +171,7 @@ export function Sidebar({ initial, groups, home, name, role }: SidebarProps) {
               {data.status.detail}
             </div>
           )}
-          <AccountMenu name={name} role={role} />
+          <AccountMenu name={name} role={role} onNavigate={closeMenu} />
         </div>
       </div>
     </aside>

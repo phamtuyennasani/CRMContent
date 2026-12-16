@@ -16,17 +16,18 @@ type FieldProps = {
 export function Field({ label, children, hint, error, action, counter, required, className = '' }: FieldProps) {
   const generated = useId()
   const id = children.props.id ?? generated
+  const isRequired = required ?? children.props.required
   const help = error || hint
   const description = [children.props['aria-describedby'], help && `${id}-hint`].filter(Boolean).join(' ')
   return (
     <div className={`field ${className}`}>
       <div className="field-label">
-        <label htmlFor={id}>{label}{required && <span className="field-error"> *</span>}</label>
+        <label htmlFor={id}>{label}{isRequired && <span className="field-error" aria-hidden="true"> *</span>}</label>
         {action}
       </div>
       {cloneElement(children, {
         id,
-        required: required ?? children.props.required,
+        required: isRequired,
         'aria-invalid': error ? true : children.props['aria-invalid'],
         'aria-describedby': description || undefined,
       })}

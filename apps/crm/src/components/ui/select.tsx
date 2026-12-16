@@ -6,6 +6,7 @@ import {
 } from 'react'
 import ReactSelect, { components, createFilter, type GroupBase, type InputProps, type ControlProps, type SelectInstance, type SingleValueProps } from 'react-select'
 import { ChevronDown } from '@/components/icons'
+import { focusInvalidControl } from './validation'
 
 /**
  * Ô chọn có tìm kiếm (react-select), dùng như thẻ <select>: nhận <option>/<optgroup> làm con,
@@ -63,8 +64,9 @@ const flat = (items: (SelectOption | Group)[]) => items.flatMap(item => 'options
 
 // Cho ô tìm kiếm của react-select nhận thêm aria-describedby từ Field.
 function Input(props: InputProps<SelectOption, false, Group>) {
-  const described = (props.selectProps as { describedBy?: string }).describedBy
-  return <components.Input {...props} aria-describedby={described} />
+  const { describedBy, mandatory } = props.selectProps as { describedBy?: string, mandatory?: boolean }
+  return <components.Input {...props} aria-required={mandatory}
+    aria-describedby={[props['aria-describedby'], describedBy].filter(Boolean).join(' ') || undefined} />
 }
 
 // Biểu tượng nằm trước vùng giá trị (vùng này dùng grid để chồng ô tìm lên giá trị đang chọn).
@@ -100,6 +102,9 @@ export function Select({
   const selected = all.find(option => option.value === current) ?? null
   const field = useRef<HTMLInputElement>(null)
   const select = useRef<SelectInstance<SelectOption, false, Group>>(null)
+  const [missing, setMissing] = useState(false)
+  const error = required && !disabled && missing && !current
+  const errorId = instance + '-required'
 
   return (
     <span className={`select-field ${compact ? 'select-compact' : ''} ${className}`} data-custom={rest['data-custom'] || undefined}>
@@ -112,6 +117,7 @@ export function Select({
         isDisabled={disabled}
         isOptionDisabled={option => option.disabled}
         isSearchable
+        tabSelectsValue={false}
         autoFocus={autoFocus}
         placeholder={placeholder ?? 'Chọn…'}
         noOptionsMessage={() => 'Không có kết quả phù hợp'}
@@ -120,8 +126,8 @@ export function Select({
         menuPlacement="auto"
         unstyled
         aria-label={rest['aria-label']}
-        aria-invalid={rest['aria-invalid']}
-        {...({ describedBy: rest['aria-describedby'], renderValue, icon } as object)}
+        aria-invalid={error || rest['aria-invalid']}
+        {...({ mandatory: required, describedBy: error ? errorId : rest['aria-describedby'], renderValue, icon } as object)}
         components={{ Input, SingleValue: Value, Control, IndicatorSeparator: null, DropdownIndicator: Chevron }}
         classNames={{
           control: state => `control select-control ${state.isFocused ? 'is-focused' : ''} ${state.isDisabled ? 'is-disabled' : ''}`,
@@ -143,8 +149,13 @@ export function Select({
       />
       {required
         ? <input ref={field} className="select-required" tabIndex={-1} aria-hidden="true" name={name || undefined} form={form} required
-          disabled={disabled} value={current} onChange={() => undefined} onFocus={() => select.current?.focus()} />
+          disabled={disabled} value={current} onChange={() => undefined} onFocus={() => select.current?.focus()}
+          onInvalid={event => {
+            setMissing(true)
+            focusInvalidControl(event, () => select.current?.focus())
+          }} />
         : <input ref={field} type="hidden" name={name || undefined} form={form} disabled={disabled} value={current} />}
+      {error && <span className="field-error" role="alert" id={errorId}>Vui lòng chọn một mục.</span>}
     </span>
   )
 }

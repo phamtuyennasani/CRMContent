@@ -49,7 +49,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const [linked, setLinked] = useState(Boolean(analysis))
   const attach = linked && draft.site === siteId && draft.keyword.trim() === keyword && draft.locale === locale
   const [loaded, setLoaded] = useState(false)
-  const [saved, setSaved] = useState('')
+  const [draftStatus, setDraftStatus] = useState('')
   const [options, setOptions] = useState(initial)
   const [pending, start] = useTransition()
   const [testing, test] = useTransition()
@@ -136,10 +136,13 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
       if (content && !keyword) {
         const previous = JSON.parse(content)
         // Nháp cũ chỉ có một ô "Tạo ảnh" (1 ảnh đại diện và 2 ảnh trong bài).
-        if (scope.sites.some(s => s.id === previous.site && s.customer_id === previous.customer)) setDraft({ ...defaultState, ...previous,
-          ...(typeof previous.images === 'boolean' && { cover: previous.images, inline: previous.images }) })
+        if (scope.sites.some(s => s.id === previous.site && s.customer_id === previous.customer)) {
+          setDraft({ ...defaultState, ...previous,
+            ...(typeof previous.images === 'boolean' && { cover: previous.images, inline: previous.images }) })
+          setDraftStatus('Đã khôi phục bản nháp')
+        }
       }
-    } catch { setSaved('') }
+    } catch { setDraftStatus('') }
     setLoaded(true)
   }, [storage, keyword, scope.sites])
 
@@ -148,8 +151,8 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
     if (!loaded || !touched) return
     try {
       sessionStorage.setItem(storage, JSON.stringify(draft))
-      setSaved(time(new Date()))
-    } catch { setSaved('') }
+      setDraftStatus('Đã lưu bản nháp lúc ' + time(new Date()))
+    } catch { setDraftStatus('') }
   }, [draft, loaded, touched, storage])
 
   useEffect(() => {
@@ -233,7 +236,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   function another() {
     try { sessionStorage.removeItem(storage) } catch { /* Trình duyệt không cho lưu nháp. */ }
     setWriting('')
-    setSaved('')
+    setDraftStatus('')
     setTouched(false)
     setDraft({ ...defaultState, site: draft.site, customer: draft.customer, keyword: '', request: crypto.randomUUID() })
   }
@@ -247,7 +250,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   ]
   return <>
     <div className={styles.top}><Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: 'Viết bài mới' }]}
-      actions={saved && <span><Check15 />Đã lưu bản nháp lúc {saved}</span>} /></div>
+      actions={draftStatus && <span role="status"><Check15 />{draftStatus}</span>} /></div>
     <PageHeader title="Viết bài mới" description="Chọn lịch viết, website nhận bài và yêu cầu nội dung" />
     <form className={styles.form} noValidate onSubmit={e => { e.preventDefault(); submit(e.currentTarget) }}>
       <input type="hidden" name="request" value={draft.request} />
@@ -293,19 +296,24 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
             {scope.companyAdmin && <Field label="Khách hàng">
               <Select value={draft.customer} onChange={e => {
                 const customer = e.target.value
+                if (customer === draft.customer) return
                 patch({ customer, site: scope.sites.find(s => s.customer_id === customer)?.id ?? '', model: '', source: 'service', cover: false, inline: false, auto: false })
                 setApiKey(''); setModels([])
               }}>
                 {scope.customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </Select></Field>}
-            <Field label="Website" error={fields.site ?? fieldError(/website|webhook/i)}><Select name="site" value={draft.site} required onChange={e => patch({ site: e.target.value, auto: false })}>
+            <Field label="Website" error={fields.site ?? fieldError(/website|webhook/i)}><Select name="site" value={draft.site} required onChange={e => {
+              if (e.target.value !== draft.site) patch({ site: e.target.value, auto: false })
+            }}>
               {!sites.length && <option value="">Chưa có website</option>}
               {sites.map(s => <option key={s.id} value={s.id}>{s.domain}</option>)}
             </Select></Field>
           </div>
           {!sites.length && <Link href="/website">Thêm website đầu tiên</Link>}
           {sources.length > 1 && <div className={styles.sources}>
-            {sources.map(s => <Chip key={s} selected={source === s} onClick={() => { patch({ source: s, model: '', cover: false, inline: false }) }}>{modes[s]}</Chip>)}
+            {sources.map(s => <Chip key={s} selected={source === s} onClick={() => {
+              if (source !== s) patch({ source: s, model: '', cover: false, inline: false })
+            }}>{modes[s]}</Chip>)}
           </div>}
           {!single && service && (changing ? <p role="status">Đang tính hạn mức…</p> : <Balance data={options} admin={scope.companyAdmin} at={at} />)}
           {source === 'once' && <div className={styles.credentials}>

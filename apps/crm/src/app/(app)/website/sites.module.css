@@ -72,7 +72,7 @@
 .receiver, .guide pre.long { max-height: 460px; overflow: auto; white-space: pre; }
 .files { display: grid; gap: 12px; min-width: 0; }
 .files section { display: grid; gap: 8px; min-width: 0; }
-.files header { display: flex; align-items: center; gap: 12px; }
+.files header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .files header small { color: var(--ink-3); flex: 1; }
 .kits { display: flex; gap: 8px; }
 .part { display: grid; gap: 12px; }
@@ -96,7 +96,7 @@
 @media (width < 600px) {
   .step, .columns aside section { padding: 16px; }
   .guide pre.long, .receiver { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .files header, .kits { flex-wrap: wrap; }
+  .kits { flex-wrap: wrap; }
   .columns aside { grid-template-columns: 1fr; }
   .actions { grid-column: 1 / -1; }
   .actions > button, .actions > form > button { min-height: 44px; }

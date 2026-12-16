@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, Chevron15, Copy14 } from '@/components/icons'
-import { Button } from '@/components/ui'
+import { Chevron15 } from '@/components/icons'
+import { CopyButton } from '@/components/ui'
 import styles from './tabs.module.css'
 
 /** Mục lục bên trái tab Biên tập: tô đậm mục đang xem khi cuộn. */
@@ -46,9 +46,9 @@ export function SeoChecklist({ criteria }: { criteria: Criterion[] }) {
   const tabs: ['all' | Criterion['level'], string, number][] = [['all', 'Tất cả', criteria.length], ['ok', 'Đạt', count('ok')],
     ['fix', 'Cần xem lại', count('fix')], ['ref', 'Tham khảo', count('ref')], ['na', 'Chưa áp dụng', count('na')]]
   return <>
-    <div className={styles.segmented} role="tablist" aria-label="Lọc tiêu chí">
-      {tabs.map(([id, label, n]) => <button key={id} type="button" role="tab" aria-selected={filter === id}
-        aria-current={filter === id ? 'true' : undefined} onClick={() => setFilter(id)}>{label}<span>{n}</span></button>)}
+    <div className={styles.segmented} role="group" aria-label="Lọc tiêu chí">
+      {tabs.map(([id, label, n]) => <button key={id} type="button" aria-pressed={filter === id}
+        onClick={() => setFilter(id)}>{label}<span>{n}</span></button>)}
     </div>
     <ul className={styles.criteria}>
       {shown.map(c => <li key={c.key}>
@@ -59,17 +59,10 @@ export function SeoChecklist({ criteria }: { criteria: Criterion[] }) {
       {!shown.length && <li className={styles.muted}>Không có tiêu chí nào.</li>}
       {filter === 'all' && list.length > 7 && <li className={styles.rest}>
         <span>{expanded ? `Đang hiện cả ${list.length} tiêu chí` : `Và ${list.length - 7} tiêu chí khác`}</span>
-        <button type="button" onClick={() => setExpanded(!expanded)}>{expanded ? 'Thu gọn' : 'Xem tất cả'}</button>
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Thu gọn' : 'Xem tất cả'}</button>
       </li>}
     </ul>
   </>
-}
-
-function useCopy() {
-  const [done, setDone] = useState(false)
-  return [done, async (text: string) => {
-    try { await navigator.clipboard.writeText(text); setDone(true); window.setTimeout(() => setDone(false), 2000) } catch { /* Trình duyệt chặn: bỏ qua. */ }
-  }] as const
 }
 
 /** Tô màu JSON: khóa xanh dương, chuỗi xanh lá, số và true/false màu hổ phách. */
@@ -98,20 +91,19 @@ export function CodeBlock({ text }: { text: string }) {
 export function JsonData({ sets }: { sets: Record<string, unknown> }) {
   const names = Object.keys(sets)
   const [current, setCurrent] = useState(names[0]!)
-  const [done, copy] = useCopy()
   const text = JSON.stringify(sets[current] ?? null, null, 2)
   return <section id="json" className={styles.card}>
     <header>
       <div><h2>Dữ liệu JSON</h2><p>Bản ghi đầy đủ, dùng khi cần hỗ trợ kỹ thuật</p></div>
       <div className="ui-actions">
-        <div className={styles.segmented} role="tablist" aria-label="Chọn dữ liệu">
-          {names.map(name => <button key={name} type="button" role="tab" aria-selected={current === name}
-            aria-current={current === name ? 'true' : undefined} onClick={() => setCurrent(name)}>{name}</button>)}
+        <div className={styles.segmented} role="group" aria-label="Chọn dữ liệu">
+          {names.map(name => <button key={name} type="button" aria-pressed={current === name}
+            onClick={() => setCurrent(name)}>{name}</button>)}
         </div>
-        <Button variant="secondary" size={32} icon={done ? <Check /> : <Copy14 />} onClick={() => copy(text)}>{done ? 'Đã sao chép' : 'Sao chép'}</Button>
+        <CopyButton key={current} value={text} />
       </div>
     </header>
-    <pre className={`${styles.code} ${styles.json}`}>{highlight(text)}</pre>
+    <pre key={current} className={`${styles.code} ${styles.json}`}>{highlight(text)}</pre>
   </section>
 }
 

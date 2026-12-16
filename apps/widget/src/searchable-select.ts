@@ -128,8 +128,8 @@ export function searchableSelect(select: HTMLSelectElement) {
       return item
     }))
     empty.hidden = matches.length > 0
-    highlight(matches.length ? term ? 0 : Math.max(0, matches.findIndex(option => option.selected)) : -1)
     position()
+    highlight(matches.length ? term ? 0 : Math.max(0, matches.findIndex(option => option.selected)) : -1, true)
   }
   function show(selectText = true) {
     if (input.disabled || open) return
@@ -161,9 +161,11 @@ export function searchableSelect(select: HTMLSelectElement) {
       event.preventDefault()
       if (!open) show()
       else if (matches.length) highlight((active + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length, true)
-    } else if (event.key === 'Enter' && open) {
+    } else if (event.key === 'Enter') {
+      // Enter ở ô chọn không được gửi yêu cầu viết bài khi danh sách đang đóng.
       event.preventDefault()
-      if (matches[active]) choose(matches[active])
+      if (!open) show()
+      else if (matches[active]) choose(matches[active])
     } else if (event.key === 'Escape' && open) {
       event.preventDefault()
       event.stopPropagation()

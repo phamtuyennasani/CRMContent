@@ -2,8 +2,8 @@
 
 import { useState } from 'react'
 import type { CustomerDetail, Plan } from '@crm/core'
-import { Alert16, More18, Plus } from '@/components/icons'
-import { Button, ButtonLink, Checkbox, DateRangePicker, Dialog, Field, Notice, PasswordInput, Switch, TextInput, Textarea } from '@/components/ui'
+import { Alert16, ArticlePlus, ChevronRight16, Edit, Globe, More18, Plus, Trash15, User } from '@/components/icons'
+import { ActionDialog, Button, ButtonLink, Checkbox, DateRangePicker, Field, Notice, PasswordInput, Switch, TextInput, Textarea } from '@/components/ui'
 import { routes } from '@crm/core/mode'
 import { deleteCustomerAction, saveCustomerAction } from '@/app/(app)/khach-hang/actions'
 import type { CustomerOptions } from '@/server/customers'
@@ -25,18 +25,21 @@ export function CustomerMenu({ id, name, hasSites }: { id: string, name: string,
   const [open, setOpen] = useState(false)
   return <>
     <Button variant="ghost" icon={<More18 />} size={32} aria-haspopup="dialog" aria-label={`Thao tác với ${name}`} onClick={() => setOpen(true)} />
-    {open && <Dialog open title={name} onClose={() => setOpen(false)}>
-      <div className="stack" onClick={event => {
-        if ((event.target as Element).closest('a')) setOpen(false)
-      }}>
-        <ButtonLink variant="secondary" href={`${routes.customers}/${id}`}>Xem chi tiết và sửa</ButtonLink>
-        <ButtonLink variant="secondary" href={queryUrl(routes.websites, { customer: id })}>Quản lý website</ButtonLink>
-        {hasSites && <ButtonLink href={queryUrl(`${routes.articles}/moi`, { customer: id })}>Viết bài cho khách</ButtonLink>}
-        <Confirm title="Xóa khách hàng?" size={40} label="Xóa khách hàng" action={deleteCustomerAction.bind(null, id)}>
-          Chỉ xóa được {name} khi không còn website và bài viết. Tài khoản đăng nhập của khách cũng sẽ bị xóa.
-        </Confirm>
-      </div>
-    </Dialog>}
+    {open && <ActionDialog subject="khách hàng" name={name} icon={<User />} subtitle="Khách hàng"
+      onClose={() => setOpen(false)}
+      remove={<Confirm title="Xóa khách hàng?" icon={<Trash15 />} variant="ghost" label="Xóa khách hàng" action={deleteCustomerAction.bind(null, id)}>
+        Chỉ xóa được {name} khi không còn website và bài viết. Tài khoản đăng nhập của khách cũng sẽ bị xóa.
+      </Confirm>}>
+      <ButtonLink variant="ghost" icon={<Edit />} href={`${routes.customers}/${id}`} onNavigate={() => setOpen(false)}>
+        <span>Xem chi tiết và sửa</span><ChevronRight16 />
+      </ButtonLink>
+      <ButtonLink variant="ghost" icon={<Globe />} href={queryUrl(routes.websites, { customer: id })} onNavigate={() => setOpen(false)}>
+        <span>Quản lý website</span><ChevronRight16 />
+      </ButtonLink>
+      {hasSites && <ButtonLink variant="ghost" icon={<ArticlePlus />} href={queryUrl(`${routes.articles}/moi`, { customer: id })} onNavigate={() => setOpen(false)}>
+        <span>Viết bài cho khách</span><ChevronRight16 />
+      </ButtonLink>}
+    </ActionDialog>}
   </>
 }
 

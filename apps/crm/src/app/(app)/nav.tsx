@@ -22,7 +22,11 @@ const icons: Partial<Record<Feature, typeof Home>> = {
   plan: Plan,
 }
 
-export function Nav({ groups, errors }: { groups: NavGroup[], errors: Partial<Record<Feature, number>> }) {
+export function Nav({ groups, errors, onNavigate }: {
+  groups: NavGroup[]
+  errors: Partial<Record<Feature, number>>
+  onNavigate: () => void
+}) {
   const pathname = usePathname()
   return (
     <nav aria-label="Menu chính" className={styles.nav}>
@@ -34,7 +38,7 @@ export function Nav({ groups, errors }: { groups: NavGroup[], errors: Partial<Re
             const Icon = icons[feature]
             const count = errors[feature] ?? 0
             return (
-              <Link key={href} href={href} aria-current={active ? 'page' : undefined}>
+              <Link key={href} href={href} onNavigate={onNavigate} aria-current={active ? 'page' : undefined}>
                 {Icon && <Icon />}
                 {label}
                 {count > 0 && <span className={styles.errors}>{count.toLocaleString('vi-VN')} lỗi</span>}

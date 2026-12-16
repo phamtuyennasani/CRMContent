@@ -22,8 +22,9 @@ export function Button({ variant, size, className, icon, children, loading, disa
   return (
     <button {...props} type={type} className={buttonClass({ variant, size, className, children })}
       disabled={disabled || loading || variant === 'disabled'} aria-busy={loading}>
-      {loading ? <Spinner className="btn-spinner" /> : icon}
+      {loading && (icon || children == null) ? <Spinner className="btn-spinner" /> : icon}
       {children}
+      {loading && !icon && children != null && <span aria-hidden="true" className="btn-progress" />}
     </button>
   )
 }

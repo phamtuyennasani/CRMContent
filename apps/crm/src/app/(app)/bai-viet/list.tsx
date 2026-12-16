@@ -43,6 +43,13 @@ export function Filters({ scope, params, counts, now }: {
       ? '14 ngày qua' : [from && 'Từ ' + dateLabel(from), to && 'Đến ' + dateLabel(to)].filter(Boolean).join(' ') : '', { from: '', to: '' }],
   ]
   const used = chips.filter(([label]) => !!label)
+  function applyFilters(element: HTMLFormElement, range?: { from: string, to: string }) {
+    const form = new FormData(element)
+    const changes = Object.fromEntries(Array.from(form, ([key, val]) => [key, String(val)]))
+    const changedStatus = changes.write !== value(params.write) || changes.delivery !== value(params.delivery)
+    router.push(link({ ...changes, ...range, site: form.getAll('site').map(String), q: search.trim(), status: changedStatus ? '' : status }))
+    setOpen(false)
+  }
   return <div className={styles.filters}>
     <div className={styles.line}>
       <form onSubmit={e => { e.preventDefault(); router.push(link({ q: search.trim() })) }}>
@@ -69,13 +76,7 @@ export function Filters({ scope, params, counts, now }: {
     {open && <Drawer title="Bộ lọc thêm" open onClose={() => setOpen(false)}
       actions={<><Button variant="secondary" onClick={() => { setOpen(false); router.push(href(path, { group: params.group })) }}>Xóa lọc</Button>
         <Button type="submit" form="filters">Áp dụng</Button></>}>
-      <form id="filters" className="stack" onSubmit={e => {
-        e.preventDefault()
-        const form = new FormData(e.currentTarget)
-        const changes = Object.fromEntries(Array.from(form, ([key, val]) => [key, String(val)]))
-        router.push(link({ ...changes, site: form.getAll('site').map(String), q: search, status: '' }))
-        setOpen(false)
-      }}>
+      <form id="filters" className="stack" onSubmit={e => { e.preventDefault(); applyFilters(e.currentTarget) }}>
         {scope.companyAdmin && <Field label="Khách hàng"><Select name="customer" value={customer} onChange={e => setCustomer(e.target.value)}>
           <option value="">Tất cả khách hàng</option>
           {scope.customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -90,10 +91,9 @@ export function Filters({ scope, params, counts, now }: {
           </Select>
         </Field>)}
         <Field label="Khoảng ngày"><DateRangePicker names={['from', 'to']} defaultValue={{ from, to }} /></Field>
-        <Button variant="secondary" onClick={() => {
+        <Button variant="secondary" onClick={e => {
           const localDay = (days: number) => new Date(now.getTime() + 25_200_000 - days * 86_400_000).toISOString().slice(0, 10)
-          router.push(link({ from: localDay(13), to: localDay(0) }))
-          setOpen(false)
+          if (e.currentTarget.form) applyFilters(e.currentTarget.form, { from: localDay(13), to: localDay(0) })
         }}>14 ngày qua</Button>
       </form>
     </Drawer>}
@@ -243,7 +243,17 @@ export function Rows({ rows, groups, now, company, admin, user }: {
     try { sessionStorage.setItem(storage, JSON.stringify(ids)) } catch { /* Trình duyệt tắt lưu trữ. */ }
   }
   if (groups) return <GroupedRows rows={rows} groups={groups} now={now} />
-  const checked = rows.filter(r => selected.includes(r.id)).length
+  const visible = new Map(rows.map(row => [row.id, row]))
+  const checked = selected.filter(id => visible.has(id)).length
+  const hidden = selected.length - checked
+  const selection = <ul className={styles.selection} aria-label="Bài đã chọn">
+    {selected.map(id => {
+      const row = visible.get(id)
+      return <li key={id}><code>{shortId(id)}</code>
+        {row ? <span>{articleTitle(row)}<small>{row.domain}</small></span> : <span>Ngoài trang này</span>}
+      </li>
+    })}
+  </ul>
   function update(ids: string[], add: boolean) {
     const next = add ? [...new Set([...selected, ...ids])] : selected.filter(id => !ids.includes(id))
     if (next.length > 100) setWarning(true)
@@ -251,10 +261,11 @@ export function Rows({ rows, groups, now, company, admin, user }: {
   }
   return <>
     {selected.length > 0 && <div className={styles.bulk}>
-      <strong>Đã chọn {selected.length} bài</strong><span>Chọn được qua nhiều trang, tối đa 100</span>
-      <ArticleAction operation="send" ids={selected} size={32} variant="primary" onComplete={ids => update(ids, false)} />
+      <strong role="status">Đã chọn {selected.length} bài{hidden > 0 && ` · ${hidden} bài ngoài trang này`}</strong>
+      <span>Chọn được qua nhiều trang, tối đa 100</span>
+      <ArticleAction operation="send" ids={selected} selection={selection} size={32} variant="primary" onComplete={ids => update(ids, false)} />
       <ArticleAction operation="copy" ids={selected} size={32} />
-      <ArticleAction operation="delete" ids={selected} size={32} onComplete={ids => update(ids, false)} />
+      <ArticleAction operation="delete" ids={selected} selection={selection} size={32} onComplete={ids => update(ids, false)} />
       <Button variant="ghost" size={32} onClick={() => remember([])}>Bỏ chọn</Button>
     </div>}
     <Dialog title="Đã đạt giới hạn chọn bài" open={warning} onClose={() => setWarning(false)}>Mỗi lần chỉ chọn tối đa 100 bài.</Dialog>
