@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { Filter, Search17, X13 } from '@/components/icons'
+import { ChevronRight16, Filter, Logo22, Search17, X13 } from '@/components/icons'
 import { Button, Checkbox, DateRangePicker, Dialog, Drawer, Field, Select, StatusBadge, Table, TextInput } from '@/components/ui'
 import { ArticleAction, MainAction } from '@/components/articles/actions'
 import { credit, date, dateLabel, delivery, elapsed, href, language, number, sendState, shortId, source, stages, stalled, stamp, time, value, writeState, writing, type Params } from '@/components/articles/format'
@@ -46,8 +46,8 @@ export function Filters({ scope, params, counts, now }: {
   return <div className={styles.filters}>
     <div className={styles.line}>
       <form onSubmit={e => { e.preventDefault(); router.push(link({ q: search.trim() })) }}>
-        <TextInput type="search" aria-label="Tìm từ khóa hoặc mã yêu cầu" icon={<button aria-label="Tìm bài viết" type="submit"><Search17 /></button>} value={search} maxLength={500}
-          placeholder="Từ khóa hoặc mã bài" onChange={e => {
+        <TextInput type="search" aria-label="Tìm tiêu đề, từ khóa hoặc mã bài" icon={<button aria-label="Tìm bài viết" type="submit"><Search17 /></button>} value={search} maxLength={500}
+          placeholder="Tìm bài viết" onChange={e => {
             setSearch(e.target.value)
             if (!e.target.value && params.q) router.replace(link({ q: '' }))
           }} />
@@ -55,7 +55,8 @@ export function Filters({ scope, params, counts, now }: {
       <nav className={styles.quick} aria-label="Lọc theo trạng thái bài">
         <Link className="chip" aria-current={!status ? 'page' : undefined} href={link({ status: '' })}>Tất cả</Link>
         {(Object.keys(quick) as (keyof typeof quick)[]).map(key =>
-          <Link className="chip" key={key} href={link({ status: key })} aria-current={key === status ? 'page' : undefined}>
+          <Link className="chip" key={key} href={link({ status: key })}
+            data-errors={(key === 'failed' || key === 'delivery') && counts[key] > 0 || undefined} aria-current={key === status ? 'page' : undefined}>
             {quick[key]} <b>{number(Number(counts[key]))}</b>
           </Link>)}
       </nav>
@@ -66,7 +67,7 @@ export function Filters({ scope, params, counts, now }: {
       <Link href={href(path, { group: params.group })}>Xóa lọc</Link>
     </div>}
     {open && <Drawer title="Bộ lọc thêm" open onClose={() => setOpen(false)}
-      actions={<><Button variant="secondary" onClick={() => { setOpen(false); router.push(path) }}>Xóa lọc</Button>
+      actions={<><Button variant="secondary" onClick={() => { setOpen(false); router.push(href(path, { group: params.group })) }}>Xóa lọc</Button>
         <Button type="submit" form="filters">Áp dụng</Button></>}>
       <form id="filters" className="stack" onSubmit={e => {
         e.preventDefault()
@@ -118,24 +119,115 @@ function Cost({ row, admin }: { row: ArticleRow, admin: boolean }) {
   return <>{number(row.cost)} ₫</>
 }
 
+function Cover({ url }: { url: string | null }) {
+  const [missing, setMissing] = useState(false)
+  return <span className={styles.cover} aria-hidden="true">
+    {url && !missing
+      ? <img src={url} alt="" loading="lazy" width={80} height={56} onError={() => setMissing(true)} />
+      : <Logo22 />}
+  </span>
+}
+
+function articleTitle(row: ArticleRow) {
+  return row.articleTitle?.trim() || row.keyword
+}
+
+function ArticleName({ row, group = false, showCustomer = true }: { row: ArticleRow, group?: boolean, showCustomer?: boolean }) {
+  const title = articleTitle(row)
+  return <span className={styles.identity}>
+    <Cover key={row.coverUrl} url={row.coverUrl} />
+    <span className={styles.copy}>
+      <strong title={title === row.keyword ? title : title + ' · Từ khóa: ' + row.keyword}>{title}</strong>
+      <span className={styles.meta}>
+        <span title={row.domain}>{row.domain}</span>
+        {!group && <code>{shortId(row.id)}</code>}
+        {showCustomer && row.customer && <span className={styles.customer} title={row.customer}>{row.customer}</span>}
+      </span>
+    </span>
+  </span>
+}
+
+function Score({ score }: { score: number | null }) {
+  return <span className={styles.score}>
+    {score == null ? <><span className="visually-hidden">Chưa chấm SEO</span><span aria-hidden>—</span></> : <>
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" strokeWidth="2.5" aria-hidden="true">
+        <circle cx="10" cy="10" r="8" stroke="var(--line)" />
+        <circle cx="10" cy="10" r="8" stroke="var(--accent)" strokeLinecap="round"
+          pathLength="100" strokeDasharray={`${score} 100`} transform="rotate(-90 10 10)" />
+      </svg>
+      <span><span className="visually-hidden">SEO </span><span aria-hidden className={styles.scoreLabel}>SEO </span>{score}<span className={styles.scale}>/100</span></span>
+    </>}
+  </span>
+}
+
+function VersionStatus({ row, now }: { row: ArticleRow, now: Date }) {
+  const showDelivery = row.status === 'ready' && (row.delivery || row.publication_canceled_at || row.delivery_history_removed_at)
+  const [tone, label] = showDelivery ? sendState(row) : writeState(row, now)
+  return <StatusBadge status={tone}>{label}</StatusBadge>
+}
+
+function VersionLink({ row, now }: { row: ArticleRow, now: Date }) {
+  const kind = row.is_translation || row.retry_of_job_id || row.mode === 'rewrite' ? source(row) : 'Bản gốc'
+  return <Link className={styles.entry} href={'/bai-viet/' + row.id}>
+    <ArticleName row={row} />
+    <span className={styles.version}>{language(row.locale)}
+      <small>{kind}{row.translation_of_job_id && ' từ ' + shortId(row.translation_of_job_id)}</small>
+    </span>
+    <Score score={row.seoScore} />
+    <span className={styles.progress}><VersionStatus row={row} now={now} /></span>
+    <time dateTime={row.created_at.toISOString()}>{date(row.created_at)} <small>{time(row.created_at)}</small></time>
+    <ChevronRight16 className={styles.chevron} />
+  </Link>
+}
+
 function Versions({ rows, now }: { rows: ArticleRow[], now: Date }) {
   const latest = rows[0]!
+  if (rows.length === 1) return <VersionLink row={latest} now={now} />
   const original = rows.find(r => !r.is_translation && r.mode !== 'rewrite' && !r.retry_of_job_id) ?? latest
-  const languages = [...new Map(rows.toReversed().map(r => [r.locale, r])).values()]
+  const languages = new Set(rows.map(row => row.locale))
+  // Giống bộ lọc Lỗi viết, bỏ qua lần lỗi đã được viết lại.
+  const retried = new Set(rows.filter(row => row.status !== 'canceled').map(row => row.retry_of_job_id))
+  const errors = rows.filter(row => (row.status === 'failed' && !retried.has(row.id))
+    || (row.status === 'ready' && sendState(row)[0] === 'error')).length
   return <details className={styles.versions}>
-    <summary><strong>{original.keyword}</strong> · {original.domain} · {number(rows.length)} lần viết · {stamp(latest.created_at)}
-      <div>{languages.map(row => <StatusBadge key={row.locale} status={writeState(row, now)[0]}>{language(row.locale)} · {writeState(row, now)[1]}</StatusBadge>)}</div>
+    <summary className={styles.entry}>
+      <ArticleName row={original} group />
+      <span className={styles.version}>{number(rows.length)} phiên bản
+        <small>{languages.size === 1 ? language(latest.locale) : number(languages.size) + ' ngôn ngữ'}</small>
+      </span>
+      <Score score={latest.seoScore} />
+      <span className={styles.progress}>{errors
+        ? <StatusBadge status="error">{number(errors)} bản lỗi</StatusBadge>
+        : <><VersionStatus row={latest} now={now} /><small>Bản mới nhất</small></>}</span>
+      <time dateTime={latest.created_at.toISOString()}>{date(latest.created_at)} <small>{time(latest.created_at)}</small></time>
+      <ChevronRight16 className={styles.chevron} />
     </summary>
-    {rows.map(r => <Link key={r.id} href={'/bai-viet/' + r.id}>
-      {shortId(r.id)} · {language(r.locale)} · {r.is_translation || r.retry_of_job_id || r.mode === 'rewrite' ? source(r) : 'Bản gốc'}
-      {r.translation_of_job_id && ' từ ' + shortId(r.translation_of_job_id)} · {stamp(r.created_at)}
-      <StatusBadge status={writeState(r, now)[0]}>{writeState(r, now)[1]}</StatusBadge>
-    </Link>)}
+    {rows.map(row => <VersionLink key={row.id} row={row} now={now} />)}
   </details>
 }
 
+function GroupedRows({ rows, groups, now }: { rows: ArticleRow[], groups: string[], now: Date }) {
+  const byGroup = new Map<string, ArticleRow[]>()
+  for (const row of rows) {
+    const versions = byGroup.get(row.group_id)
+    if (versions) versions.push(row)
+    else byGroup.set(row.group_id, [row])
+  }
+  return <div className={styles.library}>
+    <div className={styles.columns} aria-hidden="true">
+      <span>Bài viết</span><span>Phiên bản</span><span>SEO</span><span>Trạng thái</span><span>Ngày tạo</span>
+    </div>
+    <ul aria-label="Bài viết theo nhóm">
+      {groups.map(id => {
+        const versions = byGroup.get(id)
+        return versions && <li key={id}><Versions rows={versions} now={now} /></li>
+      })}
+    </ul>
+  </div>
+}
+
 export function Rows({ rows, groups, now, company, admin, user }: {
-  rows: ArticleRow[], groups: string[], now: Date, company: boolean, admin: boolean, user: string
+  rows: ArticleRow[], groups: string[] | null, now: Date, company: boolean, admin: boolean, user: string
 }) {
   const [selected, setSelected] = useState<string[]>([])
   const [warning, setWarning] = useState(false)
@@ -150,8 +242,7 @@ export function Rows({ rows, groups, now, company, admin, user }: {
     setSelected(ids)
     try { sessionStorage.setItem(storage, JSON.stringify(ids)) } catch { /* Trình duyệt tắt lưu trữ. */ }
   }
-  if (groups.length) return <div className="stack">{groups.map(id =>
-    <Versions key={id} rows={rows.filter(r => r.group_id === id)} now={now} />)}</div>
+  if (groups) return <GroupedRows rows={rows} groups={groups} now={now} />
   const checked = rows.filter(r => selected.includes(r.id)).length
   function update(ids: string[], add: boolean) {
     const next = add ? [...new Set([...selected, ...ids])] : selected.filter(id => !ids.includes(id))
@@ -182,9 +273,10 @@ export function Rows({ rows, groups, now, company, admin, user }: {
         const [sendTone, sendLabel] = sendState(row)
         const step = stages[row.writing_stage ?? '']?.[0]
         return <tr role="row" key={row.id} aria-selected={selected.includes(row.id)}>
-          <td role="cell" className={styles.select}><Checkbox checked={selected.includes(row.id)} aria-label={'Chọn bài ' + row.keyword} onChange={e => update([row.id], e.target.checked)} /></td>
-          <td role="cell" className={styles.title}><Link href={'/bai-viet/' + row.id}>{row.keyword}</Link>
-            <small>{row.domain} · <code>{shortId(row.id)}</code> {row.languages.length > 0 && <span>+ {row.languages.map(language).join(', ')}</span>}</small>
+          <td role="cell" className={styles.select}><Checkbox checked={selected.includes(row.id)} aria-label={'Chọn bài ' + articleTitle(row) + ' ' + shortId(row.id)} onChange={e => update([row.id], e.target.checked)} /></td>
+          <td role="cell" className={styles.title}><Link href={'/bai-viet/' + row.id}><ArticleName row={row} showCustomer={false} /></Link>
+            <small>{language(row.locale)}{row.languages.length > 0 && ' + ' + row.languages.map(language).join(', ')}
+              {row.seoScore != null && ' · SEO ' + row.seoScore + '/100'}</small>
             <small className={styles.compact}>{[row.customer, row.model_code].filter(Boolean).join(' · ')}</small>
           </td>
           <td role="cell" className={styles.state}><span aria-hidden className={styles.mobile}>Viết</span><StatusBadge status={writeTone}>{writeLabel}</StatusBadge>

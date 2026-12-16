@@ -3,7 +3,8 @@ import { notFound } from 'next/navigation'
 import {
   availableModels, canUse, creditHoldsByImages, creditQuote, maxInlineImages, currentPrice, customerBalance, evaluateSeoFields, seoReportVersion, getDelivery, getJob,
   jobReportCostVnd, listConnections, readyMaxAttempts, deliverySettings, imageCreditHold, imageHolds, maxImageRegenerations, planOf, ownProviderCode, listJobs, mediaPrefix, runtimeSettings, sanitizeArticleContent,
-  startOfVietnamDay, UserError, customerImageGrant, imageBalance, researchAccess, type Actor, type JobStatus, type DeliveryStatus, type Outline, type ResearchReview, type SeoReport,
+  imageInArticle, mediaUrl, storedImageName, startOfVietnamDay, UserError, customerImageGrant, imageBalance, researchAccess,
+  type Actor, type JobStatus, type DeliveryStatus, type Outline, type ResearchReview, type SeoReport,
 } from '@crm/core'
 import { sql, type Database } from '@crm/db'
 import { isDay, shiftDay, value, type Params } from '@/components/articles/format'
@@ -95,18 +96,30 @@ function filtered(ctx: Context, params: Params) {
   return query
 }
 
-export const pageSize = 25
+export const pageSize = 20
 
 function rowsQuery(query: ReturnType<typeof jobQuery>, ctx: Context) {
   return query.leftJoin('quota_reservations as r', join => join.onRef('r.job_id', '=', 'j.id').on('r.charge_key', '=', 'article'))
     .leftJoin('quota_reservations as ir', join => join.onRef('ir.job_id', '=', 'j.id').on('ir.charge_key', '=', 'images'))
+    .leftJoin('articles as article', join => join.onRef('article.job_id', '=', 'j.id').on('j.status', '=', 'ready'))
+    .leftJoin('article_images as i', join => join.onRef('i.job_id', '=', 'article.job_id').on('i.slot', '=', 0))
+    .leftJoin('media_files as m', join => join.onRef('m.id', '=', 'i.media_id').on('m.mime_type', '=', 'image/webp'))
     .select([...commonColumns, 'j.group_id', 'j.mode', 'j.locale', 'j.is_translation', 'j.translation_of_job_id',
+      'article.title as articleTitle', 'article.seo_score as seoScore', 'i.status as coverStatus', 'm.id as coverId', 'm.file_path as coverPath',
       'j.retry_of_job_id', 'j.error_message', 'j.model_code', 'j.key_mode', 'j.auto_deliver', 'j.publish_at', 'j.generate_images',
       'd.error_message as deliveryError', 'd.attempt_count as attempts', 'd.http_status', 'r.amount', 'r.quota_mode', 'r.status as quotaStatus',
       'j.image_provider_code', 'ir.amount as imageAmount', 'ir.status as imageQuotaStatus',
       webhook.as('webhook'), pendingCredit.as('unsettled'),
       ctx.companyAdmin ? 'c.name as customer' : sql<null>`null`.as('customer'),
     ]).orderBy('j.created_at', 'desc').orderBy('j.id', 'desc')
+}
+
+type RawRow = Awaited<ReturnType<ReturnType<typeof rowsQuery>['executeTakeFirstOrThrow']>>
+
+function articleRow({ coverId, coverPath, coverStatus, ...row }: RawRow) {
+  const filename = coverId && coverPath && coverStatus && imageInArticle({ mediaId: coverId, status: coverStatus })
+    ? storedImageName(coverId, coverPath) : null
+  return { ...row, coverUrl: filename ? mediaUrl('', filename) : null, unsettled: Number(row.unsettled) === 1, webhook: Number(row.webhook) === 1 }
 }
 
 // Cộng chi phí theo lô rồi mới làm tròn như jobCostVnd.
@@ -157,7 +170,7 @@ export async function readArticles(ctx: Context, params: Params, now: Date) {
     rows.length ? jobQuery(ctx, {}).select(['j.group_id', 'j.locale']).distinct()
       .where('j.group_id', 'in', [...new Set(rows.map(r => r.group_id))]).execute() : [],
   ])
-  const articles = rows.map(row => ({ ...row, unsettled: Number(row.unsettled) === 1, webhook: Number(row.webhook) === 1, cost: amounts.get(row.id),
+  const articles = rows.map(row => ({ ...articleRow(row), cost: amounts.get(row.id),
     languages: versions.filter(v => v.group_id === row.group_id && v.locale !== row.locale).map(v => v.locale) }))
   return { scope, counts, articles, groupIds, total, page, balance }
 }
@@ -170,8 +183,7 @@ export async function readArticle(ctx: Context, id: string) {
     if (error instanceof UserError && error.code === 'not_found') notFound()
     throw error
   })
-  const raw = await rowsQuery(jobQuery(ctx, {}).where('j.id', '=', job.id), ctx).executeTakeFirstOrThrow()
-  const row = { ...raw, unsettled: Number(raw.unsettled) === 1, webhook: Number(raw.webhook) === 1 }
+  const row = articleRow(await rowsQuery(jobQuery(ctx, {}).where('j.id', '=', job.id), ctx).executeTakeFirstOrThrow())
   const [versions, progress, saved, deliveries, calls, input, cost] = await Promise.all([
     jobQuery(ctx, {}).select(['j.id', 'j.locale', 'j.status', 'j.created_at']).where('j.group_id', '=', row.group_id)
       .orderBy('j.created_at', 'desc').orderBy('j.id', 'desc').execute(),

@@ -38,6 +38,38 @@ describeDb('Danh sách bài viết trong CRM', () => {
     return id
   }
 
+  it('hiện tiêu đề, điểm SEO và đúng ảnh đại diện ở cả hai chế độ, giữ cả yêu cầu chưa có bài', async () => {
+    const customer = await account()
+    const id = await article(customer, 'Từ khóa')
+    const missing = await article(customer, 'Chưa có bài', false)
+    const title = 'Tiêu đề đã viết'
+    await db.insertInto('articles').values({
+      job_id: id, title, slug: 'tieu-de', summary: '', description: '', content: '<p>Nội dung</p>', keywords: '[]', seo_score: 87,
+    }).execute()
+    const media = randomUUID()
+    const filename = 'tieu-de-' + media.slice(-12) + '.webp'
+    await db.insertInto('media_files').values({
+      id: media, file_path: media.slice(-12, -10) + '/' + filename, width: 800, height: 450, byte_size: 100,
+    }).execute()
+    const image = { job_id: id, media_id: media, prompt: '', alt: '', status: 'ready' as const }
+    await db.insertInto('article_images').values([
+      { ...image, id: randomUUID(), slot: 0, section_index: null },
+      { ...image, id: randomUUID(), slot: 1, section_index: 1 },
+    ]).execute()
+    const ctx = context(customer)
+    const now = new Date()
+    for (const params of [{}, { group: '1' }]) {
+      const { articles } = await readArticles(ctx, params, now)
+      expect(articles).toHaveLength(2)
+      const row = articles.find(item => item.id === id)
+      expect(row).toMatchObject({ articleTitle: title, seoScore: 87, coverUrl: '/media/' + filename })
+      expect(row).not.toHaveProperty('coverPath')
+      expect(articles.find(item => item.id === missing)).toMatchObject({ articleTitle: null, seoScore: null, coverUrl: null })
+    }
+    await db.updateTable('article_images').set({ status: 'removed' }).where('job_id', '=', id).where('slot', '=', 0).execute()
+    expect((await readArticles(ctx, { site: id }, now)).articles).toMatchObject([{ id, coverUrl: null }])
+  })
+
   it('tính cả phí tạo lại ảnh và giữ chi phí sau khi xóa bài, loại phí từ khóa và key riêng', async () => {
     const customer = await account()
     const id = await article(customer, 'Bài mẫu')
@@ -60,6 +92,36 @@ describeDb('Danh sách bài viết trong CRM', () => {
     expect((await readArticle(context(customer), id)).cost).toBeNull()
     await db.deleteFrom('jobs').where('id', '=', id).execute()
     expect((await summary()).cost).toBe(2140)
+  })
+
+  it('mỗi trang có 20 lần viết hoặc 20 nhóm, giữ cùng trang các phiên bản của nhóm thứ 20', async () => {
+    const customer = await account()
+    const scope = { customer_id: customer, site_id: randomUUID() }
+    const oldest = randomUUID(), original = randomUUID(), rewrite = randomUUID()
+    const newer = Array.from({ length: 19 }, () => randomUUID())
+    const ids = [oldest, original, rewrite, ...newer]
+    const now = new Date()
+    await db.insertInto('sites').values({ id: scope.site_id, customer_id: customer, name: 'Trang', domain: 'trang.test' }).execute()
+    await db.insertInto('article_groups').values([oldest, original, ...newer].map(id => ({ id, ...scope }))).execute()
+    await db.insertInto('jobs').values(ids.map((id, index) => ({
+      id, ...scope, group_id: id === rewrite ? original : id, mode: id === rewrite ? 'rewrite' : 'preview',
+      source_job_id: id === rewrite ? original : null, keyword: 'Bài ' + index, tone: 'a', style: 'b', target_words: 1200,
+      model_code: 'm', provider_code: 'p', key_mode: 'service', quota_mode: 'unlimited',
+      status: 'ready', auto_deliver: 0, client_request_id: id, request_hash: 'hash',
+      available_at: now, completed_at: now, created_at: new Date(now.getTime() - (ids.length - index) * 1000),
+    } as const))).execute()
+
+    const ctx = context(customer)
+    const first = await readArticles(ctx, {}, now)
+    expect(first.total).toBe(22)
+    expect(first.articles.map(row => row.id)).toEqual([...newer.toReversed(), rewrite])
+    expect(await readArticles(ctx, { page: '99' }, now)).toMatchObject({ page: 2, articles: [{ id: original }, { id: oldest }] })
+
+    const grouped = await readArticles(ctx, { group: '1' }, now)
+    expect(grouped.total).toBe(21)
+    expect(grouped.groupIds).toEqual([...newer.toReversed(), original])
+    expect(grouped.articles.map(row => row.id)).toEqual([...newer.toReversed(), rewrite, original])
+    expect(await readArticles(ctx, { group: '1', page: '99' }, now)).toMatchObject({ page: 2, groupIds: [oldest], articles: [{ id: oldest }] })
   })
 
   it('chỉ phân trang và đếm lỗi của khách đang đăng nhập, kể cả khi truyền mã khách khác', async () => {
