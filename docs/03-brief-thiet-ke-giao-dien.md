@@ -374,7 +374,7 @@ Chỉ xóa được khách khi không còn website và bài viết.
 | Bước | Trạng thái | Hành động |
 |---|---|---|
 | 1. Cấp token | Chưa cấp / Đã cấp (vài ký tự đầu) | Cấp, Đổi, Thu hồi |
-| 2. Đăng ký khóa ký | Chưa có / Đã đăng ký (vân tay khóa) | Dán khóa công khai, Thay khóa |
+| 2. Khóa ký API | Chưa có / Đã kích hoạt (vân tay khóa) | Tạo khóa ký, tải khóa riêng và xác nhận kích hoạt, hoặc nhập khóa công khai có sẵn. Có thể thay khóa. |
 | 3. Nhận bài qua webhook | Thiếu URL / Thiếu khóa / Sẵn sàng | Sửa URL, Cấp khóa webhook |
 | 4. Danh mục liên kết nội bộ (tùy chọn) | Chưa cấu hình / Đã đọc 128 trang / Lỗi | Kiểm tra danh mục |
 

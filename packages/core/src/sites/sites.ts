@@ -269,7 +269,7 @@ export async function revokeSiteToken(db: Database, scope: SiteScope, id: string
   })
 }
 
-/** Khóa công khai EC P-256 dạng PEM, do gói PHP tạo trên máy chủ website. */
+/** Khóa công khai EC P-256 dạng PEM do trình duyệt CRM hoặc máy chủ website tạo. */
 export function normalizePublicKey(value: string): string {
   try {
     if (value.length > 1024 || !/^\s*-----BEGIN PUBLIC KEY-----\s+[A-Za-z0-9+/=\s]+-----END PUBLIC KEY-----\s*$/.test(value)) throw new Error()

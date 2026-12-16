@@ -92,6 +92,10 @@ Chọn nguồn ảnh độc lập với nguồn viết. Ví dụ, giữ `key_mod
 
 ### API máy chủ
 
+Trong **Website → Kết nối → Khóa ký API**, chọn **Tạo khóa ký**. Trình duyệt tạo cặp khóa ECDSA P-256. Tải tệp `.pem` chứa khóa riêng PKCS#8, lưu trên máy chủ website bên ngoài thư mục công khai rồi xác nhận kích hoạt. Chỉ khóa công khai SPKI được gửi đến CRM. Nếu máy chủ đã có cặp khóa, chọn **Dùng khóa có sẵn** và dán khóa công khai PEM. Lấy `site_id` ở mục 9 của tab **Hướng dẫn tích hợp**.
+
+Khi thay khóa, khóa cũ hết hiệu lực ngay khi xác nhận. CRM không thể cấp lại tệp khóa riêng đã mất. Widget và webhook dùng cơ chế xác thực riêng.
+
 Tính `token_hash = sha256_hex(site_token)`. Dùng khóa riêng ECDSA P-256 và SHA-256 ký 11 dòng sau, nối bằng `\n` và giữ nguyên byte của nội dung cũng như thứ tự query. Dòng cuối không thêm ký tự xuống dòng.
 
 ```text

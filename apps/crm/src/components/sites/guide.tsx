@@ -45,8 +45,8 @@ const AIConfig = {
 
 type Section = { id: string, title: string, text: string, code: string, items?: [string, string][], files?: ReceiverFile[] }
 
-/** Hướng dẫn dùng chung cho mọi website: gắn widget, và nhận bài qua webhook (không phụ thuộc nền tảng). */
-export function Guide({ publicUrl, tokenIssued }: { publicUrl: string, tokenIssued: boolean }) {
+/** Hướng dẫn gắn widget, nhận bài qua webhook và ký yêu cầu API từ máy chủ. */
+export function Guide({ publicUrl, tokenIssued, siteId }: { publicUrl: string, tokenIssued: boolean, siteId: string }) {
   const widget: Section[] = [
     {
       id: 'widget', title: '1. Gắn widget',
@@ -194,6 +194,16 @@ Content-Type: application/json
 {"success": true, "id_post": 123}`,
     },
   ]
+  const signing: Section = {
+    id: 'khoa-ky-api', title: '9. Khóa ký cho API máy chủ',
+    text: 'Dùng khi máy chủ website gọi API của CRM. Widget và webhook không dùng khóa này.',
+    items: [
+      ['Tạo khóa', 'Trong tab Kết nối, chọn “Tạo khóa ký” ở bước 2. Tải tệp .pem, lưu bên ngoài thư mục công khai trên máy chủ rồi xác nhận kích hoạt. Nếu website đã có cặp khóa EC P-256, chọn “Dùng khóa có sẵn” để nhập khóa công khai.'],
+      ['Khóa riêng', 'Trình duyệt tạo khóa riêng dạng PKCS#8. CRM chỉ lưu khóa công khai. Không đưa tệp .pem vào AIConfig hoặc kho mã nguồn. Nếu mất tệp, chọn “Thay khóa ký” rồi cập nhật máy chủ.'],
+      ['Gọi API', 'Dùng token ở bước 1 và ký từng yêu cầu bằng ECDSA P-256 với SHA-256. Gửi chữ ký qua X-Site-Proof. Mã website (site_id) dùng trong chuỗi ký nằm bên dưới.'],
+    ],
+    code: siteId,
+  }
   const card = (section: Section) => <Card key={section.id} id={section.id} title={section.title} actions={section.code ? <CopyButton value={section.code} /> : undefined}>
     {section.text}
     {section.items && <dl className={styles.options}>{section.items.map(([name, detail]) => <div key={name}>
@@ -204,12 +214,13 @@ Content-Type: application/json
   return <div className={styles.guide}>
     {!tokenIssued && <Notice tone="warning">Website này chưa có token. Cấp token ở bước 1 của tab Kết nối rồi mới gắn widget.</Notice>}
     <Card title="Mục lục">
-      <nav aria-label="Mục lục">{[...widget, ...delivery].map(section => <a key={section.id} href={`#${section.id}`}>{section.title}</a>)}</nav>
+      <nav aria-label="Mục lục">{[...widget, ...delivery, signing].map(section => <a key={section.id} href={`#${section.id}`}>{section.title}</a>)}</nav>
     </Card>
     {widget.map(card)}
     <Card title="Nhận bài tự động · tùy chọn" className={styles.part}>
       <p>Chỉ cần khi muốn CRM tự gửi bài đã viết hoặc đã hẹn giờ về website. Widget không cần phần này: bài từ widget được điền thẳng vào form, ảnh được tải về tay.</p>
     </Card>
     {delivery.map(card)}
+    {card(signing)}
   </div>
 }

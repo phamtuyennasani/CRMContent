@@ -75,6 +75,37 @@
 .files header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .files header small { color: var(--ink-3); flex: 1; }
 .kits { display: flex; gap: 8px; }
+.signing { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.methods {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  gap: 4px;
+  border-radius: 12px;
+  background: var(--bg-segment);
+}
+.methods button { padding: 8px 4px; border-radius: 8px; font: var(--type-label); color: var(--ink-2); }
+.methods button[aria-pressed=true] { color: var(--accent-ink); background: var(--bg-card); box-shadow: var(--shadow-soft); font-weight: 600; }
+.keyFile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  background: var(--accent-tint);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+.keyFile .icon { width: 40px; height: 40px; }
+.keyFile strong { color: var(--ink); }
+.keyFile small { display: block; overflow-wrap: anywhere; font: var(--type-small); color: var(--ink-2); }
+.privateHint { color: var(--ink-2); font: var(--type-small); }
+.signing textarea { font: var(--type-code); }
+@media (width < 540px) {
+  .methods button { font-size: 13px; min-height: 44px; }
+  .keyFile { grid-template-columns: auto minmax(0, 1fr); padding: 12px; }
+  .keyFile a { grid-column: 1 / -1; }
+}
 .part { display: grid; gap: 12px; }
 .part p { color: var(--ink-2); }
 .options { display: grid; gap: 0; margin: 12px 0; border-top: 1px solid var(--line-subtle); }

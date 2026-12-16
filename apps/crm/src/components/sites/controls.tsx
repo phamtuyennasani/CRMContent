@@ -2,9 +2,9 @@
 
 import { useId, useState, useTransition } from 'react'
 import type { ReceiverFile } from '@crm/core'
-import { Button, CopyButton, Dialog, Field, Notice, Textarea } from '@/components/ui'
-import { Confirm, Feedback, OverlayForm, useMutation } from '@/components/customers/forms'
-import { catalogAction, issueSecretAction, receiverCodeAction, revokeAction, signingAction } from '@/app/(app)/website/actions'
+import { Button, CopyButton, Dialog, Notice } from '@/components/ui'
+import { Confirm, Feedback, useMutation } from '@/components/customers/forms'
+import { catalogAction, issueSecretAction, receiverCodeAction, revokeAction } from '@/app/(app)/website/actions'
 import styles from '@/app/(app)/website/sites.module.css'
 
 function IssueDialog({ id, kind, close }: { id: string, kind: 'token' | 'webhook', close: () => void }) {
@@ -86,20 +86,6 @@ export function ReceiverCodeButton({ id }: { id: string }) {
           : result.laravel && <ReceiverFiles files={result.laravel} />}
       </div>
     </Dialog>}
-  </>
-}
-
-export function SigningButton({ id, fingerprint }: { id: string, fingerprint: string | null }) {
-  const [open, setOpen] = useState(false)
-  const label = fingerprint ? 'Thay khóa' : 'Đăng ký khóa ký'
-  return <>
-    <Button size={32} variant={fingerprint ? 'secondary' : 'primary'} onClick={() => setOpen(true)}>{label}</Button>
-    {open && <OverlayForm title={label} save={label} action={signingAction.bind(null, id, fingerprint)} onClose={() => setOpen(false)}>
-      <Field label="Khóa công khai EC P-256" required hint="Dán khóa công khai PEM do website tạo. Giữ khóa riêng trên máy chủ website.">
-        <Textarea name="publicKey" maxLength={1024} rows={6} spellCheck={false} placeholder="-----BEGIN PUBLIC KEY-----" />
-      </Field>
-      {fingerprint && <Notice tone="warning">Khóa cũ sẽ ngừng hoạt động và widget cần được cấp lại quyền dùng key riêng.</Notice>}
-    </OverlayForm>}
   </>
 }
 

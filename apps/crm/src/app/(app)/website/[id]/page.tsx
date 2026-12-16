@@ -38,7 +38,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     </DetailHeader>
     <div className={common.tabs}><Tabs label="Chi tiết website" items={sections} current={selected} /></div>
     {selected === path && <Connection site={site} companyAdmin={companyAdmin} />}
-    {tab === 'huong-dan' && <Guide publicUrl={publicUrl} tokenIssued={token.issued} />}
+    {tab === 'huong-dan' && <Guide publicUrl={publicUrl} tokenIssued={token.issued} siteId={site.id} />}
     {tab === 'bai-viet' && <Articles customerId={site.customerId} siteId={site.id} path={path} cursor={param(query.sau)} />}
   </>
 }

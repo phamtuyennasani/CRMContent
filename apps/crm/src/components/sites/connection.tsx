@@ -3,7 +3,8 @@ import type { SiteDetail } from '@crm/core'
 import { Check15 } from '@/components/icons'
 import { Badge, Card, Meter, StatusBadge } from '@/components/ui'
 import { dateTime, number } from '@/components/customers/format'
-import { CatalogButton, ReceiverCodeButton, SecretButtons, SigningButton } from './controls'
+import { CatalogButton, ReceiverCodeButton, SecretButtons } from './controls'
+import { SigningButton } from './signing-button'
 import { SiteEditor } from './editor'
 import styles from '@/app/(app)/website/sites.module.css'
 
@@ -41,10 +42,11 @@ export function Connection({ site, companyAdmin }: { site: SiteDetail, companyAd
         <p>Widget và API của website dùng token để xác thực với CRM.</p>
         {token.issued && <small className={styles.warning}>Sau khi bạn xác nhận đổi token, token cũ ngừng hoạt động ngay.</small>}
       </Step>
-      <Step index={2} current={next === 2} title="Đăng ký khóa ký" done={!!signingKey.fingerprint}
-        status={fingerprint ? `Đã đăng ký · SHA256:${fingerprint}…` : 'Chưa có'}
-        actions={<SigningButton id={id} fingerprint={signingKey.fingerprint} />}>
-        <p>Website ký yêu cầu bằng khóa riêng. CRM kiểm tra chữ ký bằng khóa công khai bạn đăng ký tại đây.</p>
+      <Step index={2} current={next === 2} title="Khóa ký API" done={!!signingKey.fingerprint}
+        status={fingerprint ? `Đã kích hoạt · SHA-256 ${fingerprint}…` : 'Chưa có'}
+        actions={<SigningButton key={site.domain} id={id} domain={site.domain} {...signingKey} />}>
+        <p>{fingerprint ? 'Máy chủ website dùng khóa riêng để ký yêu cầu API. CRM dùng khóa công khai để kiểm tra chữ ký.'
+          : 'Tạo cặp khóa tại đây rồi tải khóa riêng về máy chủ website để ký yêu cầu API.'}</p>
       </Step>
       <Step index={3} current={next === 3} title="Nhận bài qua webhook" done={webhook === 'ready'}
         status={webhook === 'ready' ? 'Sẵn sàng' : webhook === 'missing_url' ? 'Thiếu URL' : 'Thiếu khóa'}
@@ -62,7 +64,7 @@ export function Connection({ site, companyAdmin }: { site: SiteDetail, companyAd
     <aside>
       <Card className={styles.ready} title={ready ? 'Website đã sẵn sàng' : 'Hoàn tất kết nối'}>
         {ready ? 'Bài viết xong được gửi về tự động, hẹn giờ đăng hoạt động. Bạn có thể bật widget cho biên tập viên.'
-          : 'Cấp token để dùng widget. Hoàn tất ba bước đầu để gửi bài và hẹn giờ đăng tự động.'}
+          : 'Cấp token để dùng widget. Tạo khóa ký nếu máy chủ gọi API của CRM. Cấu hình webhook để nhận bài tự động.'}
       </Card>
       <Card title="Chức năng từng bước">
         <p><strong>Bước 1</strong> · Viết bài bằng widget trong trang quản trị website.</p>
