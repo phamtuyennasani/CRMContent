@@ -27,7 +27,7 @@ describeDb('migrate', () => {
     expect(await schemaVersion(db)).toBe(latestMigration)
     const tables = await db.selectFrom('information_schema.tables' as never).select('table_name' as never)
       .where('table_schema' as never, '=', new URL(url).pathname.slice(1) as never).execute()
-    expect(tables.length).toBe(36)
+    expect(tables.length).toBe(35)
     await db.destroy()
   })
 

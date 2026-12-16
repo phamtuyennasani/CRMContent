@@ -20,13 +20,9 @@ import { articleFocusKeyword } from '../../../packages/core/src/writing/article-
 import styles from './styles.css';
 import { languageConfig, languageTag, type LanguageConfig } from './shared/language-config.ts';
 
-// A remote script knows its CRM and website without copying API routes into the host.
+// Địa chỉ CRM lấy từ src của script: website chỉ cần gắn script và khai báo AIConfig.
 const embedScript = document.currentScript instanceof HTMLScriptElement && document.currentScript.src
   ? new URL(document.currentScript.src, location.href) : undefined;
-const embedAuthorizeUrl = document.currentScript instanceof HTMLScriptElement
-  ? document.currentScript.dataset.authorizeUrl : undefined;
-const embedCsrfToken = document.currentScript instanceof HTMLScriptElement
-  ? document.currentScript.dataset.csrfToken : undefined;
 
 const articlePurifier = createDOMPurify(window);
 // Ảnh trong bài chỉ được lấy từ thư mục /media/ của chính CRM đã phát script này.
@@ -52,37 +48,32 @@ type Article = Record<Exclude<Field, 'Keywords'>, string> & { Keywords: string[]
 type Target = string | { selector: string; setValue?: (element: Element, value: string) => void | Promise<void>; getValue?: (element: Element) => string };
 type FieldMap = Partial<Record<Field | LegacyField | 'FocusKeyword', Target>>;
 type KeyMode = 'own' | 'service';
-export interface AIConfig {
+/** Key AI riêng website khai báo ở trang quản trị (apiContentLocal, apiImageLocal). */
+interface LocalKey { api_key?: string | null; base_url?: string | null }
+export interface WidgetConfig {
+  /** Token của website ở CRM, mục Website › Kết nối. */
+  token: string;
   mount: string;
   form: string;
   customStyle?: boolean;
   customClass?: string;
-  endpoint?: string;
-  modelsEndpoint?: string;
-  keyMode?: KeyMode;
-  key_mode?: KeyMode;
-  authMode?: KeyMode;
-  provider?: string;
-  base_url?: string | null;
-  api_key?: string | null;
-  apiKey?: string | null;
-  model?: string | null;
+  apiContentLocal?: (LocalKey & { model?: string[] | string | null }) | null;
+  apiImageLocal?: (LocalKey & { model?: string | null }) | null;
   fields: FieldMap;
   languages?: LanguageConfig;
   fieldsByLocale?: Record<string, FieldMap>;
-  models?: { value: string; label: string }[];
-  defaults?: { model?: string; tone?: string; style?: string; length?: number; use_research?: boolean; instructions?: string };
+  defaults?: { model?: string; tone?: string; style?: string; length?: number; use_research?: boolean; generate_images?: boolean; instructions?: string };
 }
-type Config = AIConfig;
+type Config = WidgetConfig;
+/** service: hạn mức CRM (Credit, hoặc key trong CRM ở chế độ single); connection: key khách lưu trong CRM; web: key của website. */
+type Source = 'service' | 'connection' | 'web';
 
 interface Preview {
   job_id: string;
   article_group_id?: string;
   article_ref?: string | null;
   status: string;
-  read_token?: string;
   writing_stage?: string | null;
-  result?: unknown;
   keyword?: string;
   seo_report?: SeoReport | null;
   seo_repair_status?: 'not_needed' | 'applied' | 'kept_draft' | 'skipped' | null;
@@ -237,8 +228,7 @@ const publicErrorCodes = new Set([
   'article_group_conflict', 'article_language_conflict', 'idempotency_conflict', 'job_queue_full',
   'key_required', 'base_url_required', 'key_required_for_endpoint_change', 'personal_key_not_allowed',
   'conflicting_keys', 'connection_conflict', 'own_connection_unreadable', 'widget_key_forbidden',
-  'invalid_widget_grant', 'widget_grant_expired', 'invalid_widget_origin', 'invalid_widget_preflight',
-  'site_signing_key_required', 'invalid_site_token', 'site_proof_invalid', 'site_proof_replayed',
+  'invalid_widget_origin', 'invalid_widget_preflight', 'invalid_site_token', 'images_not_available', 'images_not_allowed',
 ])
 
 function publicError(data: unknown) {
@@ -255,17 +245,12 @@ function publicError(data: unknown) {
 }
 
 const format = (value: number) => value.toLocaleString('vi-VN')
-const expiredGrantMessage = 'Phiên viết bài đã hết hạn. Tải lại trang để tiếp tục.';
 
 function translationFailure(locale: string, error: unknown) {
   const message = error instanceof Error ? error.message : 'Không thể tạo bản dịch.'
   if (error instanceof WidgetError) {
     const { status, code } = error
-    if (code === 'widget_grant_expired' || code === '401' || code === '419') {
-      return { locale, message: expiredGrantMessage, retryable: false }
-    }
-    if (status === 401 || status === 403 || status === 419 ||
-        ['invalid_widget_grant', 'invalid_widget_origin', 'widget_key_forbidden'].includes(code)) {
+    if (status === 401 || status === 403 || ['invalid_site_token', 'invalid_widget_origin', 'widget_key_forbidden'].includes(code)) {
       const reason = /tải lại trang/i.test(message) ? message : `${message} Tải lại trang để tiếp tục.`
       return { locale, message: reason, retryable: false }
     }
@@ -275,16 +260,9 @@ function translationFailure(locale: string, error: unknown) {
   return { locale, message, retryable: true }
 }
 
-async function requestJson(url: URL, signal: AbortSignal, input?: { body: string; id: string }, widgetHeaders?: Record<string, string>) {
-  const headers = new Headers(widgetHeaders);
-  headers.set('Accept', 'application/json');
+async function requestJson(url: URL, signal: AbortSignal, token: string, input?: { body: string; id: string }) {
+  const headers = new Headers({ Accept: 'application/json', Authorization: `Bearer ${token}` });
   if (input) {
-    if (!widgetHeaders) {
-      const csrf = embedCsrfToken || document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content
-        || document.querySelector<HTMLInputElement>('input[name="_token"]')?.value;
-      if (!csrf) throw new Error('Trang biên tập cần CSRF token.');
-      headers.set('X-CSRF-TOKEN', csrf);
-    }
     headers.set('Content-Type', 'application/json');
     headers.set('Idempotency-Key', input.id);
   }
@@ -293,15 +271,14 @@ async function requestJson(url: URL, signal: AbortSignal, input?: { body: string
   try {
     response = await fetch(url, {
       method: input ? 'POST' : 'GET', body: input?.body, headers, signal,
-      credentials: widgetHeaders ? 'omit' : 'same-origin', mode: widgetHeaders ? 'cors' : 'same-origin',
-      redirect: 'error', cache: 'no-store', referrerPolicy: widgetHeaders ? 'no-referrer' : undefined,
+      credentials: 'omit', mode: 'cors', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
     })
     data = await response.json().catch(error => {
       if (error instanceof SyntaxError) return null
       throw error
     })
   } catch (error) {
-    if (error instanceof TypeError) throw new ConnectionError(Boolean(widgetHeaders))
+    if (error instanceof TypeError) throw new ConnectionError(true)
     throw error
   }
   if (!response.ok) {
@@ -312,9 +289,9 @@ async function requestJson(url: URL, signal: AbortSignal, input?: { body: string
       throw new WidgetError(conflictMessage, 'idempotency_conflict', response.status)
     }
     if (detail) {
-      throw new WidgetError(detail.code === 'widget_grant_expired' ? expiredGrantMessage : detail.message, detail.code, response.status, retryAfter)
+      throw new WidgetError(detail.message, detail.code, response.status, retryAfter)
     }
-    const source = widgetHeaders ? 'CRM' : 'Website'
+    const source = 'CRM'
     const reasons: Record<number, string> = {
       401: 'Phiên làm việc đã hết hạn. Hãy tải lại trang.',
       403: 'Bạn không có quyền thực hiện yêu cầu này.',
@@ -331,10 +308,10 @@ async function requestJson(url: URL, signal: AbortSignal, input?: { body: string
   return data;
 }
 
-async function request(url: URL, signal: AbortSignal, input?: { body: string; id: string }, widgetHeaders?: Record<string, string>): Promise<Preview> {
-  const data = await requestJson(url, signal, input, widgetHeaders);
+async function request(url: URL, signal: AbortSignal, token: string, input?: { body: string; id: string }): Promise<Preview> {
+  const data = await requestJson(url, signal, token, input);
   if (!data || typeof data.status !== 'string' || typeof data.job_id !== 'string') {
-    throw new Error(`${widgetHeaders ? 'CRM' : 'Laravel'} chưa trả về job_id và trạng thái hợp lệ.`);
+    throw new Error('CRM chưa trả về job_id và trạng thái hợp lệ.');
   }
   return data;
 }
@@ -360,46 +337,24 @@ function jobUrl(endpoint: URL, id: string, result = false) {
   return url;
 }
 
-function sameOriginEndpoint(value: string) {
-  const endpoint = new URL(value, location.href);
-  if (endpoint.origin !== location.origin || !/^https?:$/.test(endpoint.protocol) || endpoint.username || endpoint.password) {
-    throw new Error('Endpoint cần nằm cùng origin với trang Laravel.');
-  }
-  return endpoint;
+function localModels(value: unknown): string[] {
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+  return [...new Set(list.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean))];
 }
 
-function widgetGrant(script: URL | undefined) {
-  const siteId = script?.searchParams.get('site');
-  const expires = script?.searchParams.get('expires');
-  const signature = script?.searchParams.get('signature');
-  if (!script || !/^https?:$/.test(script.protocol) || script.username || script.password ||
-      !siteId || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(siteId) ||
-      !expires || !/^\d{1,12}$/.test(expires) || !signature || !/^[a-f0-9]{64}$/.test(signature)) {
-    throw new Error('Script CRM thiếu chữ ký website hợp lệ.');
-  }
-  const path = `/v1/widget/${siteId}`;
-  return {
-    endpoint: new URL(`${path}/previews`, script), modelsEndpoint: new URL(`${path}/models`, script),
-    expiresAt: Number(expires) * 1000,
-    headers: { 'X-Widget-Expires': expires, 'X-Widget-Signature': signature },
-  };
-}
-
-function configuredKeyMode(config: Config): KeyMode | undefined {
-  return config.keyMode ?? config.key_mode ?? config.authMode ?? (config.api_key || config.apiKey ? 'own' : undefined);
-}
-
-function ownCredentials(config: Config, direct: boolean) {
-  const baseUrl = config.base_url?.trim();
-  const apiKey = (config.api_key ?? config.apiKey)?.trim();
-  const model = config.model?.trim();
-  // An authenticated website adapter can keep all personal credentials server-side.
-  if (config.modelsEndpoint && !apiKey) return undefined;
-  if (!baseUrl || !apiKey || !model) {
-    if (direct || (!baseUrl && !apiKey && !model) || configuredKeyMode(config) === 'service') return undefined;
-    throw new Error('Cấu hình key cá nhân cần Base URL, API key và model.');
-  }
-  return { provider: 'openai-compatible', base_url: baseUrl, api_key: apiKey, model };
+/** Key AI của website. Key ảnh chỉ dùng cùng key viết của website, không trộn với hạn mức hay key của CRM. */
+function websiteKeys(config: Config) {
+  const text = config.apiContentLocal;
+  const apiKey = typeof text?.api_key === 'string' ? text.api_key.trim() : '';
+  const baseUrl = typeof text?.base_url === 'string' ? text.base_url.trim() : '';
+  const models = localModels(text?.model);
+  const web = apiKey && baseUrl && models.length ? { api_key: apiKey, base_url: baseUrl, models } : undefined;
+  const image = config.apiImageLocal;
+  const imageKey = typeof image?.api_key === 'string' ? image.api_key.trim() : '';
+  const imageModel = typeof image?.model === 'string' ? image.model.trim() : '';
+  const imageBase = typeof image?.base_url === 'string' && image.base_url.trim() ? image.base_url.trim() : web?.base_url;
+  const webImage = web && imageKey && imageModel && imageBase ? { api_key: imageKey, base_url: imageBase, model: imageModel } : undefined;
+  return { web, webImage };
 }
 
 // Nhiều widget cùng trang chia sẻ khóa cuộn. Chỉ khôi phục khi hộp cuối cùng đóng.
@@ -471,12 +426,13 @@ function mount(config: Config) {
   }
   const fieldsFor = (locale: string): Config => ({ ...config, fields: languages ? localizedFields[locale] : config.fields });
   const slot = find(config.mount);
-  const grant = config.endpoint ? undefined : widgetGrant(embedScript);
-  const authorizeUrl = grant && embedAuthorizeUrl ? sameOriginEndpoint(embedAuthorizeUrl) : undefined;
-  const endpoint = grant?.endpoint ?? sameOriginEndpoint(config.endpoint!);
-  const modelsEndpoint = grant?.modelsEndpoint ?? (config.modelsEndpoint ? sameOriginEndpoint(config.modelsEndpoint) : undefined);
-  let keyMode = configuredKeyMode(config);
-  const personalCredentials = ownCredentials(config, Boolean(grant));
+  if (!embedScript || !/^https?:$/.test(embedScript.protocol)) throw new Error('Không xác định được địa chỉ CRM: hãy gắn widget bằng thẻ script của CRM.');
+  const token = typeof config.token === 'string' ? config.token.trim() : '';
+  if (!/^[A-Za-z0-9_-]{16,256}$/.test(token)) throw new Error('AIConfig cần token của website (CRM, mục Website › Kết nối).');
+  const endpoint = new URL('/v1/widget/previews', embedScript);
+  const modelsEndpoint = new URL('/v1/widget/models', embedScript);
+  const { web, webImage } = websiteKeys(config);
+  let keyMode: KeyMode = 'service';
   if (!fields.some(field => readField(config.fields, field))) throw new Error('Cần cấu hình ít nhất một trường để điền.');
   const host = document.createElement('span');
   slot.append(host);
@@ -504,12 +460,7 @@ function mount(config: Config) {
   }
   launch.setAttribute('aria-haspopup', 'dialog');
   launch.setAttribute('aria-expanded', 'false');
-  launch.hidden = Boolean(grant);
-  function showLaunch() {
-    launch.hidden = false;
-    if (customLaunch && !launch.parentNode && host.parentNode === slot) slot.insertBefore(launch, host);
-  }
-  if (!grant) showLaunch();
+  if (customLaunch && host.parentNode === slot) slot.insertBefore(launch, host);
   const form = select<HTMLFormElement>('form');
   const submit = select<HTMLButtonElement>('.submit');
   const close = select<HTMLButtonElement>('.close')
@@ -520,7 +471,6 @@ function mount(config: Config) {
   const status = select<HTMLParagraphElement>('.status');
   const activity = select<HTMLElement>('.activity');
   const progress = writingProgress(root)
-  if (!grant) select('.offline strong').textContent = 'Mất kết nối với website, đang thử kết nối lại.'
   const preview = select<HTMLElement>('.preview')
   const failure = select<HTMLElement>('.failure')
   const access = select<HTMLElement>('.access')
@@ -530,13 +480,11 @@ function mount(config: Config) {
   const confirm = select<HTMLDialogElement>('.confirm')
   const modelLabel = select<HTMLElement>('.model-label')
   const fixedModel = select<HTMLElement>('.fixed-model')
-  const setup = select<HTMLElement>('.setup')
-  const quote = select<HTMLElement>('.quote')
+    const quote = select<HTMLElement>('.quote')
   const keywordInput = select<HTMLInputElement>('[name="keyword"]')
   const ownKeyOption = select<HTMLLabelElement>('.own-key-option')
   const ownKeyToggle = select<HTMLInputElement>('.own-key-toggle')
   const keyButtons = [...root.querySelectorAll<HTMLButtonElement>('.private-source button')]
-  let keySource = 'site'
   let translationError: ReturnType<typeof translationFailure> | undefined
   let minimized = false
   let releaseScroll: (() => void) | undefined
@@ -547,39 +495,38 @@ function mount(config: Config) {
   const sourceConfirm = select<HTMLLabelElement>('.source-confirm');
   const confirmInput = select<HTMLInputElement>('.source-confirm input');
   let draftSource: string | undefined;
-  let widgetKey: { id: string; model: string } | undefined;
   let credits: { active: boolean; today: number; month: number; max_length?: number | null } | undefined;
-  const holds = new Map<string, CreditQuote & { label: string }>();
+  const holds = new Map<string, CreditQuote & { label: string; images?: CreditQuote }>();
   let creditValue: number | undefined;
   let articleQuota = false;
   let serviceProblem = '';
-  let websiteKeyMode = keyMode;
-  let personalModel = personalCredentials?.model ?? '';
-  let personalAvailable = Boolean(personalCredentials);
-  let catalogReady = !modelsEndpoint;
-  let serviceAvailable = true;
+  let catalogReady = false;
+  let serviceAvailable = false;
+  // Nguồn viết CRM cho phép, đọc lại mỗi lần mở cửa sổ.
+  let crmMode: 'single' | 'company' = 'company';
+  let hasService = false;
+  let serviceOptions: HTMLOptionElement[] = [];
+  let connections: { id: string; name: string; model: string }[] = [];
+  let connectionImages = false;
+  let serviceImage: string | undefined;
+  let researchAvailable = false;
+  let source: Source = 'service';
+  const picked: Partial<Record<Source, string>> = {};
 
-  let explicitChoice = Boolean(grant);
-  let model = select<HTMLInputElement | HTMLSelectElement>('[name="model"]');
-  if (modelsEndpoint || (keyMode !== 'own' && config.models)) {
-    const options = document.createElement('select');
-    options.name = 'model';
-    options.required = true;
-    options.disabled = Boolean(modelsEndpoint);
-    if (!modelsEndpoint) {
-      for (const item of config.models ?? []) options.add(new Option(item.label, item.value));
-      options.disabled = !options.length;
-    }
-    model.replaceWith(options);
-    model = options;
-  }
-  model.value = personalCredentials?.model ?? config.defaults?.model ?? model.value;
-  modelLabel.hidden = Boolean(modelsEndpoint) || keyMode === 'own';
-
-  if (personalCredentials && model instanceof HTMLInputElement) model.readOnly = true;
+  const model = document.createElement('select');
+  model.name = 'model';
+  model.required = true;
+  model.disabled = true;
+  select('[name="model"]').replaceWith(model);
+  modelLabel.hidden = true;
   const tone = select<HTMLSelectElement>('[name="tone"]');
   const style = select<HTMLSelectElement>('[name="style"]');
   const useResearch = select<HTMLInputElement>('[name="use_research"]');
+  const researchOption = select<HTMLLabelElement>('.research-option');
+  // "Tạo ảnh cho bài viết": chỉ hiện khi nguồn viết đang chọn có model ảnh.
+  const imageOption = select<HTMLLabelElement>('.image-option');
+  const imageToggle = select<HTMLInputElement>('.image-toggle');
+  const imageNote = select<HTMLElement>('.image-note');
   for (const value of toneOptions) tone.add(new Option(value, value))
   for (const value of styleOptions) style.add(new Option(value, value))
   const languageNames = new Intl.DisplayNames(['vi'], { type: 'language' })
@@ -633,13 +580,13 @@ function mount(config: Config) {
   }
   select<HTMLTextAreaElement>('[name="instructions"]').value = config.defaults?.instructions ?? '';
   useResearch.checked = config.defaults?.use_research ?? true;
+  imageToggle.checked = config.defaults?.generate_images ?? true;
   const searchable = Array.from(form.querySelectorAll<HTMLSelectElement>('select[name]'), searchableSelect);
 
   let pending: {
     body: string
     id: string
     jobId?: string
-    readToken?: string
     stage?: WritingStage
     unconfirmedCredit?: boolean
     conflict?: boolean
@@ -656,7 +603,6 @@ function mount(config: Config) {
   let translating = false
   let translationRun = 0
   let applying = false;
-  let proofRequired = false
 
   function heading(title: string, subtitle: string, canMinimize = false, error = false) {
     select('#ai-title').textContent = title
@@ -683,19 +629,10 @@ function mount(config: Config) {
     status.classList.toggle('error', error)
   }
 
-  function showSetup() {
-    showRequest()
-    setup.hidden = false
-    select<HTMLElement>('.request-fields').hidden = true
-    quote.textContent = 'Chưa viết được cho tới khi website kết nối xong.'
-    setStatus()
-    updateSubmit()
-  }
-
   function showAccessError(error: unknown) {
     if (!(error instanceof WidgetError)) return false
-    const expired = error.code === 'widget_grant_expired' || error.code === '401' || error.status === 419
-    const denied = ['403', 'invalid_widget_grant', 'invalid_widget_origin', 'widget_key_forbidden'].includes(error.code)
+    const expired = false
+    const denied = error.status === 401 || ['403', 'invalid_site_token', 'invalid_widget_origin', 'widget_key_forbidden'].includes(error.code)
     if (!expired && !denied && !(pending?.unconfirmedCredit && error.disposition === 'access')) return false
     form.hidden = failure.hidden = preview.hidden = activity.hidden = true
     access.hidden = false
@@ -703,7 +640,8 @@ function mount(config: Config) {
     select('.access strong').textContent = expired ? 'Phiên viết bài đã hết hạn' : 'Website không có quyền viết bài'
     select('.access p').textContent = expired
       ? 'Hãy lưu các thay đổi trên website rồi tải lại trang để tiếp tục.'
-      : 'Liên hệ quản trị viên để kiểm tra quyền kết nối với CRM, sau đó thử lại.'
+      : error.code === 'invalid_widget_origin' ? 'Widget chỉ chạy trên tên miền đã khai báo cho website trong CRM.'
+        : 'Kiểm tra token trong AIConfig khớp token website ở CRM, mục Website › Kết nối, sau đó thử lại.'
     accessAction.textContent = expired ? 'Tải lại trang' : 'Kiểm tra lại'
     accessAction.onclick = () => {
       if (expired) location.reload()
@@ -743,9 +681,24 @@ function mount(config: Config) {
     else select<HTMLElement>('.edit').focus()
   }
 
-  function modelHold(id: string) {
+  /** Model ảnh của nguồn đang chọn: CRM, key ảnh mặc định lưu trong CRM, hoặc apiImageLocal của website. */
+  function imageSource() {
+    return source === 'service' ? serviceImage : source === 'connection' ? (connectionImages ? 'connection' : undefined) : webImage?.model;
+  }
+
+  function wantsImages() {
+    return Boolean(imageSource()) && !imageOption.hidden && imageToggle.checked;
+  }
+
+  function modelHold(id: string, images = wantsImages()) {
     const words = editedLength ? Number(wordCount.value) : Math.min(defaultLength, credits?.max_length ?? 2500);
-    return creditHoldAt(holds.get(id), words);
+    const row = holds.get(id);
+    return creditHoldAt(images && row?.images ? row.images : row, words);
+  }
+
+  function showImageNote() {
+    const extra = creditValue && keyMode === 'service' ? (modelHold(model.value, true) ?? 0) - (modelHold(model.value, false) ?? 0) : 0;
+    imageNote.textContent = creditValue && extra > 0 ? `3 ảnh · giữ thêm ${format(extra)} Credit` : '1 ảnh đại diện và 2 ảnh trong bài';
   }
 
   function insufficientCredit() {
@@ -764,6 +717,7 @@ function mount(config: Config) {
         if (label !== option.text) option.text = label
       }
     }
+    showImageNote()
     const hold = modelHold(model.value)
     quote.textContent = hold ? `Sẽ giữ ${format(hold)} Credit. Chỉ trừ chi phí thật, phần dư được hoàn lại.` : 'Chọn model có bảng giá.'
     quote.title = `1 Credit = ${format(creditValue)}đ. Tính cả lần thử lại và bài lỗi có phí. Hoàn phần dư.`
@@ -777,13 +731,31 @@ function mount(config: Config) {
     const warning = select<HTMLElement>('.quota-alert')
     const balance = select<HTMLElement>('.balance')
     const amount = credits?.month
-    balance.hidden = own
-    select<HTMLElement>('.key-panel').hidden = !own
-    select<HTMLElement>('.quota').hidden = !own && !credits && ownKeyOption.hidden
+    const single = crmMode === 'single'
+    const keyPanel = select<HTMLElement>('.key-panel')
+    balance.hidden = single || own || !hasService
+    // Chỉ có một nguồn viết thì không cần khung nguồn key.
+    keyPanel.hidden = !catalogReady || available().length < 2 || (!single && !own)
+    select<HTMLElement>('.quota').hidden = balance.hidden && keyPanel.hidden && ownKeyOption.hidden
+    select('.key-panel small').textContent = source === 'service' ? 'Viết bằng API key đã cấu hình trong CRM.'
+      : source === 'connection' ? 'Phí AI tính vào key đã lưu trong CRM, không trừ hạn mức.' : 'Phí AI tính vào key của website, không trừ hạn mức.'
     if (own) {
       quote.title = ''
       quote.textContent = 'Tính vào key riêng của bạn, không trừ hạn mức.'
       warning.hidden = true
+      return
+    }
+    if (single || !credits) {
+      quote.title = ''
+      quote.textContent = 'Xem trước bản nháp rồi mới điền vào form bài viết.'
+      warning.hidden = !serviceProblem
+      select('.quota-alert strong').textContent = serviceProblem
+      select('.quota-alert span').textContent = available().includes('web') ? 'Chọn “Key trên website” để viết bằng key của website.' : ''
+      if (!single && !balance.hidden) {
+        number.textContent = 'Hạn mức CRM'
+        select('.balance span').textContent = ''
+        meter.hidden = true
+      }
       return
     }
     if (!creditValue) {
@@ -815,11 +787,13 @@ function mount(config: Config) {
     warning.hidden = !problem || Boolean(pending?.unconfirmedCredit)
     select('.quota-alert strong').textContent = problem
     select('.quota-alert span').textContent = (reset ? `Hạn mức cấp lại ngày ${reset}. ` : '') +
-      (personalAvailable ? 'Bật “Dùng key riêng” để viết ngay bằng key của bạn.' : '')
+      (available().some(item => item !== 'service') ? 'Bật “Dùng key riêng” để viết ngay bằng key của bạn.' : '')
   }
 
   model.addEventListener('change', () => {
-    if (creditValue) { showCreditBalance(); updateSubmit(); }
+    picked[source] = model.value
+    if (creditValue && keyMode === 'service') showCreditBalance()
+    updateSubmit()
   });
 
   function closeLocked() {
@@ -846,9 +820,9 @@ function mount(config: Config) {
       quote.textContent = wait ? `Chưa xác nhận được yêu cầu trước. ${countdown}.`
         : 'Chưa xác nhận được yêu cầu trước. Bấm Viết ngay để kiểm tra lại yêu cầu đó.'
     }
-    const unavailable = (!sourceConfirm.hidden && !confirmInput.checked) ||
-      (keyMode === 'own' ? !personalAvailable : model.disabled || insufficientCredit())
-    submit.disabled = Boolean(blocked || !setup.hidden || busy || catalogRequest || !catalogReady || (!verifyOnly && unavailable))
+    const unavailable = (!sourceConfirm.hidden && !confirmInput.checked) || !available().includes(source) || !model.value ||
+      (source === 'service' && (!serviceAvailable || insufficientCredit()))
+    submit.disabled = Boolean(blocked || busy || catalogRequest || !catalogReady || (!verifyOnly && unavailable))
     close.disabled = stop.disabled = closeLocked()
     // Trình duyệt có thể phát cancel không hủy được khi nhấn Esc liên tục.
     dialog.setAttribute('closedby', close.disabled ? 'none' : 'closerequest')
@@ -866,66 +840,106 @@ function mount(config: Config) {
     form.setAttribute('aria-busy', String(busy || Boolean(catalogRequest)))
   }
 
-  // A site-supplied key and a CRM authorization are distinct sources. Never
-  // include one source's credentials when the editor selects the other.
-  function selectedWidgetKey() {
-    return keyMode === 'own' && (!personalCredentials || keySource === 'crm') ? widgetKey : undefined;
+  /** Nguồn viết dùng được, theo thứ tự mặc định. Chế độ single không có Credit hay key lưu trong CRM. */
+  function available(): Source[] {
+    if (!catalogReady) return []
+    const list: Source[] = []
+    if (hasService) list.push('service')
+    if (connections.length) list.push('connection')
+    if (web) list.push('web')
+    return list
   }
 
   function sourceId() {
-    return keyMode === 'own' ? selectedWidgetKey()?.id ?? 'site' : creditValue ? 'credits' : 'service';
+    return source === 'service' ? (creditValue ? 'credits' : 'service') : source
+  }
+
+  function sourceLabel() {
+    return source === 'service' ? (creditValue ? 'Credit' : crmMode === 'single' ? 'key trong CRM' : 'hạn mức CRM')
+      : source === 'connection' ? 'key đã lưu trong CRM' : 'key trên website'
+  }
+
+  /** Danh sách model theo nguồn: model CRM cấp, key đã lưu trong CRM, hoặc model của website. */
+  function fillModels() {
+    const choices = source === 'service' ? serviceOptions.map(option => option.cloneNode(true) as HTMLOptionElement)
+      : source === 'connection' ? connections.map(item => new Option(`${item.name} · ${item.model}`, item.id))
+        : (web?.models ?? []).map(name => new Option(name, name))
+    model.replaceChildren(...choices)
+    const wanted = picked[source] ?? (source === 'service' ? config.defaults?.model : undefined)
+    if (wanted && choices.some(option => option.value === wanted)) model.value = wanted
+    else if (source === 'service' && credits && creditValue) {
+      const balance = Math.min(credits.today, credits.month)
+      const affordable = choices.find(option => (modelHold(option.value) ?? Infinity) <= balance)
+      if (affordable) model.value = affordable.value
+    }
+    if (!choices.length) model.add(new Option(source === 'service' ? 'Chưa có model được cấp.' : 'Chưa có model.', ''))
+    picked[source] = model.value
   }
 
   function updateKeyChoice() {
     sourceConfirm.hidden = true;
     confirmInput.checked = false;
-    keyMode = websiteKeyMode === 'own' || ownKeyToggle.checked ? 'own' : 'service';
-    const limit = keyMode === 'service' && credits?.max_length != null ? Math.max(600, Math.min(2500, credits.max_length)) : 2500;
+    const list = available()
+    if (!list.includes(source)) source = list[0] ?? 'service'
+    keyMode = source === 'service' ? 'service' : 'own'
+    const own = keyMode === 'own'
+    const limit = !own && credits?.max_length != null ? Math.max(600, Math.min(2500, credits.max_length)) : 2500;
     wordCount.max = String(limit);
     if (!editedLength) wordCount.value = String(Math.min(defaultLength, limit))
     displayLength()
-    const own = keyMode === 'own'
-    ownKeyOption.hidden = !catalogReady || !personalAvailable || !modelsEndpoint && !own
-    ownKeyToggle.disabled = websiteKeyMode === 'own'
+    fillModels()
+    // Công ty: số dư CRM kèm công tắc "Dùng key riêng". Single: chọn thẳng giữa key trong CRM và key trên website.
+    ownKeyOption.hidden = !catalogReady || crmMode === 'single' || !hasService || !list.some(item => item !== 'service')
     ownKeyToggle.checked = own
-    modelLabel.hidden = !catalogReady || own
-    const selected = selectedWidgetKey()
-    if (own) keySource = selected ? 'crm' : 'site'
     for (const button of keyButtons) {
-      button.hidden = button.value === 'crm' ? !widgetKey : !personalCredentials && Boolean(widgetKey)
-      button.setAttribute('aria-pressed', String(button.value === keySource))
+      const value = button.value as Source
+      button.hidden = !list.includes(value) || (crmMode === 'company' && value === 'service')
+      button.setAttribute('aria-pressed', String(value === source))
     }
-    fixedModel.hidden = !catalogReady || !own || !personalAvailable || !personalModel && !selected
-    select('.fixed-model span').textContent = selected?.model ?? personalModel
+    // Chỉ có một loại key riêng thì không cần nút chọn: dòng ghi chú đã nói phí tính vào đâu.
+    select<HTMLElement>('.private-source').hidden = keyButtons.filter(button => !button.hidden).length < 2
+    const single = own && model.options.length === 1 && Boolean(model.value)
+    fixedModel.hidden = !catalogReady || !single
+    select('.fixed-model span').textContent = source === 'connection' ? connections.find(item => item.id === model.value)?.model ?? '' : model.value
+    modelLabel.hidden = !catalogReady || single
+    imageOption.hidden = !catalogReady || !imageSource()
+    researchOption.hidden = !catalogReady || !researchAvailable
+    showImageNote()
     if (!own && creditValue) showCreditBalance()
     else showBalance()
-    // Keep the allocated model selection intact when switching to a private key.
-    model.required = keyMode !== 'own';
-    if (model instanceof HTMLSelectElement) model.disabled = !catalogReady || own || !serviceAvailable || !model.options.length
+    model.disabled = !catalogReady || !model.value || (source === 'service' && !serviceAvailable)
     updateSubmit();
+  }
+  imageToggle.onchange = () => {
+    if (creditValue && keyMode === 'service') showCreditBalance()
+    updateSubmit()
   }
   ownKeyToggle.onchange = () => {
     setStatus()
+    const list = available()
+    source = ownKeyToggle.checked ? (list.includes('web') ? 'web' : 'connection') : 'service'
     updateKeyChoice()
   }
   for (const button of keyButtons) {
     button.onclick = () => {
-      if (keySource === button.value) return
-      keySource = button.value
+      if (source === button.value) return
+      source = button.value as Source
       updateKeyChoice()
     }
   }
   confirmInput.onchange = updateSubmit;
 
   function restoreKeyChoice() {
-    // Refresh permissions on every open, but keep the payment choice with the draft.
-    ownKeyToggle.checked = Boolean(personalAvailable && draftSource && draftSource !== 'service' && draftSource !== 'credits');
-    keySource = widgetKey && draftSource === widgetKey.id ? 'crm' : 'site';
+    // Đọc lại quyền mỗi lần mở, nhưng giữ nguồn viết của bản nháp.
+    const list = available()
+    const wanted = (draftSource === 'credits' ? 'service' : draftSource) as Source | undefined
+    if (wanted && list.includes(wanted)) source = wanted
+    else if (!draftSource) source = list[0] ?? 'service'
     updateKeyChoice();
-    if (draftSource && draftSource !== sourceId() && (keyMode === 'own' ? personalAvailable : serviceAvailable)) {
-      const label = keyMode === 'service' ? (creditValue ? 'Credit' : 'tín dụng') : selectedWidgetKey() ? 'key đã lưu trong CRM' : 'key trên website';
-      select('.source-confirm span').textContent = `Nguồn viết đã thay đổi. Tôi đồng ý dùng ${label} cho bản nháp này.`;
+    if (draftSource && draftSource !== sourceId() && list.length) {
+      select('.source-confirm span').textContent = `Nguồn viết đã thay đổi. Tôi đồng ý dùng ${sourceLabel()} cho bản nháp này.`;
       sourceConfirm.hidden = false;
+      updateSubmit()
     }
   }
 
@@ -947,126 +961,107 @@ function mount(config: Config) {
     activity.focus({ preventScroll: true })
   }
 
-  async function refreshModels(url: URL, menu: HTMLSelectElement) {
-    const selected = menu.value || config.defaults?.model;
+  async function refreshModels() {
     const loading = new AbortController();
     catalogRequest = loading
     form.classList.add('loading')
     catalogReady = false;
     sourceConfirm.hidden = true;
-    fixedModel.hidden = setup.hidden = true
-    select<HTMLElement>('.request-fields').hidden = false
+    fixedModel.hidden = true
     select<HTMLElement>('.quota').hidden = select<HTMLElement>('.quota-alert').hidden = true
-    widgetKey = undefined;
     credits = undefined;
     creditValue = undefined;
     articleQuota = false;
     holds.clear();
+    hasService = serviceAvailable = false;
+    serviceOptions = [];
+    connections = [];
+    connectionImages = false;
+    serviceImage = undefined;
+    researchAvailable = false;
+    imageOption.hidden = researchOption.hidden = true;
     serviceProblem = '';
     quote.textContent = 'Đang kiểm tra nguồn viết bài…'
     ownKeyOption.hidden = true;
-    menu.replaceChildren(new Option('Đang tải danh sách model…', ''));
-    menu.disabled = true;
-    modelLabel.hidden = true;
+    model.replaceChildren(new Option('Đang tải danh sách model…', ''));
+    model.disabled = true;
+    modelLabel.hidden = false;
     setStatus();
     updateSubmit();
     try {
-      if (grant && Date.now() >= grant.expiresAt) throw new WidgetError(expiredGrantMessage, 'widget_grant_expired');
-      const response = await requestJson(url, loading.signal, undefined, grant?.headers);
-      proofRequired = response?.proof_required === true
-      if (!Array.isArray(response?.data)) throw new Error('invalid_models');
-      if ((grant || response.key_mode !== undefined) && response.key_mode !== 'own' && response.key_mode !== 'service') {
-        throw new Error('invalid_key_mode');
-      }
+      const response = await requestJson(modelsEndpoint, loading.signal, token);
       loading.signal.throwIfAborted();
-      // CRM metadata overrides the optional legacy embed hint on every open.
-      websiteKeyMode = response.key_mode ?? configuredKeyMode(config) ?? 'service';
-      personalModel = personalCredentials?.model ?? (typeof response.own_model === 'string' ? response.own_model.trim() :
-        typeof response.model === 'string' ? response.model.trim() : '');
-      if (grant && proofRequired && typeof response.widget_key?.id === 'string' && response.widget_key.id &&
-          typeof response.widget_key.model === 'string' && response.widget_key.model) widgetKey = response.widget_key;
-      if ((grant || response.quota_mode === 'credits') && websiteKeyMode === 'service') {
-        credits = response.credits;
-        articleQuota = response.quota_mode === 'articles';
-        if (response.quota_mode === 'credits') {
-          if (!credits || !Number.isSafeInteger(response.credit_value_vnd) || response.credit_value_vnd < 1) throw new Error('invalid_credit_config');
-          creditValue = response.credit_value_vnd;
-        }
-      }
-      personalAvailable = grant ? Boolean(personalCredentials || widgetKey) : Boolean(personalCredentials) ||
-        (response.has_own_credentials === true || websiteKeyMode === 'own' && response.own_key_configured !== false) && Boolean(personalModel);
-      explicitChoice = Boolean(grant || creditValue) || websiteKeyMode === 'service' && personalAvailable;
-      if (websiteKeyMode === 'own') {
-        catalogReady = true;
-        showLaunch();
-        serviceAvailable = false;
-        menu.replaceChildren(new Option(personalModel, personalModel));
-        restoreKeyChoice();
-        if (!personalAvailable) setStatus(grant
-          ? 'Cấu hình key riêng trên website hoặc cho phép widget dùng key trong CRM ở mục Website → Widget viết bài.'
-          : 'Website dùng key riêng. Quản trị viên cần cấu hình Base URL, API key và model ở backend Laravel.', true);
-        return;
-      }
-      const options = response.data.map((row: { model?: unknown; display_name?: unknown; provider_display_name?: unknown; credit_hold?: unknown; credit_holds?: CreditQuote['credit_holds'] } | null) => {
-        if (typeof row?.model !== 'string' || !row.model.trim() ||
-            typeof row.display_name !== 'string' || !row.display_name.trim()) throw new Error('invalid_model');
-        const label = typeof row.provider_display_name === 'string' && row.provider_display_name.trim()
-          ? `${row.display_name} · ${row.provider_display_name}` : row.display_name;
-        const option = new Option(label, row.model)
-        option.dataset.name = row.display_name
-        if (typeof row.provider_display_name === 'string') option.dataset.provider = row.provider_display_name
-        if (creditValue) {
-          const hold = Number(row.credit_hold)
-          if (!Number.isFinite(hold) || hold <= 0) throw new Error('invalid_credit_hold');
-          if (row.credit_holds != null && (!Array.isArray(row.credit_holds) || row.credit_holds.some(
-            tier => !Number.isSafeInteger(tier.through) || !Number.isSafeInteger(tier.amount) || tier.amount <= 0))) {
-            throw new Error('invalid_credit_hold');
+      if (!response || typeof response !== 'object') throw new Error('invalid_models');
+      crmMode = response.crm_mode === 'single' ? 'single' : 'company';
+      researchAvailable = response.research === true;
+      connections = Array.isArray(response.connections) ? response.connections.filter((row: { id?: unknown; name?: unknown; model?: unknown } | null) =>
+        typeof row?.id === 'string' && row.id && typeof row.name === 'string' && typeof row.model === 'string' && row.model) : [];
+      connectionImages = response.connection_images === true;
+      const service = response.service;
+      if (service) {
+        if (!Array.isArray(service.data)) throw new Error('invalid_models');
+        hasService = true;
+        // Chế độ single không có Credit hay số dư: chỉ là "Key trong CRM".
+        if (crmMode === 'company') {
+          credits = service.credits;
+          articleQuota = service.quota_mode === 'articles';
+          if (service.quota_mode === 'credits') {
+            if (!credits || !Number.isSafeInteger(service.credit_value_vnd) || service.credit_value_vnd < 1) throw new Error('invalid_credit_config');
+            creditValue = service.credit_value_vnd;
           }
-          holds.set(row.model, { label, credit_hold: hold, credit_holds: row.credit_holds });
         }
-        return option
-      });
-      loading.signal.throwIfAborted();
-      catalogReady = true;
-      showLaunch();
-      menu.replaceChildren(...options);
-      serviceProblem = credits && !credits.active ? 'Gói tín dụng chưa có hiệu lực hoặc đã hết hạn.'
-        : credits && !credits.month ? (creditValue ? 'Đã hết Credit tháng này.' : 'Đã hết tín dụng tháng này.')
-        : credits && !credits.today ? (creditValue ? 'Đã hết Credit hôm nay.' : 'Đã hết lượt viết hôm nay.')
-        : credits?.max_length != null && credits.max_length < 600 ? 'Gói chưa cho phép viết tối thiểu 600 từ. Hãy liên hệ quản trị viên.'
-        : !options.length ? (creditValue ? 'Chưa có model khả dụng có bảng giá.' : 'Website chưa có model được cấp.') : '';
-      if (options.length) {
-        if (selected && options.some((option: HTMLOptionElement) => option.value === selected)) menu.value = selected;
-        else if (credits && creditValue) {
-          const balance = Math.min(credits.today, credits.month);
-          const affordable = options.find((option: HTMLOptionElement) => (modelHold(option.value) ?? Infinity) <= balance);
-          if (affordable) menu.value = affordable.value;
-        }
-        menu.disabled = false;
-      } else {
-        menu.add(new Option('Website chưa có model được cấp.', ''));
+        serviceImage = typeof service.image_model === 'string' && service.image_model.trim() ? service.image_model : undefined;
+        serviceOptions = service.data.map((row: { model?: unknown; display_name?: unknown; provider_display_name?: unknown; credit_hold?: unknown; credit_holds?: CreditQuote['credit_holds'];
+          image_credit_hold?: unknown; image_credit_holds?: CreditQuote['credit_holds'] } | null) => {
+          if (typeof row?.model !== 'string' || !row.model.trim() ||
+              typeof row.display_name !== 'string' || !row.display_name.trim()) throw new Error('invalid_model');
+          const label = typeof row.provider_display_name === 'string' && row.provider_display_name.trim()
+            ? `${row.display_name} · ${row.provider_display_name}` : row.display_name;
+          const option = new Option(label, row.model)
+          if (creditValue) {
+            const hold = Number(row.credit_hold)
+            if (!Number.isFinite(hold) || hold <= 0) throw new Error('invalid_credit_hold');
+            if (row.credit_holds != null && (!Array.isArray(row.credit_holds) || row.credit_holds.some(
+              tier => !Number.isSafeInteger(tier.through) || !Number.isSafeInteger(tier.amount) || tier.amount <= 0))) {
+              throw new Error('invalid_credit_hold');
+            }
+            const withImages = Number(row.image_credit_hold);
+            holds.set(row.model, { label, credit_hold: hold, credit_holds: row.credit_holds,
+              ...(Number.isFinite(withImages) && withImages > 0 ? { images: { credit_hold: withImages,
+                credit_holds: Array.isArray(row.image_credit_holds) ? row.image_credit_holds : undefined } } : {}) });
+          }
+          return option
+        });
+        serviceProblem = credits && !credits.active ? 'Gói tín dụng chưa có hiệu lực hoặc đã hết hạn.'
+          : credits && credits.month === 0 ? (creditValue ? 'Đã hết Credit tháng này.' : 'Đã hết tín dụng tháng này.')
+          : credits && credits.today === 0 ? (creditValue ? 'Đã hết Credit hôm nay.' : 'Đã hết lượt viết hôm nay.')
+          : credits?.max_length != null && credits.max_length < 600 ? 'Gói chưa cho phép viết tối thiểu 600 từ. Hãy liên hệ quản trị viên.'
+          : !serviceOptions.length ? (creditValue ? 'Chưa có model khả dụng có bảng giá.' : 'CRM chưa có model viết bài được cấp.') : '';
+        serviceAvailable = !serviceProblem || Boolean(pending?.unconfirmedCredit)
       }
-      serviceAvailable = !serviceProblem || Boolean(pending?.unconfirmedCredit)
+      catalogReady = true;
       restoreKeyChoice();
+      if (!available().length) {
+        setStatus(crmMode === 'single'
+          ? 'Chưa có nguồn viết bài. Thêm model viết bài trong CRM, hoặc khai báo apiContentLocal trên website.'
+          : 'Chưa có nguồn viết bài. Cấp gói cho khách, thêm API key trong CRM, hoặc khai báo apiContentLocal trên website.', true)
+      }
     } catch (error) {
       if (!loading.signal.aborted) {
         catalogReady = false;
         quote.textContent = 'Chưa xác nhận được nguồn viết bài.'
-        personalAvailable = false;
         ownKeyOption.hidden = true;
-        modelLabel.hidden = keyMode === 'own';
-        menu.disabled = true;
-        menu.replaceChildren(new Option('Tải model thất bại. Đóng rồi mở lại để thử.', ''));
-        if (error instanceof WidgetError && error.code === 'site_signing_key_required') showSetup()
-        else if (!showAccessError(error)) setStatus(error instanceof WidgetError || error instanceof ConnectionError
-          ? error.message : 'Không tải được cấu hình website. Đóng rồi mở lại để thử.', true)
+        model.disabled = true;
+        model.replaceChildren(new Option('Tải model thất bại. Đóng rồi mở lại để thử.', ''));
+        if (!showAccessError(error)) setStatus(error instanceof WidgetError || error instanceof ConnectionError
+          ? error.message : 'Không tải được cấu hình widget. Đóng rồi mở lại để thử.', true)
       }
     } finally {
       if (catalogRequest === loading) {
         catalogRequest = undefined
         form.classList.remove('loading')
         updateSubmit()
-        if (dialog.open && catalogReady && !form.hidden && setup.hidden) keywordInput.focus({ preventScroll: true })
+        if (dialog.open && catalogReady && !form.hidden) keywordInput.focus({ preventScroll: true })
       }
     }
   }
@@ -1237,26 +1232,15 @@ function mount(config: Config) {
     }
 
     try {
-      if (!task.jobId && grant && Date.now() >= grant.expiresAt) throw new WidgetError(expiredGrantMessage, 'widget_grant_expired');
-      let createHeaders: Record<string, string> | undefined = grant?.headers;
-      if (!task.jobId && grant && proofRequired) {
-        if (!authorizeUrl) throw new Error('Website cần cập nhật tích hợp để cấp chữ ký cho từng yêu cầu viết.');
-        const authorization = await requestJson(authorizeUrl, running.signal, { body: JSON.stringify({ body: task.body, id: task.id }), id: task.id });
-        if (typeof authorization?.proof !== 'string' || !authorization.proof) throw new Error('Website chưa cấp chữ ký hợp lệ cho yêu cầu viết.');
-        createHeaders = { ...grant.headers, 'X-Site-Proof': authorization.proof };
-      }
       let job = task.jobId
-        ? await readJob(() => request(jobUrl(endpoint, task.jobId!), running.signal, undefined, task.readToken ? { 'X-Widget-Read-Token': task.readToken } : undefined))
-        : await request(endpoint, running.signal, task, createHeaders)
+        ? await readJob(() => request(jobUrl(endpoint, task.jobId!), running.signal, token))
+        : await request(endpoint, running.signal, token, task)
       running.signal.throwIfAborted()
       if (!task.jobId) {
-        if (grant && (typeof job.read_token !== 'string' || !job.read_token)) throw new Error('CRM chưa trả mã đọc kết quả bài viết.');
         task.jobId = job.job_id;
-        task.readToken = grant ? job.read_token : undefined
         delete task.unconfirmedCredit
         updateSubmit()
       }
-      const readHeaders = task.readToken ? { 'X-Widget-Read-Token': task.readToken } : undefined;
       while (['scheduled', 'queued', 'writing', 'retrying'].includes(job.status)) {
         if (isWritingStage(job.writing_stage)) task.stage = job.writing_stage
         const stage = isTranslation ? 'translation' : job.status === 'queued' ? 'waiting' : task.stage ?? 'waiting'
@@ -1267,7 +1251,7 @@ function mount(config: Config) {
         progress.stage(stage, message, job.status)
         await delayRead(1500, running.signal)
         running.signal.throwIfAborted();
-        job = await readJob(() => request(jobUrl(endpoint, task.jobId!), running.signal, undefined, readHeaders))
+        job = await readJob(() => request(jobUrl(endpoint, task.jobId!), running.signal, token))
       }
       if (job.status !== 'ready') {
         if (isWritingStage(job.writing_stage)) task.stage = job.writing_stage
@@ -1276,9 +1260,7 @@ function mount(config: Config) {
       }
       running.signal.throwIfAborted();
       progress.stage('done', isTranslation ? 'Đã dịch' : 'Đã viết')
-      const article = grant
-        ? await readJob(() => requestJson(jobUrl(endpoint, task.jobId!, true), running.signal, undefined, readHeaders))
-        : job.result;
+      const article = await readJob(() => requestJson(jobUrl(endpoint, task.jobId!, true), running.signal, token));
       running.signal.throwIfAborted();
       const parsed = articleFrom(article);
       const keyword = typeof job.keyword === 'string' && job.keyword.trim() ? job.keyword : input.keyword;
@@ -1311,8 +1293,7 @@ function mount(config: Config) {
       if (original) {
         translationError = translationFailure(locale, error)
         showArticle(original)
-      } else if (error instanceof WidgetError && error.code === 'site_signing_key_required') showSetup()
-      else if (!showAccessError(error)) {
+      } else if (!showAccessError(error)) {
         if (rejected) {
           draftSource = sourceId()
           showRequest()
@@ -1345,7 +1326,11 @@ function mount(config: Config) {
       const { Title, SeoTitle, Content, Desc, Description, Keywords } = original.article
       for (const locale of languages.targets) {
         if (drafts.has(locale)) continue;
-        const body = JSON.stringify({ ...originalRequest, locale, use_research: false,
+        // Bản dịch dùng lại ảnh của bản gốc: không tạo ảnh, giữ Credit như bài không ảnh.
+        const { generate_images: _images, image_model: _imageModel, image_api_key: _imageKey, image_base_url: _imageBase, ...request } = originalRequest
+        const quota = request.expected_quota as { mode?: string } | undefined
+        if (quota?.mode === 'credits') request.expected_quota = { ...quota, credit_hold: modelHold(String(request.model), false) }
+        const body = JSON.stringify({ ...request, locale, use_research: false,
           translation_source: { Title, SeoTitle, Content, Desc, Description, Keywords },
           translation_of_job_id: original.job.job_id,
         });
@@ -1394,20 +1379,19 @@ function mount(config: Config) {
     form.reset()
     updateCounter()
     showRequest()
-    model.value = personalCredentials?.model ?? config.defaults?.model ?? (model instanceof HTMLSelectElement ? model.options[0]?.value ?? '' : '');
     tone.value = toneOptions.includes(config.defaults?.tone ?? '') ? config.defaults!.tone! : 'Thân thiện';
     style.value = styleOptions.includes(config.defaults?.style ?? '') ? config.defaults!.style! : 'Hướng dẫn';
     editedLength = false;
     select<HTMLTextAreaElement>('[name="instructions"]').value = config.defaults?.instructions ?? '';
     useResearch.checked = config.defaults?.use_research ?? true;
+    imageToggle.checked = config.defaults?.generate_images ?? true;
     translate.textContent = 'Dịch sang các ngôn ngữ khác';
     setStatus();
     updateKeyChoice();
   }
 
   async function refreshRequest() {
-    if (modelsEndpoint && model instanceof HTMLSelectElement) await refreshModels(modelsEndpoint, model)
-    else updateSubmit()
+    await refreshModels()
   }
 
   async function editRequest() {
@@ -1442,7 +1426,7 @@ function mount(config: Config) {
     const previousCredit = creditValue
     draftSource = source
     await refreshRequest()
-    if (!dialog.open || !originalRequest || !access.hidden || !setup.hidden) return
+    if (!dialog.open || !originalRequest || !access.hidden) return
     if (submit.disabled || source !== sourceId() || previousModel !== model.value ||
         previousHold !== modelHold(model.value) || previousCredit !== creditValue) {
       showRequest()
@@ -1511,7 +1495,7 @@ function mount(config: Config) {
     window.clearTimeout(retryTimer)
     if (minimized) return
     launch.focus({ preventScroll: true })
-    if (catalogReady && (keyMode === 'own' ? personalAvailable : serviceAvailable) &&
+    if (catalogReady && available().includes(source) &&
         (sourceConfirm.hidden || confirmInput.checked) &&
         (draftSource || ownKeyToggle.checked || select<HTMLInputElement>('[name="keyword"]').value.trim())) {
       draftSource = sourceId();
@@ -1542,13 +1526,13 @@ function mount(config: Config) {
     }
     const data = new FormData(form);
     const body = Object.fromEntries([...data].map(([name, value]) => [name, String(value).trim()]));
-    const selected = selectedWidgetKey();
+    const connection = source === 'connection' ? connections.find(item => item.id === model.value) : undefined
     const requestBody: Record<string, string | number> = {
-      ...body,
-      ...(selected ? { widget_key: selected.id } : keyMode === 'own' && personalCredentials ? personalCredentials : {}),
-      ...(explicitChoice ? { key_mode: keyMode ?? 'service' } : {}),
-      model: selected?.model ?? (keyMode === 'own' ? personalModel : body.model),
-      length: Number(body.length),
+      keyword: body.keyword, tone: body.tone, style: body.style, instructions: body.instructions, length: Number(body.length),
+      key_mode: keyMode,
+      model: source === 'connection' ? connection?.model ?? '' : model.value,
+      ...(connection ? { connection_id: connection.id } : {}),
+      ...(source === 'web' && web ? { base_url: web.base_url, api_key: web.api_key } : {}),
     };
     if (body.instructions.length > 4000) {
       setStatus('Hướng dẫn thêm không được vượt quá 4.000 ký tự.', true);
@@ -1559,22 +1543,19 @@ function mount(config: Config) {
       setStatus('Hãy nhập đủ thông tin bài viết.', true);
       return;
     }
-    if (keyMode !== 'own' || !personalCredentials || selected) {
-      delete requestBody.provider;
-      delete requestBody.base_url;
-      delete requestBody.api_key;
-      delete requestBody.apiKey;
-      delete requestBody.keyAI;
-    }
+    const images = !wantsImages() ? {} : source === 'service' ? { generate_images: true, image_model: serviceImage }
+      : source === 'connection' ? { generate_images: true }
+        : { generate_images: true, image_model: webImage!.model, image_api_key: webImage!.api_key, image_base_url: webImage!.base_url }
     try {
       const expected = keyMode !== 'service' ? undefined : creditValue ?
         { mode: 'credits', credit_value_vnd: creditValue, credit_hold: modelHold(model.value) } :
         articleQuota ? { mode: 'articles' } : undefined;
       originalRequest = { ...requestBody,
         ...(expected ? { expected_quota: expected } : {}),
+        ...images,
         ...(articleRef ? { article_ref: articleRef } : {}),
         ...(languages ? { languages, locale: sourceLocale } : {}),
-        use_research: useResearch.checked,
+        use_research: researchAvailable && useResearch.checked,
       };
       const body = JSON.stringify(originalRequest);
       if (new TextEncoder().encode(body).length > WIDGET_REQUEST_BODY_LIMIT) throw new Error('Nội dung yêu cầu vượt giới hạn chuyển ngữ.');
@@ -1634,8 +1615,6 @@ function mount(config: Config) {
   };
   showRequest()
   displayLength()
-  if (grant && modelsEndpoint && model instanceof HTMLSelectElement) void refreshModels(modelsEndpoint, model)
-  else if (!modelsEndpoint) updateKeyChoice()
   return { destroy() {
     window.clearTimeout(retryTimer)
     releaseScroll?.()
@@ -1650,6 +1629,26 @@ function mount(config: Config) {
 }
 
 declare global {
-  interface Window { AIWriter: { mount: typeof mount } }
+  interface Window { AIWriter: { mount: typeof mount }; AIConfig?: WidgetConfig }
 }
-window.AIWriter = { mount };
+// Website khai báo `const AIConfig = {...}` trước thẻ script: hằng toàn cục không nằm trên window nên đọc thẳng theo tên.
+declare const AIConfig: WidgetConfig | undefined;
+const mounted = new WeakMap<WidgetConfig, ReturnType<typeof mount>>();
+function mountOnce(config: WidgetConfig) {
+  const existing = mounted.get(config)
+  if (existing) return existing
+  const instance = mount(config)
+  mounted.set(config, instance)
+  return instance
+}
+window.AIWriter = { mount: mountOnce };
+
+function autoMount() {
+  let config: WidgetConfig | undefined
+  try { config = typeof AIConfig === 'undefined' ? undefined : AIConfig } catch { config = undefined }
+  config ??= window.AIConfig
+  if (!config || typeof config !== 'object') return
+  try { mountOnce(config) } catch (error) { console.error('[Viết bài AI]', error instanceof Error ? error.message : error) }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', autoMount, { once: true })
+else autoMount()

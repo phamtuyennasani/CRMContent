@@ -14,9 +14,8 @@ import type { Plan } from '../src/customers/plan.ts'
 import { claimJob, runJob, type WriterContext } from '../src/jobs/writer.ts'
 import { siteProofMessage } from '../src/public/site-auth.ts'
 import { handlePublic, type PublicContext } from '../src/public/v1.ts'
-import { widgetOrigin, widgetReadToken, widgetSignature } from '../src/public/widget-access.ts'
+import { widgetOrigin } from '../src/public/widget-access.ts'
 import { createSite, issueSiteToken, issueWebhookSecret, setSigningKey, type SiteContext } from '../src/sites/sites.ts'
-import { setWidgetKey, widgetKeyState } from '../src/sites/widget.ts'
 import { applyMode } from '../src/system.ts'
 import { startFakeOpenAi, type ChatBody, type FakeOpenAi } from './fake-openai.ts'
 
@@ -90,7 +89,7 @@ describeDb('API /v1 tương thích bản cũ', () => {
     const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
     privateKey = pair.privateKey
     await setSigningKey(db, admin, siteId, pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(), null)
-    ctx = { db, encryptionKey, publicUrl: 'https://crm.test', production: true }
+    ctx = { db, encryptionKey, publicUrl: 'https://crm.test', production: true, mode: 'company' }
     writer = { db, encryptionKey, mediaDir, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true }, imageRetryDelayMs: 0 }
   })
 
@@ -279,56 +278,59 @@ describeDb('API /v1 tương thích bản cũ', () => {
   })
 
   describe('widget', () => {
-    const tokenHash = () => digest(token)
-    const grant = (expires = Math.floor(Date.now() / 1000) + 600) => ({
-      origin, 'x-widget-expires': String(expires), 'x-widget-signature': widgetSignature(tokenHash(), siteId, origin, String(expires)),
-    })
-    const widget = (method: string, path: string, options: Call = {}) => call(method, `/v1/widget/${siteId}${path}`, { token: null, ...options })
+    const widget = (method: string, path: string, options: Call = {}) =>
+      call(method, `/v1/widget${path}`, { sign: false, ...options, headers: { origin, ...options.headers } })
 
-    it('CORS và quyền: sai origin bị chặn, lỗi vẫn có header CORS', async () => {
-      expect(await widget('GET', '/models', { sign: false, headers: { origin: 'https://evil.vn' } })).toMatchObject({ status: 403, body: { error: { code: 'invalid_widget_origin' } } })
-      const denied = await widget('GET', '/models', { sign: false, headers: { origin } })
-      expect(denied).toMatchObject({ status: 401, headers: { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } })
-      const preflight = await widget('OPTIONS', '/previews', { sign: false, headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type, idempotency-key, x-site-proof' } })
+    it('CORS và quyền: token website, đúng origin; lỗi vẫn có header CORS', async () => {
+      expect(await widget('GET', '/models', { headers: { origin: 'https://evil.vn' } }))
+        .toMatchObject({ status: 403, body: { error: { code: 'invalid_widget_origin' } }, headers: { 'Access-Control-Allow-Origin': 'https://evil.vn' } })
+      expect(await widget('GET', '/models', { token: 'sai-token-1234567890' })).toMatchObject({ status: 401, headers: { 'Access-Control-Allow-Origin': origin } })
+      const preflight = await widget('OPTIONS', '/previews', { token: null, headers: { 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization, content-type, idempotency-key' } })
       expect(preflight).toMatchObject({ status: 204, headers: { 'Access-Control-Allow-Origin': origin, 'Access-Control-Max-Age': '600', 'Access-Control-Allow-Methods': 'POST' } })
-      expect(await widget('OPTIONS', '/previews', { sign: false, headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization' } })).toMatchObject({ status: 403 })
-      const expired = await widget('GET', '/models', { sign: false, headers: grant(Math.floor(Date.now() / 1000) - 1) })
-      expect(expired).toMatchObject({ status: 401, body: { error: { code: 'widget_grant_expired' } } })
-      const models = await widget('GET', '/models', { sign: false, headers: grant() })
-      expect(models).toMatchObject({ status: 200, body: { key_mode: 'service', data: [{ model }], proof_required: true, grant_expires_at: expect.any(Number) } })
+      expect(await widget('OPTIONS', '/previews', { token: null, headers: { 'access-control-request-method': 'POST', 'access-control-request-headers': 'x-site-proof' } })).toMatchObject({ status: 403 })
+      const models = await widget('GET', '/models')
+      expect(models).toMatchObject({ status: 200, headers: { 'Access-Control-Allow-Origin': origin }, body: {
+        crm_mode: 'company', service: { quota_mode: 'articles', data: [{ model }], image_model: null }, connections: [], connection_images: false, research: false,
+      } })
     })
 
-    it('tạo bản xem trước bằng chữ ký website, đọc kết quả bằng read_token', async () => {
-      const created = await widget('POST', '/previews', { body: writing(), idem: 'widget-1', headers: grant() })
-      expect(created).toMatchObject({ status: 202, body: { status: 'queued', read_token: expect.stringMatching(/^[a-f0-9]{64}$/) } })
-      const { job_id: jobId, read_token: readToken } = created.body as { job_id: string, read_token: string }
-      expect(readToken).toBe(widgetReadToken(tokenHash(), siteId, customerId, origin, jobId))
-      expect(await widget('GET', `/previews/${jobId}`, { sign: false, headers: { origin, 'x-widget-read-token': '0'.repeat(64) } })).toMatchObject({ status: 401 })
+    it('tạo bản xem trước bằng token, chỉ đọc được bài widget đã tạo', async () => {
+      const created = await widget('POST', '/previews', { body: writing({ use_research: false }), idem: 'widget-1' })
+      expect(created).toMatchObject({ status: 202, body: { status: 'queued' } })
+      const jobId = (created.body as { job_id: string }).job_id
       expect(await write()).toBe('ready')
-      const status = await widget('GET', `/previews/${jobId}`, { sign: false, headers: { origin, 'x-widget-read-token': readToken } })
-      expect(status).toMatchObject({ status: 200, body: { status: 'ready', scheduled_at: null, delivery_status: null } })
-      const result = await widget('GET', `/previews/${jobId}/result`, { sign: false, headers: { origin, 'x-widget-read-token': readToken } })
-      expect(result).toMatchObject({ status: 200, headers: { 'Access-Control-Allow-Origin': origin } })
+      expect(await widget('GET', `/previews/${jobId}`)).toMatchObject({ status: 200, body: { status: 'ready', scheduled_at: null, delivery_status: null } })
+      expect(await widget('GET', `/previews/${jobId}/result`)).toMatchObject({ status: 200, headers: { 'Access-Control-Allow-Origin': origin } })
       // Bài tạo qua API máy chủ không đọc được qua widget.
       const server = await call('POST', '/v1/article-jobs', { body: writing(), idem: 'server-1' })
-      const serverId = (server.body as { job_id: string }).job_id
-      expect(await widget('GET', `/previews/${serverId}`, { sign: false, headers: { origin, 'x-widget-read-token': widgetReadToken(tokenHash(), siteId, customerId, origin, serverId) } })).toMatchObject({ status: 404 })
+      expect(await widget('GET', `/previews/${(server.body as { job_id: string }).job_id}`)).toMatchObject({ status: 404 })
     })
 
-    it('dùng key đã lưu trong CRM qua widget_key', async () => {
-      await db.insertInto('users').values({ id: crypto.randomUUID(), customer_id: customerId, username: 'khach', display_name: 'Khách', role: 'customer', enabled: 1, password_hash: 'x' }).execute()
-      const connection = await saveConnection({ db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }, 'company', customerId, 'u1',
-        { name: 'Key', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'text', model: 'gpt-4o-mini' })
-      const state = await widgetKeyState(db, 'company', customerId, siteId)
-      await setWidgetKey(db, 'company', customerId, siteId, connection, state.revision)
-      const models = await widget('GET', '/models', { sign: false, headers: grant() })
-      const key = (models.body as { widget_key: { id: string, model: string } }).widget_key
-      expect(key).toMatchObject({ model: 'gpt-4o-mini' })
-      expect(await widget('POST', '/previews', { body: writing({ key_mode: 'own', widget_key: key.id, model: 'khac' }), idem: 'k1', headers: grant() }))
+    it('key riêng lưu trong CRM qua connection_id, kèm key ảnh mặc định', async () => {
+      const ai = { db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }
+      const connection = await saveConnection(ai, 'company', customerId, 'u1', { name: 'Key', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'text', model: 'gpt-4o-mini' })
+      await saveConnection(ai, 'company', customerId, 'u1', { name: 'Ảnh', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'image', model: 'gpt-image-1' })
+      const models = await widget('GET', '/models')
+      expect(models.body).toMatchObject({ connections: [{ id: connection, name: 'Key', model: 'gpt-4o-mini' }], connection_images: true })
+      expect(await widget('POST', '/previews', { body: writing({ key_mode: 'own', connection_id: crypto.randomUUID(), model: 'gpt-4o-mini' }), idem: 'k1' }))
         .toMatchObject({ status: 403, body: { error: { code: 'widget_key_forbidden' } } })
-      const created = await widget('POST', '/previews', { body: writing({ key_mode: 'own', widget_key: key.id, model: 'gpt-4o-mini' }), idem: 'k2', headers: grant() })
+      const created = await widget('POST', '/previews', { body: writing({ key_mode: 'own', connection_id: connection, model: 'gpt-4o-mini', generate_images: true }), idem: 'k2' })
       expect(created.status).toBe(202)
-      expect(await db.selectFrom('jobs').select('key_mode').where('id', '=', (created.body as { job_id: string }).job_id).executeTakeFirst()).toEqual({ key_mode: 'own' })
+      expect(await db.selectFrom('jobs').select(['key_mode', 'image_model_code']).where('id', '=', (created.body as { job_id: string }).job_id).executeTakeFirst())
+        .toEqual({ key_mode: 'own', image_model_code: 'gpt-image-1' })
+    })
+
+    it('key trên website: viết và tạo ảnh bằng key website gửi kèm', async () => {
+      const web = { key_mode: 'own', base_url: 'https://api.openai.com/v1', api_key: 'sk-website', model: 'gpt-4.1-mini' }
+      expect(await widget('POST', '/previews', { body: writing({ ...web, generate_images: true }), idem: 'w1' }))
+        .toMatchObject({ status: 422, body: { error: { code: 'images_not_available' } } })
+      expect(await widget('POST', '/previews', { body: writing({ image_api_key: 'sk-image', image_model: 'gpt-image-1', generate_images: true }), idem: 'w2' }))
+        .toMatchObject({ status: 400, body: { error: { code: 'connection_conflict' } } })
+      const created = await widget('POST', '/previews', { body: writing({ ...web, generate_images: true, image_api_key: 'sk-image', image_model: 'gpt-image-1' }), idem: 'w3' })
+      expect(created.status).toBe(202)
+      const job = await db.selectFrom('jobs').select(['key_mode', 'model_code', 'image_model_code', 'image_connection_encrypted'])
+        .where('id', '=', (created.body as { job_id: string }).job_id).executeTakeFirstOrThrow()
+      expect(job).toMatchObject({ key_mode: 'own', model_code: 'gpt-4.1-mini', image_model_code: 'gpt-image-1', image_connection_encrypted: expect.any(String) })
     })
   })
 })

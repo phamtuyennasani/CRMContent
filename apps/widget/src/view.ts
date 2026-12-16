@@ -22,12 +22,6 @@ export const view = `
         <div class="skeleton" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
         </div>
-        <div class="setup" hidden>
-          <strong>Website chưa kết nối xong với CRM</strong>
-          <p>Cần hoàn tất 2 bước dưới đây trong CRM, mục Website › Kết nối. Sau đó mở lại cửa sổ này.</p>
-          <div><span class="step done">${icons.check}</span>Cấp token<small>Đã cấp</small></div>
-          <div><span class="step">2</span>Đăng ký khóa ký<small>Chưa có</small></div>
-        </div>
         <div class="request-fields">
           <div class="quota">
             <div class="balance">
@@ -37,8 +31,9 @@ export const view = `
             <div class="key-panel" hidden>
               <strong>Nguồn key</strong>
               <div class="private-source" role="group" aria-label="Nguồn key">
-                <button type="button" value="site">Key trên website</button>
-                <button type="button" value="crm">Key đã lưu trong CRM</button>
+                <button type="button" value="service">Key trong CRM</button>
+                <button type="button" value="web">Key trên website</button>
+                <button type="button" value="connection">Key đã lưu trong CRM</button>
               </div>
               <small>Phí AI tính vào key của bạn, không trừ hạn mức.</small>
             </div>
@@ -75,6 +70,10 @@ export const view = `
             <label class="research-option">
               <span>Dùng dữ liệu tìm kiếm web<small>AI đọc nguồn mới nhất</small></span>
               <input name="use_research" type="checkbox" class="switch" role="switch" checked>
+            </label>
+            <label class="image-option" hidden>
+              <input class="image-toggle" type="checkbox" checked>
+              <span>Tạo ảnh cho bài viết<small class="image-note">1 ảnh đại diện và 2 ảnh trong bài</small></span>
             </label>
           </div>
         </div>

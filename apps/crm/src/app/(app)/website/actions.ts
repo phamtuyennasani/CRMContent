@@ -4,10 +4,10 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import {
   createSite, deleteSite, issueSiteToken, issueWebhookSecret, revokeSiteToken, routes,
-  setSigningKey, setWidgetKey, syncCatalog, updateSite, UserError,
+  setSigningKey, syncCatalog, updateSite, UserError,
 } from '@crm/core'
 import { siteContext } from '@/server/ai'
-import { field, formError, planOwner } from '@/server/customers'
+import { field, formError } from '@/server/customers'
 import { siteAccess } from '@/server/sites'
 
 function refreshSite(id: string) {
@@ -93,19 +93,5 @@ export async function catalogAction(id: string) {
     return formError(error)
   } finally {
     refreshSite(id)
-  }
-}
-
-export async function widgetAction(id: string, revision: string, data: FormData) {
-  const { db, scope } = await siteAccess()
-  const { customerId } = await planOwner()
-  try {
-    const key = data.has('enabled') ? field(data, 'connection') : null
-    if (key === '') throw new UserError('invalid_input', 'Chọn API key viết bài cho widget.')
-    await setWidgetKey(db, scope.mode, customerId, id, key, revision)
-    refreshSite(id)
-    return { message: key ? 'Đã cấp quyền dùng key riêng.' : 'Đã tắt quyền dùng key riêng.' }
-  } catch (error) {
-    return formError(error)
   }
 }

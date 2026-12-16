@@ -5,6 +5,7 @@ import { addPrice } from '../src/ai/pricing.ts'
 import { createCustomer } from '../src/customers/customers.ts'
 import type { Plan } from '../src/customers/plan.ts'
 import {
+  creditQuote,
   creditHold, creditsForVnd, customerBalance, finishArticleQuota, lengthTier, quotaHistory, reconcileCredits, releaseQuota,
   reserveQuota, settleCredits, type ReserveInput,
 } from '../src/customers/quota.ts'
@@ -102,6 +103,13 @@ describeDb('hạn mức', () => {
       expect(await creditHold(db, { creditValueVnd: 100, maxLength: null, words: 1000, textModel: 'gpt', at: now })).toEqual({ amount: '10', usdToVnd: '26000' })
       // Thêm 3 ảnh × 1.000 ₫ = 3.954,528 ₫ → 40 Credit.
       expect((await creditHold(db, { creditValueVnd: 100, maxLength: null, words: 1000, textModel: 'gpt', imageModel: 'img', at: now })).amount).toBe('40')
+      // Bảng mức giữ có ảnh mà widget nhận phải khớp khoản giữ khi tạo bài có ảnh, để expected_quota không lệch.
+      const quote = (await creditQuote(db, { creditValueVnd: 100, maxLength: null, textModel: 'gpt', imageModel: 'img', at: now }))!
+      for (const words of [600, 1000, 1200, 2500]) {
+        const tier = quote.credit_holds.find(item => words <= item.through)!
+        const held = await creditHold(db, { creditValueVnd: 100, maxLength: null, words, textModel: 'gpt', imageModel: 'img', at: now })
+        expect(tier.amount).toBe(Number(held.amount))
+      }
     })
 
     it('Credit: trừ theo chi phí thật, hoàn phần dư', async () => {

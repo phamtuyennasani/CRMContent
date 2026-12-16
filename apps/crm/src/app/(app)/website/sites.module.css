@@ -65,7 +65,7 @@
 .step .code { margin-top: 8px; }
 .check { display: grid; justify-items: end; gap: 8px; }
 .guide, .widget { font: var(--type-secondary); }
-.guide pre { white-space: pre-wrap; background: var(--bg-subtle); color: var(--ink-body); font: var(--type-code); line-height: 1.6; border-radius: var(--radius-12); padding: 16px; }
+.guide pre, .snippet { white-space: pre-wrap; background: var(--bg-subtle); color: var(--ink-body); font: var(--type-code); line-height: 1.6; border-radius: var(--radius-12); padding: 16px; }
 .guide nav { display: flex; gap: 14px; flex-wrap: wrap; }
 .guide > nav { gap: 0; width: fit-content; }
 .guide section { scroll-margin: 24px; }

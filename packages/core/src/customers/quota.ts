@@ -308,9 +308,13 @@ export interface CreditQuote {
 }
 
 /** Bảng mức giữ Credit cho một model, chỉ đọc giá một lần. null khi model chưa có giá. */
-export async function creditQuote(db: Database | Tx, input: { creditValueVnd: number, maxLength: number | null, textModel: string, at?: Date }): Promise<CreditQuote | null> {
+export async function creditQuote(db: Database | Tx, input: {
+  creditValueVnd: number, maxLength: number | null, textModel: string, at?: Date,
+  /** Có thì tính cả ảnh (mặc định 3 ảnh) như khi tạo bài có ảnh. */
+  imageModel?: string | null,
+}): Promise<CreditQuote | null> {
   let prices: CreditPrices
-  try { prices = await creditPrices(db, input.textModel, null, input.at ?? new Date()) } catch (error) {
+  try { prices = await creditPrices(db, input.textModel, input.imageModel ?? null, input.at ?? new Date()) } catch (error) {
     if (error instanceof UserError) return null
     throw error
   }

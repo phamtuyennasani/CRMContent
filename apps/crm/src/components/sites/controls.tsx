@@ -1,11 +1,10 @@
 'use client'
 
 import { useId, useState } from 'react'
-import type { WidgetKeyState } from '@crm/core'
 import { Copy } from '@/components/icons'
-import { Button, ButtonLink, Dialog, Field, Notice, Select, Switch, Textarea } from '@/components/ui'
+import { Button, Dialog, Field, Notice, Textarea } from '@/components/ui'
 import { Confirm, Feedback, OverlayForm, useMutation } from '@/components/customers/forms'
-import { catalogAction, issueSecretAction, revokeAction, signingAction, widgetAction } from '@/app/(app)/website/actions'
+import { catalogAction, issueSecretAction, revokeAction, signingAction } from '@/app/(app)/website/actions'
 import styles from '@/app/(app)/website/sites.module.css'
 
 /** Mặc định cỡ 32 cho thanh tiêu đề thẻ; trong chân hộp thoại dùng 40 để cao bằng nút chính. */
@@ -36,7 +35,7 @@ function IssueDialog({ id, kind, close }: { id: string, kind: 'token' | 'webhook
       <Notice tone="warning">Chỉ hiển thị một lần. Hãy sao chép và lưu trên máy chủ website trước khi đóng.</Notice>
       <code className={styles.code}>{secret}</code>
     </div> : <form id={form} onSubmit={submit} className="stack">
-      <p>{token ? 'Token cũ sẽ ngừng hoạt động ngay. Widget phải được cấp lại quyền dùng key riêng.'
+      <p>{token ? 'Token cũ sẽ ngừng hoạt động ngay. Cập nhật token mới trong AIConfig của widget và máy chủ website.'
         : 'Khóa cũ sẽ ngừng hoạt động ngay. Cập nhật khóa mới trên máy chủ website để tiếp tục nhận bài.'}</p>
       <Feedback result={result} />
     </form>}
@@ -51,7 +50,7 @@ export function SecretButtons({ id, kind, issued = false }: { id: string, kind: 
       {token ? (issued ? 'Đổi' : 'Cấp token') : 'Cấp khóa webhook'}
     </Button>
     {token && issued && <Confirm title="Thu hồi token?" label="Thu hồi" action={revokeAction.bind(null, id)}>
-      Widget và API sẽ ngừng kết nối ngay. Quyền dùng key riêng của widget cũng bị thu hồi.
+      Widget và API sẽ ngừng kết nối ngay.
     </Confirm>}
     {open && <IssueDialog id={id} kind={kind} close={() => setOpen(false)} />}
   </>
@@ -76,28 +75,5 @@ export function CatalogButton({ id }: { id: string }) {
   return <form onSubmit={submit} className={styles.check}>
     <Button type="submit" size={32} variant="secondary" loading={pending}>Kiểm tra danh mục</Button>
     <Feedback result={result} />
-  </form>
-}
-
-export function WidgetForm({ id, permission }: { id: string, permission: WidgetKeyState }) {
-  const [enabled, setEnabled] = useState(!!permission.connectionId)
-  const { result, pending, submit } = useMutation(widgetAction.bind(null, id, permission.revision))
-  if (!permission.available) return <div className="stack">
-    <Notice>Cần ít nhất một API key viết bài để cấp quyền cho widget.</Notice>
-    <div><ButtonLink variant="secondary" href="/goi-va-api-key">Quản lý API key</ButtonLink></div>
-  </div>
-  return <form onSubmit={submit} className="stack">
-    <Switch name="enabled" checked={enabled} onChange={e => setEnabled(e.target.checked)}>Cho widget dùng key đã lưu trong CRM</Switch>
-    {enabled && <>
-      <Field label="API key viết bài" required>
-        <Select name="connection" defaultValue={permission.connectionId ?? ''}>
-          <option value="">Chọn API key</option>
-          {permission.connections.map(key => <option value={key.id} key={key.id}>{key.name} · {key.model}</option>)}
-        </Select>
-      </Field>
-      <Notice tone="warning">Mọi lần viết bằng key này trên widget đều tính phí vào API key của bạn.</Notice>
-    </>}
-    <Feedback result={result} />
-    <div><Button loading={pending} type="submit">Lưu quyền widget</Button></div>
   </form>
 }

@@ -184,8 +184,6 @@ export async function updateSite(ctx: SiteContext, scope: SiteScope, id: string,
       ...(catalogChanged ? { catalog_count: null, catalog_error: null, catalog_checked_at: null, catalog_synced_at: null, catalog_lease_token: null, catalog_lease_expires_at: null } : {}),
     }).where('id', '=', id).execute()
     if (catalogChanged) await tx.deleteFrom('site_contents').where('site_id', '=', id).execute()
-    // Quyền widget gắn với tên miền khách đã xem lúc cấp.
-    if (domainChanged) await tx.deleteFrom('site_widget_keys').where('site_id', '=', id).execute()
   })
 }
 
@@ -257,7 +255,6 @@ export async function issueSiteToken(db: Database, scope: SiteScope, id: string)
   await withTransaction(db, async tx => {
     await siteRow(tx, scope, id, true)
     await tx.updateTable('sites').set({ token_hash: digest(token), token_prefix: token.slice(0, 9), last_used_at: null }).where('id', '=', id).execute()
-    await tx.deleteFrom('site_widget_keys').where('site_id', '=', id).execute()
   })
   return token
 }
@@ -266,7 +263,6 @@ export async function revokeSiteToken(db: Database, scope: SiteScope, id: string
   await withTransaction(db, async tx => {
     await siteRow(tx, scope, id, true)
     await tx.updateTable('sites').set({ token_hash: null, token_prefix: null }).where('id', '=', id).execute()
-    await tx.deleteFrom('site_widget_keys').where('site_id', '=', id).execute()
   })
 }
 
@@ -284,7 +280,7 @@ export function normalizePublicKey(value: string): string {
 
 /**
  * Đăng ký hoặc thay khóa ký. expectedFingerprint là vân tay khóa người dùng đang thấy (null nếu chưa có),
- * để hai tab không ghi đè nhau. Thay khóa thì quyền widget mất theo.
+ * để hai tab không ghi đè nhau.
  */
 export async function setSigningKey(db: Database, scope: SiteScope, id: string, publicKey: string, expectedFingerprint: string | null): Promise<string> {
   const key = normalizePublicKey(publicKey)
@@ -293,7 +289,6 @@ export async function setSigningKey(db: Database, scope: SiteScope, id: string, 
     const current = site.signing_public_key ? digest(site.signing_public_key) : null
     if (current !== expectedFingerprint) throw new UserError('conflict', 'Khóa ký vừa được thay đổi ở nơi khác. Tải lại trang trước khi xác nhận.')
     await tx.updateTable('sites').set({ signing_public_key: key, proof_required: 1 }).where('id', '=', id).execute()
-    if (site.signing_public_key !== key) await tx.deleteFrom('site_widget_keys').where('site_id', '=', id).execute()
     return digest(key)
   })
 }

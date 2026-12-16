@@ -9,11 +9,13 @@ import { contentIdSchema } from '../sites/catalog.ts'
 import { normalizeInternalUrl, searchTerms } from '../sites/urls.ts'
 import { validateWritingLanguage, type LanguageConfig } from '../writing/languages.ts'
 import { ApiError, apiNotFound, errorResponse, iso, json, readBody, type PublicRequest, type PublicResponse } from './http.ts'
-import { authenticateSite, lockSite, toAuthedSite, verifySiteProof, type AuthedSite } from './site-auth.ts'
-import { sameWidgetToken, widgetGrantSeconds, widgetOrigin, widgetReadToken, widgetSignature } from './widget-access.ts'
+import { authenticateSite, lockSite, toAuthedSite, type AuthedSite } from './site-auth.ts'
+import { widgetOrigin } from './widget-access.ts'
+import { digest } from '../crypto.ts'
+import { runtimeSettings } from '../settings/runtime.ts'
 import {
-  createSiteJob, jobQuery, jobResult, jobStatus, jobSummary, keyModeOf, languageSummary, articleIdentity, modelsFor, sealOwnConnection,
-  usageFor, widgetQuota, writingFields, type JobView, type PublicContext, type Writing,
+  createSiteJob, jobQuery, jobResult, jobStatus, jobSummary, keyModeOf, languageSummary, articleIdentity, modelsFor, sealOwnConnection, sealWebImage,
+  usageFor, widgetQuota, writingFields, type JobView, type PublicContext, type SiteWriteOptions, type Writing,
 } from './writing.ts'
 
 /** API /v1 cho website và widget (docs/02, phần A). Không chuyển hướng; lỗi luôn có dạng {"error": {...}}. */
@@ -389,36 +391,28 @@ async function deleteSiteContent(ctx: PublicContext, request: PublicRequest, id:
 // Widget gọi từ trình duyệt
 // ---------------------------------------------------------------------------
 
-const widgetHeaders = ['content-type', 'idempotency-key', 'x-widget-expires', 'x-widget-signature', 'x-widget-read-token', 'x-site-proof']
+/**
+ * Widget gắn trên trang quản trị website, xác thực bằng token của website (Authorization: Bearer) và Origin.
+ * Nguồn viết: hạn mức CRM ("service"), key riêng đã lưu trong CRM (chế độ company) hoặc key website gửi kèm.
+ */
+
+const widgetHeaders = ['authorization', 'content-type', 'idempotency-key']
 
 interface WidgetSite extends AuthedSite { origin: string }
 
-/** Kiểm Origin trước mọi thứ; chỉ khi Origin hợp lệ mới có header CORS (kể cả khi lỗi). */
-async function widgetSite(ctx: PublicContext, request: PublicRequest, siteId: string): Promise<WidgetSite> {
-  const row = uuid.safeParse(siteId).success
-    ? await ctx.db.selectFrom('sites').select(['id', 'customer_id', 'token_hash', 'domain', 'proof_required', 'signing_public_key', 'catalog_url'])
-      .where('id', '=', siteId).executeTakeFirst()
-    : undefined
-  if (!row || !row.token_hash || !/^[a-f0-9]{64}$/.test(row.token_hash)) {
-    throw new ApiError(401, 'invalid_widget_grant', 'Widget chưa được cấp quyền hoặc quyền đã bị thu hồi.')
-  }
+const widgetDenied = () => new ApiError(401, 'invalid_site_token', 'Token website không hợp lệ hoặc đã bị thu hồi.')
+
+/** Origin phải khớp tên miền website trước khi đọc token; lỗi sau bước này vẫn có header CORS. */
+async function widgetSite(ctx: PublicContext, request: PublicRequest): Promise<WidgetSite> {
+  const auth = /^Bearer ([A-Za-z0-9_-]{16,256})$/i.exec(request.headers.get('authorization') ?? '')
+  if (!auth) throw widgetDenied()
+  const row = await ctx.db.selectFrom('sites').select(['id', 'customer_id', 'token_hash', 'domain', 'proof_required', 'signing_public_key', 'catalog_url'])
+    .where('token_hash', '=', digest(auth[1]!)).executeTakeFirst()
+  if (!row) throw widgetDenied()
   const header = request.headers.get('origin')
   const origin = header ? widgetOrigin(header, row.domain, !ctx.production) : null
   if (!origin) throw new ApiError(403, 'invalid_widget_origin', 'Website không được phép sử dụng widget này.')
   return { ...toAuthedSite(row), origin }
-}
-
-function widgetGrantCheck(site: WidgetSite, request: PublicRequest, now = new Date()) {
-  const expires = request.headers.get('x-widget-expires')
-  if (!expires || !/^[1-9]\d{0,12}$/.test(expires)
-    || !sameWidgetToken(request.headers.get('x-widget-signature'), widgetSignature(site.tokenHash, site.id, site.origin, expires))) {
-    throw new ApiError(401, 'invalid_widget_grant', 'Quyền sử dụng widget không hợp lệ. Hãy tải lại trang.')
-  }
-  const expiry = Number(expires)
-  const seconds = Math.floor(now.getTime() / 1000)
-  if (expiry <= seconds) throw new ApiError(401, 'widget_grant_expired', 'Phiên sử dụng widget đã hết hạn. Hãy tải lại trang trước khi viết bài mới.')
-  if (expiry > seconds + widgetGrantSeconds) throw new ApiError(401, 'invalid_widget_grant', 'Thời hạn widget không hợp lệ.')
-  return expiry
 }
 
 async function widgetLimit(ctx: PublicContext, request: PublicRequest, site: WidgetSite, action: string, max: number) {
@@ -426,92 +420,111 @@ async function widgetLimit(ctx: PublicContext, request: PublicRequest, site: Wid
   if (wait) throw new ApiError(429, 'rate_limit', 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.')
 }
 
-/** Quyền "Cho widget dùng key đã lưu trong CRM": chỉ khi website có khóa ký và khách có tài khoản đang bật. */
-async function widgetKey(ctx: PublicContext, site: WidgetSite) {
-  if (!site.publicKey) return null
-  const row = await ctx.db.selectFrom('site_widget_keys as k').innerJoin('customer_ai_connections as c', 'c.id', 'k.connection_id')
-    .innerJoin('users as u', 'u.customer_id', 'c.customer_id')
-    .select(['k.id', 'c.model', 'c.connection_encrypted']).where('k.site_id', '=', site.id).where('c.customer_id', '=', site.customerId)
-    .where('u.enabled', '=', 1).executeTakeFirst()
-  return row ? { id: row.id, model: row.model, sealed: row.connection_encrypted } : null
-}
-
+/** Preflight không mang token, nên chỉ kiểm phương thức và header; yêu cầu thật mới kiểm Origin theo website. */
 function widgetPreflight(request: PublicRequest, expected: 'GET' | 'POST'): PublicResponse {
+  const origin = request.headers.get('origin')
   const method = request.headers.get('access-control-request-method')
   const headers = (request.headers.get('access-control-request-headers') ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
-  if (method !== expected || headers.some(header => !widgetHeaders.includes(header))) throw new ApiError(403, 'invalid_widget_preflight', 'Yêu cầu widget không được phép.')
-  return { status: 204, headers: { 'Access-Control-Allow-Methods': expected, 'Access-Control-Allow-Headers': widgetHeaders.join(', '), 'Access-Control-Max-Age': '600' } }
+  if (!origin || method !== expected || headers.some(header => !widgetHeaders.includes(header))) {
+    throw new ApiError(403, 'invalid_widget_preflight', 'Yêu cầu widget không được phép.')
+  }
+  return { status: 204, headers: {
+    'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Methods': expected,
+    'Access-Control-Allow-Headers': widgetHeaders.join(', '), 'Access-Control-Max-Age': '600',
+  } }
+}
+
+/** Key viết bài khách đã lưu trong CRM (chế độ company). */
+async function savedConnections(ctx: PublicContext, customerId: string) {
+  if (ctx.mode !== 'company') return { text: [], image: null }
+  const rows = await ctx.db.selectFrom('customer_ai_connections').select(['id', 'name', 'model', 'purpose', 'is_default', 'connection_encrypted'])
+    .where('customer_id', '=', customerId).orderBy('is_default', 'desc').orderBy('created_at').orderBy('id').execute()
+  return {
+    text: rows.filter(row => row.purpose === 'text'),
+    image: rows.find(row => row.purpose === 'image' && row.is_default === 1) ?? null,
+  }
+}
+
+async function researchAvailable(ctx: PublicContext) {
+  const settings = await runtimeSettings(ctx.db)
+  return settings.researchEnabled && (settings.researchProvider === 'duckduckgo' || settings.researchKeyNames.length > 0)
 }
 
 async function widgetModels(ctx: PublicContext, request: PublicRequest, site: WidgetSite) {
-  const expiry = widgetGrantCheck(site, request)
   await widgetLimit(ctx, request, site, 'read', 120)
   const { plan, data, imageModels } = await modelsFor(ctx.db, site.customerId)
-  const login = await ctx.db.selectFrom('users').select('id').where('customer_id', '=', site.customerId).executeTakeFirst()
-  const key = await widgetKey(ctx, site)
+  const saved = await savedConnections(ctx, site.customerId)
+  const image = imageModels.find(model => model.is_default) ?? imageModels[0]
   return json(200, {
-    key_mode: keyModeOf(plan), data: login && plan.kind === 'own' ? [] : data, grant_expires_at: expiry,
-    ...(imageModels.length ? { image_models: imageModels } : {}),
-    ...await widgetQuota(ctx.db, site.customerId, Boolean(login)),
-    ...(site.proofRequired || site.publicKey ? { proof_required: true } : {}),
-    ...(key ? { widget_key: { id: key.id, model: key.model } } : {}),
+    crm_mode: ctx.mode,
+    service: plan.kind === 'own' ? null : {
+      ...await widgetQuota(ctx.db, site.customerId, true), data, image_model: image?.model ?? null,
+    },
+    connections: saved.text.map(row => ({ id: row.id, name: row.name, model: row.model })),
+    connection_images: Boolean(saved.image),
+    research: await researchAvailable(ctx),
   })
 }
 
-const widgetWriting = writingFields.extend({ widget_key: z.uuid().optional() }).strict()
+const httpsUrl = z.string().trim().min(1).max(500)
+const widgetWriting = writingFields.extend({
+  /** Key riêng đã lưu trong CRM. */
+  connection_id: z.uuid().optional(),
+  /** Key tạo ảnh website gửi kèm (apiImageLocal), dùng cùng key viết của website. */
+  image_base_url: httpsUrl.optional(),
+  image_api_key: z.string().trim().min(1).max(2048).regex(/^[^\r\n\u0000]+$/).optional(),
+}).strict()
 
 async function widgetCreate(ctx: PublicContext, request: PublicRequest, site: WidgetSite) {
   await widgetLimit(ctx, request, site, 'write', 12)
-  if (site.proofRequired || site.publicKey) {
-    const proof = verifySiteProof(site, request)
-    if (proof) site.proof = proof
-  } else widgetGrantCheck(site, request)
-  const { widget_key, ...writing } = widgetWriting.parse(readBody(request, widgetBodyLimit))
-  let connection: { sealed: string, model: string, grantId: string } | undefined
-  if (widget_key) {
-    widgetGrantCheck(site, request)
-    if (!site.proof) throw new ApiError(403, 'widget_key_forbidden', 'Cần xác thực widget bằng khóa ký của website.')
-    const key = await widgetKey(ctx, site)
-    if (!key || key.id !== widget_key) throw new ApiError(403, 'widget_key_forbidden', 'Quyền dùng key CRM đã thay đổi. Mở lại widget để cập nhật.')
-    connection = { sealed: key.sealed, model: key.model, grantId: key.id }
+  const { connection_id, image_base_url, image_api_key, ...writing } = widgetWriting.parse(readBody(request, widgetBodyLimit))
+  const sentKey = Boolean(writing.base_url || writing.api_key || writing.keyAI || writing.provider)
+  if ((image_base_url || image_api_key) && (!sentKey || writing.key_mode !== 'own')) {
+    throw new ApiError(400, 'connection_conflict', 'Key tạo ảnh của website chỉ dùng cùng key viết bài của website.')
   }
+  let connection: SiteWriteOptions['widgetConnection']
+  if (connection_id) {
+    const saved = await savedConnections(ctx, site.customerId)
+    const row = saved.text.find(item => item.id === connection_id)
+    if (!row) throw new ApiError(403, 'widget_key_forbidden', 'API key trong CRM đã thay đổi. Mở lại widget để cập nhật.')
+    connection = { id: row.id, sealed: row.connection_encrypted, model: row.model,
+      ...(saved.image ? { image: { sealed: saved.image.connection_encrypted, model: saved.image.model } } : {}) }
+  }
+  const ownImage = image_base_url || image_api_key ? sealWebImage(writing, image_base_url, image_api_key, ctx.encryptionKey) : undefined
   const created = await createSiteJob(ctx, writing, {
     site, clientRequestId: requestId(request), mode: 'preview', widgetOrigin: site.origin,
-    ...(connection ? { widgetConnection: connection } : {}),
-    guard: async tx => {
-      await lockSite(tx, site)
-      // Quyền dùng key có thể vừa bị tắt giữa lúc kiểm và lúc ghi.
-      if (connection) {
-        const still = await tx.selectFrom('site_widget_keys').select('id').where('site_id', '=', site.id).where('id', '=', connection.grantId).forUpdate().executeTakeFirst()
-        if (!still) throw new ApiError(403, 'widget_key_forbidden', 'Quyền dùng key CRM đã thay đổi. Mở lại widget để cập nhật.')
-      }
-    },
+    ...(connection ? { widgetConnection: connection } : {}), ...(ownImage ? { ownImage } : {}),
+    guard: tx => lockSite(tx, site).then(() => undefined),
   })
-  return json(202, { ...await summaryOf(ctx, created.jobId), read_token: widgetReadToken(site.tokenHash, site.id, site.customerId, site.origin, created.jobId) })
+  return json(202, await summaryOf(ctx, created.jobId))
 }
 
+/** Widget chỉ đọc bản xem trước nó đã tạo từ đúng Origin. */
 async function widgetJob(ctx: PublicContext, request: PublicRequest, site: WidgetSite, jobId: string) {
-  if (!uuid.safeParse(jobId).success || !sameWidgetToken(request.headers.get('x-widget-read-token'), widgetReadToken(site.tokenHash, site.id, site.customerId, site.origin, jobId))) {
-    throw new ApiError(401, 'invalid_widget_grant', 'Quyền xem kết quả widget không hợp lệ.')
-  }
   await widgetLimit(ctx, request, site, 'read', 120)
   return siteJob(ctx, site, jobId, query => query.where('j.mode', '=', 'preview').where('j.widget_origin', '=', site.origin))
 }
 
-async function handleWidget(ctx: PublicContext, request: PublicRequest, siteId: string, rest: string[]): Promise<PublicResponse> {
-  const site = await widgetSite(ctx, request, siteId)
+async function handleWidget(ctx: PublicContext, request: PublicRequest, rest: string[]): Promise<PublicResponse> {
+  const [first, jobId, third, ...extra] = rest
+  if (extra.length) throw apiNotFound()
+  const isPreviews = first === 'previews'
+  if (request.method === 'OPTIONS') {
+    if (first === 'models' && !jobId) return widgetPreflight(request, 'GET')
+    if (isPreviews && !jobId) return widgetPreflight(request, 'POST')
+    if (isPreviews && jobId && (!third || third === 'result')) return widgetPreflight(request, 'GET')
+    throw apiNotFound()
+  }
+  let site: WidgetSite
+  try { site = await widgetSite(ctx, request) } catch (error) {
+    // Chưa biết website: vẫn trả CORS để widget đọc được lỗi token hoặc origin.
+    const origin = request.headers.get('origin')
+    const response = errorResponse(error)
+    return origin ? { ...response, headers: { ...response.headers, 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Cache-Control': 'no-store' } } : response
+  }
   const cors = { 'Access-Control-Allow-Origin': site.origin, Vary: 'Origin', 'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'cross-origin' }
   const respond = (response: PublicResponse) => ({ ...response, headers: { ...cors, ...response.headers } })
   try {
-    const [first, jobId, third, ...extra] = rest
-    if (extra.length) throw apiNotFound()
-    const isPreviews = first === 'previews'
-    if (request.method === 'OPTIONS') {
-      if (first === 'models' && !jobId) return respond(widgetPreflight(request, 'GET'))
-      if (isPreviews && !jobId) return respond(widgetPreflight(request, 'POST'))
-      if (isPreviews && jobId && (!third || third === 'result')) return respond(widgetPreflight(request, 'GET'))
-      throw apiNotFound()
-    }
     if (first === 'models' && !jobId && request.method === 'GET') return respond(await widgetModels(ctx, request, site))
     if (isPreviews && !jobId && request.method === 'POST') return respond(await widgetCreate(ctx, request, site))
     if (isPreviews && jobId && !third && request.method === 'GET') {
@@ -540,7 +553,7 @@ export async function handlePublic(ctx: PublicContext, request: PublicRequest): 
     if (parts[0] !== 'v1' || parts.some(part => !part)) throw new ApiError(404, 'NOT_FOUND', 'Không tìm thấy đường dẫn.')
     const [, a, b, c, d, ...rest] = parts
     const method = request.method
-    if (a === 'widget' && b) return await handleWidget(ctx, request, b, [c, d, ...rest].filter((part): part is string => part !== undefined))
+    if (a === 'widget' && b) return await handleWidget(ctx, request, [b, c, d, ...rest].filter((part): part is string => part !== undefined))
     if (rest.length || d !== undefined) throw apiNotFound()
     if (a === 'article-jobs' && !b && method === 'POST') return await createArticleJob(ctx, request)
     if (a === 'article-jobs' && b && !c && method === 'GET') return await getArticleJob(ctx, request, b)

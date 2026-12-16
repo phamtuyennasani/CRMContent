@@ -4,9 +4,9 @@ import { ButtonLink, Card, StatusBadge, Tabs } from '@/components/ui'
 import { number, param, queryUrl, type Query } from '@/components/customers/format'
 import { Articles, DetailHeader, writePath } from '@/components/customers/records'
 import { Connection } from '@/components/sites/connection'
-import { WidgetForm } from '@/components/sites/controls'
+import { CopyButton } from '@/components/sites/controls'
 import { SiteEditor } from '@/components/sites/editor'
-import { Guide } from '@/components/sites/guide'
+import { Guide, widgetSnippet } from '@/components/sites/guide'
 import { featureMetadata } from '@/server/session'
 import { siteDetail } from '@/server/sites'
 import common from '@/components/customers/records.module.css'
@@ -17,10 +17,9 @@ export const generateMetadata = featureMetadata('websites')
 export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>, searchParams: Promise<Query> }) {
   const [{ id }, query] = await Promise.all([params, searchParams])
   const tab = param(query.tab)
-  const { site, permission, companyAdmin, publicUrl } = await siteDetail(id, tab === 'widget')
+  const { site, companyAdmin, publicUrl } = await siteDetail(id)
   const path = `${routes.websites}/${site.id}`
-  const { token, signingKey, webhook } = site.connection
-  const widgetReady = token.issued && !!signingKey.fingerprint
+  const { token, webhook } = site.connection
   const sections = [
     { label: 'Kết nối', href: path },
     { label: 'Widget', href: `${path}?tab=widget` },
@@ -41,10 +40,11 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     <div className={common.tabs}><Tabs label="Chi tiết website" items={sections} current={selected} /></div>
     {selected === path && <Connection site={site} companyAdmin={companyAdmin} />}
     {tab === 'widget' && <Card title={`Widget trên ${site.domain}`} className={styles.widget}
-      description={widgetReady ? 'Đã cấp token và đăng ký khóa ký. Có thể tích hợp widget trên website.'
-        : 'Cấp token và đăng ký khóa ký ở tab Kết nối để dùng widget.'}
-      actions={<ButtonLink variant="secondary" href={`${path}?tab=huong-dan`}>Hướng dẫn tích hợp</ButtonLink>}>
-      {permission && <WidgetForm id={site.id} permission={permission} />}
+      description={token.issued ? 'Gắn đoạn mã dưới đây vào trang thêm/sửa bài, thay TOKEN_WEBSITE bằng token đã cấp.'
+        : 'Cấp token ở tab Kết nối để dùng widget.'}
+      actions={<CopyButton value={widgetSnippet(publicUrl)} />}>
+      <p>Widget chỉ chạy trên {site.domain}. Bỏ apiContentLocal, apiImageLocal nếu website không có key AI riêng: biên tập viên sẽ viết bằng {companyAdmin ? 'Credit hoặc key lưu trong CRM' : 'key trong CRM'}.</p>
+      <pre className={styles.snippet}>{widgetSnippet(publicUrl)}</pre>
     </Card>}
     {tab === 'huong-dan' && <Guide siteId={site.id} domain={site.domain} publicUrl={publicUrl} php={query.kit === 'php'} />}
     {tab === 'bai-viet' && <Articles customerId={site.customerId} siteId={site.id} path={path} cursor={param(query.sau)} />}

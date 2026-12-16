@@ -67,7 +67,7 @@ export interface CreateOptions {
   keywordAnalysisId?: string
   link?: JobLink
   /** Kết nối AI đã mã hóa: key riêng website gửi kèm yêu cầu, hoặc key CRM cho widget dùng. */
-  ownConnection?: { sealed: string, model: string }
+  ownConnection?: { sealed: string, model: string, image?: { sealed: string, model: string } }
   /** Dấu vân tay yêu cầu, để so khi gửi lại cùng Idempotency-Key. Bỏ trống: tự tính. */
   requestHash?: string
   /** Ghi PublishAt khi tự gửi bài lên lịch. Mặc định có; API /v1 không ghi (website tự quyết lịch đăng). */
@@ -138,8 +138,11 @@ async function resolveKeys(db: Database, actor: Actor, customerId: string, input
   const plan: Plan = planOf(customer, models)
 
   if (options.ownConnection) {
-    if (input.generateImages) throw new UserError('not_available', 'Tạo ảnh chưa hỗ trợ key do website gửi kèm.', 'images_not_available')
-    return { keyMode: 'own', quotaMode: null, providerCode: ownProviderCode, modelCode: options.ownConnection.model, connection: options.ownConnection.sealed, image: null, credit: undefined }
+    // Bài viết bằng key riêng thì ảnh cũng dùng key riêng đi kèm, không trộn với key của CRM.
+    const own = options.ownConnection.image
+    if (input.generateImages && !own) throw new UserError('not_available', 'Chưa có API key tạo ảnh riêng. Thêm key tạo ảnh hoặc bỏ chọn "Tạo ảnh".', 'images_not_available')
+    const image = input.generateImages && own ? { providerCode: ownProviderCode, modelCode: own.model, connection: own.sealed } : null
+    return { keyMode: 'own', quotaMode: null, providerCode: ownProviderCode, modelCode: options.ownConnection.model, connection: options.ownConnection.sealed, image, credit: undefined }
   }
 
   if (input.key.source === 'own') {

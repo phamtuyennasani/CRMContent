@@ -1,7 +1,7 @@
 import 'server-only'
 import { cache } from 'react'
 import { notFound } from 'next/navigation'
-import { canUse, getSite, listSites, ownerCustomerId, widgetKeyState, type SiteScope } from '@crm/core'
+import { canUse, getSite, listSites, ownerCustomerId, type SiteScope } from '@crm/core'
 import { requirePage } from './session'
 import { runtime } from './runtime'
 import { missing, pageSize } from './customers'
@@ -22,12 +22,10 @@ export async function siteOptions() {
   return db.selectFrom('customers').select(['id', 'name']).orderBy('name').orderBy('id').execute()
 }
 
-export async function siteDetail(id: string, widget: boolean) {
-  const { db, scope, companyAdmin, personal, env } = await siteAccess()
+export async function siteDetail(id: string) {
+  const { db, scope, companyAdmin, env } = await siteAccess()
   const site = await getSite(db, scope, id).catch(missing)
-  const permission = widget && personal && scope.customerId
-    ? await widgetKeyState(db, scope.mode, scope.customerId, site.id) : null
-  return { site, permission, companyAdmin, publicUrl: env.publicUrl.origin }
+  return { site, companyAdmin, publicUrl: env.publicUrl.origin }
 }
 
 // Bỏ qua con trỏ không hợp lệ trước khi core giải mã JSON.

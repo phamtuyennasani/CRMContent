@@ -1,7 +1,8 @@
 import { createHmac } from 'node:crypto'
 import { z } from 'zod'
 import type { Database, Tx } from '@crm/db'
-import { seal, unseal } from '../crypto.ts'
+import { digest, seal, unseal } from '../crypto.ts'
+import type { CrmMode } from '../mode.ts'
 import { normalizeBaseUrl } from '../ai/openai.ts'
 import { availableModels } from '../ai/providers.ts'
 import { planActive, planOf, type Plan } from '../customers/plan.ts'
@@ -64,6 +65,8 @@ export interface PublicContext {
   publicUrl: string
   /** Cho phép widget chạy trên http://localhost khi phát triển. */
   production: boolean
+  /** single: một chủ website, không có Credit hay key riêng lưu trong CRM. */
+  mode: CrmMode
 }
 
 async function planFor(db: Database | Tx, customerId: string): Promise<{ plan: Plan, allowImages: boolean, hasLogin: boolean }> {
@@ -100,15 +103,29 @@ export function sealOwnConnection(writing: Writing, encryptionKey: Buffer, previ
   return seal(JSON.stringify({ v: 1, baseUrl: endpoint, apiKey, model: writing.model, imageSize: null }), encryptionKey)
 }
 
+/** Key tạo ảnh website gửi kèm (widget, apiImageLocal). Thiếu Base URL thì dùng Base URL của key viết. */
+export function sealWebImage(writing: Writing, baseUrl: string | undefined, apiKey: string | undefined, encryptionKey: Buffer): { sealed: string, model: string } {
+  if (!writing.generate_images) throw new ApiError(400, 'invalid_request', 'Chỉ gửi key tạo ảnh khi bật tạo ảnh.')
+  if (!writing.image_model) throw new ApiError(400, 'invalid_request', 'Cần image_model khi dùng key tạo ảnh của website.')
+  if (!apiKey) throw new ApiError(400, 'key_required', 'Cần gửi image_api_key cho key tạo ảnh của website.')
+  const raw = baseUrl ?? writing.base_url
+  if (!raw) throw new ApiError(400, 'base_url_required', 'Cần gửi Base URL của API tạo ảnh.')
+  let endpoint: string
+  try { endpoint = normalizeBaseUrl(raw, { allowPrivate: false }) }
+  catch { throw new ApiError(400, 'invalid_request', 'Base URL phải là địa chỉ HTTPS công khai, không chứa thông tin đăng nhập, query hoặc hash.') }
+  return { sealed: seal(JSON.stringify({ v: 1, baseUrl: endpoint, apiKey, model: writing.image_model, imageSize: null }), encryptionKey), model: writing.image_model }
+}
+
 export interface SiteWriteOptions {
   site: AuthedSite
   clientRequestId: string
   mode: 'scheduled' | 'preview'
   scheduledAt?: Date
   link?: JobLink
-  /** Widget: nguồn gọi và quyền dùng key CRM. */
+  /** Widget: nguồn gọi, key riêng đã lưu trong CRM (kèm key ảnh mặc định nếu có) hoặc key ảnh website gửi kèm. */
   widgetOrigin?: string
-  widgetConnection?: { sealed: string, model: string, grantId: string }
+  widgetConnection?: { id: string, sealed: string, model: string, image?: { sealed: string, model: string } }
+  ownImage?: { sealed: string, model: string }
   guard: (tx: Tx) => Promise<void>
 }
 
@@ -129,13 +146,14 @@ export async function createSiteJob(ctx: PublicContext, writing: Writing, option
   if (options.widgetConnection && options.widgetConnection.model !== writing.model) {
     throw new ApiError(403, 'widget_key_forbidden', 'Quyền dùng key CRM đã thay đổi. Mở lại widget để cập nhật.')
   }
+  const image = options.widgetConnection?.image ?? options.ownImage
   const ownConnection = keyMode === 'own'
-    ? options.widgetConnection ? { sealed: options.widgetConnection.sealed, model: writing.model } : { sealed: sealOwnConnection(writing, ctx.encryptionKey), model: writing.model }
+    ? { sealed: options.widgetConnection?.sealed ?? sealOwnConnection(writing, ctx.encryptionKey), model: writing.model, ...(image ? { image } : {}) }
     : undefined
   const { api_key: _key, keyAI: _keyAI, ...fingerprint } = writing
   const requestHash = createHmac('sha256', ctx.encryptionKey).update(JSON.stringify({
     writing: fingerprint, key: writing.api_key ?? writing.keyAI ?? null, mode: options.mode, scheduledAt: options.scheduledAt?.toISOString() ?? null,
-    link: options.link ?? null, widgetKey: options.widgetConnection?.grantId ?? null,
+    link: options.link ?? null, widgetKey: options.widgetConnection?.id ?? null, imageKey: options.ownImage?.sealed ? digest(options.ownImage.sealed) : null,
   })).digest('hex')
   const expected = writing.expected_quota
   const createOptions: CreateOptions = {
@@ -240,6 +258,8 @@ const legacyProvider = (code: string) => /^[0-9a-f-]{36}$/.test(code) ? `openai-
 export async function modelsFor(db: Database, customerId: string) {
   const { plan, allowImages } = await planFor(db, customerId)
   const providers = new Map((await db.selectFrom('ai_providers').select(['code', 'display_name']).execute()).map(row => [row.code, row.display_name]))
+  const images = plan.kind !== 'own' && allowImages ? await availableModels(db, 'image') : []
+  const imageModel = images.find(model => model.isDefault) ?? images[0]
   let text = await availableModels(db, 'text')
   if (plan.kind === 'articles') text = text.filter(model => plan.models.includes(model.code))
   const data = []
@@ -250,10 +270,14 @@ export async function modelsFor(db: Database, customerId: string) {
     }
     if (plan.kind !== 'credits') { data.push(base); continue }
     const quote = await creditQuote(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, textModel: model.code })
-    if (quote) data.push({ ...base, ...quote })
+    if (!quote) continue
+    // Mức giữ khi bật "Tạo ảnh cho bài viết" (model ảnh mặc định, 3 ảnh), để widget gửi đúng expected_quota.
+    const withImages = imageModel
+      ? await creditQuote(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, textModel: model.code, imageModel: imageModel.code })
+      : null
+    data.push({ ...base, ...quote, ...(withImages ? { image_credit_hold: withImages.credit_hold, image_credit_holds: withImages.credit_holds } : {}) })
   }
   data.sort((a, b) => a.display_name.localeCompare(b.display_name) || a.model.localeCompare(b.model))
-  const images = plan.kind !== 'own' && allowImages ? await availableModels(db, 'image') : []
   return {
     plan, data,
     imageModels: images.map(model => ({ model: model.code, display_name: model.name, is_default: model.isDefault })),

@@ -632,13 +632,6 @@ export interface Sites {
   webhook_url: string | null;
 }
 
-export interface SiteWidgetKeys {
-  connection_id: string;
-  created_at: Generated<Date>;
-  id: string;
-  site_id: string;
-}
-
 export interface SystemMeta {
   content: string;
   name: string;
@@ -719,7 +712,6 @@ export interface DB {
   settings: Settings;
   site_contents: SiteContents;
   site_request_nonces: SiteRequestNonces;
-  site_widget_keys: SiteWidgetKeys;
   sites: Sites;
   system_meta: SystemMeta;
   trusted_devices: TrustedDevices;

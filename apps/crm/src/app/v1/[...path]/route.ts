@@ -8,7 +8,7 @@ async function handle(request: Request): Promise<Response> {
   const { env, db } = await runtime()
   const url = new URL(request.url)
   const forwarded = (request.headers.get('x-forwarded-for') ?? '').split(',').map(part => part.trim()).filter(Boolean)
-  const ctx: PublicContext = { db, encryptionKey: env.encryptionKey, publicUrl: env.publicUrl.origin, production: env.production }
+  const ctx: PublicContext = { db, encryptionKey: env.encryptionKey, publicUrl: env.publicUrl.origin, production: env.production, mode: env.mode }
   const response = await handlePublic(ctx, {
     method: request.method,
     // Chữ ký X-Site-Proof gồm đường dẫn và query đúng như website đã gửi.

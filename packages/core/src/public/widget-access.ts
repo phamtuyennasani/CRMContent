@@ -1,8 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
-
-/** Quyền dùng widget trên trình duyệt: URL ký bằng token_hash, read_token cho từng bài (docs/02, mục A4, A5). */
-
-export const widgetGrantSeconds = 3600
+/** Widget gọi CRM từ trang quản trị website: chỉ nhận đúng origin của website. */
 
 /** Origin phải khớp đúng host[:port] của website; production bắt buộc https. */
 export function widgetOrigin(value: string, domain: string, development = false): string | null {
@@ -16,18 +12,4 @@ export function widgetOrigin(value: string, domain: string, development = false)
     if (origin.protocol !== 'https:' && !(development && local && origin.protocol === 'http:')) return null
     return origin.origin
   } catch { return null }
-}
-
-/** Khóa HMAC là chuỗi hex 64 ký tự của token_hash, không phải 32 byte. */
-export function widgetSignature(tokenHash: string, siteId: string, origin: string, expires: string): string {
-  return createHmac('sha256', tokenHash).update(`widget\n${siteId}\n${origin}\n${expires}`).digest('hex')
-}
-
-export function widgetReadToken(tokenHash: string, siteId: string, customerId: string, origin: string, jobId: string): string {
-  return createHmac('sha256', tokenHash).update(`widget-read\n${siteId}\n${customerId}\n${origin}\n${jobId}`).digest('hex')
-}
-
-export function sameWidgetToken(actual: unknown, expected: string): boolean {
-  if (typeof actual !== 'string' || !/^[a-f0-9]{64}$/.test(actual) || !/^[a-f0-9]{64}$/.test(expected)) return false
-  return timingSafeEqual(Buffer.from(actual, 'hex'), Buffer.from(expected, 'hex'))
 }

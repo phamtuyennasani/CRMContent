@@ -3,6 +3,45 @@ import { Button, ButtonLink, Card, Notice, Tabs } from '@/components/ui'
 import { CopyButton } from './controls'
 import styles from '@/app/(app)/website/sites.module.css'
 
+/** Đoạn nhúng widget: script của CRM và AIConfig đặt trước script. */
+export function widgetSnippet(publicUrl: string) {
+  return `<div id="news-ai-writer"></div>
+<script>
+const AIConfig = {
+    token: 'TOKEN_WEBSITE', // token ở tab Kết nối
+    mount: '#news-ai-writer', // vị trí đặt nút
+    form: '#news-main-form', // form bài viết
+    customStyle: false,
+    customClass: '',
+    apiContentLocal: { // key AI riêng của website, bỏ nếu không có
+        api_key: '',
+        base_url: '',
+        model: [],
+    },
+    apiImageLocal: { // key tạo ảnh riêng của website, bỏ nếu không có
+        api_key: '',
+        base_url: '',
+        model: '',
+    },
+    languages: {
+        source: 'vi',
+        targets: [],
+    },
+    fields: {
+        Title: '[name="name[$lang]"]',
+        SeoTitle: '[name="seo[title][$lang]"]',
+        Content: '[name="content[$lang]"]',
+        Desc: '[name="desc[$lang]"]',
+        Slug: '[name="slug[$lang]"]',
+        Description: '[name="seo[description][$lang]"]',
+        Keywords: '[name="seo[keywords][$lang]"]',
+        FocusKeyword: '[name="seo[focus_keyword][$lang]"]',
+    },
+};
+</script>
+<script src="${publicUrl}/widget/v1/ai-writer.js" defer></script>`
+}
+
 export function Guide({ siteId, publicUrl, domain, php }: { siteId: string, publicUrl: string, domain: string, php: boolean }) {
   const base = `${routes.websites}/${siteId}?tab=huong-dan`
   const sections = [
@@ -20,14 +59,8 @@ export function Guide({ siteId, publicUrl, domain, php }: { siteId: string, publ
     },
     {
       id: 'widget', title: '3. Tích hợp widget',
-      text: 'Tạo URL đã ký trên máy chủ. Dùng đúng origin của trang quản trị, gồm giao thức và cổng nếu có. Đặt URL vào src của script. Khai báo data-csrf-token và data-authorize-url trỏ đến đường dẫn nội bộ chỉ cho biên tập viên đã đăng nhập. Đường dẫn này nhận body và id, trả về proof đã ký.',
-      code: `${php ? '' : "$site = config('services.crm.site');\n$token = config('services.crm.token');\n$crm = config('services.crm.url');\n"}$origin = 'https://${domain.replaceAll("'", "\\'")}';
-$expires = time() + 900;
-$message = implode("\\n", ['widget', $site, $origin, $expires]);
-$signature = hash_hmac('sha256', $message, hash('sha256', $token));
-$src = $crm . '/widget/v1/ai-writer.js?' . http_build_query([
-    'site' => $site, 'expires' => $expires, 'signature' => $signature,
-]);`,
+      text: 'Gắn script và khai báo AIConfig trong trang thêm/sửa bài của website. Thay token bằng token đã cấp ở bước 1 của tab Kết nối. Bỏ apiContentLocal, apiImageLocal nếu website không có key AI riêng.',
+      code: widgetSnippet(publicUrl),
     },
     {
       id: 'nhan-bai', title: '4. Nhận bài qua webhook',

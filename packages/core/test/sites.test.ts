@@ -12,7 +12,6 @@ import {
   webhookTarget, type SiteContext, type SiteScope,
 } from '../src/sites/sites.ts'
 import { normalizeDomain, normalizeInternalUrl, searchTerms } from '../src/sites/urls.ts'
-import { setWidgetKey, widgetGrant, widgetKeyState } from '../src/sites/widget.ts'
 
 const ecKey = () => generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ type: 'spki', format: 'pem' }).toString()
 
@@ -143,37 +142,6 @@ describeDb('website', () => {
     await db.deleteFrom('jobs').execute()
     await deleteSite(db, c1, id)
     expect((await listSites(db, admin)).items).toEqual([])
-  })
-
-  it('quyền widget dùng key riêng của khách', async () => {
-    const id = await site()
-    await expect(widgetKeyState(db, 'single', 'c1', id)).rejects.toMatchObject({ code: 'not_available' })
-    expect(await widgetKeyState(db, 'company', 'c1', id)).toMatchObject({ available: false, connectionId: null })
-    await db.insertInto('users').values({ id: 'u1', role: 'customer', customer_id: 'c1', username: 'khach1', display_name: 'K', password_hash: 'x', enabled: 1 }).execute()
-    await db.insertInto('customer_ai_connections').values([
-      { id: 'k1', customer_id: 'c1', purpose: 'text', name: 'Key 1', base_url: 'https://a.example.com/v1', model: 'gpt', connection_encrypted: 'x', is_default: 1 },
-      { id: 'k9', customer_id: 'c2', purpose: 'text', name: 'Khác', base_url: 'https://a.example.com/v1', model: 'gpt', connection_encrypted: 'x', is_default: 1 },
-    ]).execute()
-    const state = await widgetKeyState(db, 'company', 'c1', id)
-    expect(state).toMatchObject({ available: true, connections: [{ id: 'k1', name: 'Key 1', model: 'gpt' }], connectionId: null })
-    await expect(setWidgetKey(db, 'company', 'c1', id, 'k9', state.revision)).rejects.toMatchObject({ code: 'not_found' })
-    await setWidgetKey(db, 'company', 'c1', id, 'k1', state.revision)
-    await expect(setWidgetKey(db, 'company', 'c1', id, null, state.revision)).rejects.toMatchObject({ code: 'conflict' })
-    await expect(widgetKeyState(db, 'company', 'c2', id)).rejects.toMatchObject({ code: 'not_found' })
-    const grant = await db.selectFrom('site_widget_keys').select('id').executeTakeFirstOrThrow()
-    expect(await widgetGrant(db, id, grant.id)).toEqual({ connectionId: 'k1' })
-
-    // Tắt đăng nhập thì quyền không còn dùng được; đổi token thì quyền mất hẳn.
-    await db.updateTable('users').set({ enabled: 0 }).execute()
-    expect(await widgetGrant(db, id, grant.id)).toBeNull()
-    await db.updateTable('users').set({ enabled: 1 }).execute()
-    await issueSiteToken(db, admin, id)
-    expect(await widgetGrant(db, id, grant.id)).toBeNull()
-
-    // Xóa key thì quyền mất theo.
-    await setWidgetKey(db, 'company', 'c1', id, 'k1', (await widgetKeyState(db, 'company', 'c1', id)).revision)
-    await db.deleteFrom('customer_ai_connections').where('id', '=', 'k1').execute()
-    expect(await db.selectFrom('site_widget_keys').select('id').execute()).toEqual([])
   })
 
   it('danh mục liên kết: đọc, lưu, giữ dữ liệu cũ khi lỗi, tìm liên kết', async () => {

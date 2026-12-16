@@ -60,10 +60,11 @@ export function Connection({ site, companyAdmin }: { site: SiteDetail, companyAd
     <aside>
       <Card className={styles.ready} title={ready ? 'Website đã sẵn sàng' : 'Hoàn tất kết nối'}>
         {ready ? 'Bài viết xong được gửi về tự động, hẹn giờ đăng hoạt động. Bạn có thể bật widget cho biên tập viên.'
-          : 'Hoàn tất ba bước đầu để dùng widget, gửi bài và hẹn giờ đăng tự động.'}
+          : 'Cấp token để dùng widget. Hoàn tất ba bước đầu để gửi bài và hẹn giờ đăng tự động.'}
       </Card>
       <Card title="Bước nào dùng cho việc gì?">
-        <p><strong>Bước 1 và 2:</strong> widget viết bài ngay trong trang quản trị website, và API.</p>
+        <p><strong>Bước 1:</strong> widget viết bài ngay trong trang quản trị website.</p>
+        <p><strong>Bước 2:</strong> API máy chủ website gọi CRM.</p>
         <p><strong>Bước 3:</strong> gửi bài và hẹn giờ đăng.</p>
         <p><strong>Bước 4:</strong> liên kết nội bộ, không bắt buộc.</p>
       </Card>
