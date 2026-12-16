@@ -501,7 +501,7 @@ export interface OtpChallenges {
    */
   id: string;
   last_sent_at: Date;
-  purpose: "change_email" | "login";
+  purpose: "change_email" | "login" | "password_reset";
   remember_me: Generated<number>;
   send_revision: Generated<number>;
   /**

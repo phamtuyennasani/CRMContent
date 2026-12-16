@@ -49,8 +49,8 @@ export function SmtpForm({ view, children, otpEnabled }: { view: SmtpView, child
         </Notice>
       )}
       <Card title="Máy chủ gửi thư" description={otpEnabled
-        ? 'Dùng để gửi mã OTP khi đăng nhập trên thiết bị mới và khi đổi email.'
-        : 'Bản phát triển chỉ gửi mã xác minh khi đổi email. OTP đăng nhập đã tắt.'}>
+        ? 'Gửi mã OTP khi đăng nhập trên thiết bị mới, đổi email và đặt lại mật khẩu.'
+        : 'Bản phát triển gửi mã khi đổi email và đặt lại mật khẩu. OTP đăng nhập đã tắt.'}>
         <div className="stack">
           <div className={styles.server}>
             <Field label="Máy chủ SMTP" className={changed('host')}>

@@ -1,0 +1,75 @@
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.sky { color: var(--ink-panel-mark); }
+.paper { color: var(--accent); }
+
+.wind, .birds, .flight { position: absolute; }
+.wind {
+  width: min(104%, 1160px);
+  overflow: visible;
+  opacity: .12;
+  mask-image: linear-gradient(105deg, transparent 18%, black 58%);
+}
+.sky .wind { top: -3%; right: -6%; }
+.paper .wind {
+  bottom: -3%;
+  left: -6%;
+  width: min(104%, 86vh, 1160px);
+  rotate: 180deg;
+  opacity: .09;
+}
+.birds { width: min(25%, 256px); right: 8%; top: 14%; opacity: .28; }
+.flight {
+  width: min(92%, 100vh - 260px, 960px);
+  top: 4%;
+  right: 5%;
+  opacity: .19;
+  mask-image: linear-gradient(to right, transparent, black 34%);
+}
+.trail { opacity: .8; }
+.plane { transform-origin: 557px 70px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .wind { animation: breeze 14s ease-in-out infinite alternate; }
+  .paper .wind { animation-delay: -7s; }
+  .birds { animation: soar 16s ease-in-out -4s infinite; }
+  .plane { animation: glide 7s ease-in-out infinite; }
+  .trail { animation: trace 3s linear infinite; }
+  .paper { transition: opacity .4s var(--ease-out); }
+  :focus-within > .paper { opacity: .5; }
+}
+@keyframes breeze {
+  from { transform: translate(-2%, -3%) rotate(-2deg); }
+  to { transform: translate(2%, 4%) rotate(3deg); }
+}
+@keyframes soar {
+  0% { transform: translate(-40%, 25%); opacity: 0; }
+  22%, 72% { opacity: .28; }
+  55% { transform: translate(0, -8%); }
+  100% { transform: translate(40%, -36%); opacity: 0; }
+}
+@keyframes glide {
+  0%, 100% { transform: translate(-4px, 5px) rotate(3deg); }
+  50% { transform: translate(8px, -6px) rotate(-4deg); }
+}
+@keyframes trace { to { stroke-dashoffset: -24; } }
+
+@media (width < 900px) {
+  .sky .wind { width: min(60%, 320px); }
+  .birds { width: min(22%, 124px); top: 20%; right: 4%; }
+  .paper .wind { width: min(86%, 60vh, 540px); opacity: .07; }
+  .flight { width: min(64%, 360px); top: 3%; right: 2%; }
+}
+@media (height < 700px) {
+  .flight { width: min(42%, 280px); }
+  .paper .wind { width: min(76%, 65vh); }
+}
+@media (forced-colors: active) {
+  .backdrop { display: none; }
+}

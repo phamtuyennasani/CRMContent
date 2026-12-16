@@ -27,6 +27,7 @@ Schema đã được nạp và chạy thử trên một MySQL 8.4.13 tạm, dữ
 | Ảnh có bảng `article_images` và `media_files` | Vị trí 0 dành cho ảnh đại diện, vị trí 1–5 dành cho ảnh trong bài. File nằm trên đĩa. Xóa bài không xóa file ảnh đã gửi cho website. Xem [tạo ảnh](06-tao-anh.md) |
 | Mỗi cặp website và mã yêu cầu trong `keyword_requests` trỏ đến đúng một lượt phân tích | Gửi lại cùng mã vẫn tìm được lượt cũ, kể cả khi lượt đó được dùng lại từ bộ nhớ đệm |
 | `ai_calls.budget_tokens` và thời điểm gọi | Khóa dòng nhà cung cấp khi giữ lượt để các worker dùng chung giới hạn song song, yêu cầu và token trong 60 giây gần nhất |
+| `otp_challenges` phân biệt `login`, `change_email` và `password_reset` | Liên kết khôi phục chỉ lưu dưới dạng băm, mã OTP gắn với từng liên kết. Lúc đổi mật khẩu, CRM kiểm tra lại hạn, thu hồi mã, phiên và thiết bị tin cậy trong cùng giao dịch |
 | Giữ JSON cho dữ liệu chỉ đọc nguyên khối | Báo cáo SEO, dàn ý, nguồn nghiên cứu, cài đặt |
 
 **Hai thay đổi so với bản cũ:**

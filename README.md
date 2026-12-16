@@ -46,6 +46,8 @@ Sao lưu MySQL, thư mục ảnh và khóa mã hóa. Dừng CRM và worker, cài
 
 Hai migration `0009_job_integrity` và `0010_provider_limits` cập nhật giới hạn ảnh, đánh dấu bài tự gửi đã mất nhật ký giao, lưu mã yêu cầu từ khóa và bổ sung số token dự trù. Bài đã mất nhật ký giao sẽ bị chặn gửi lại để tránh đăng trùng. Trước khi điều chỉnh thủ công khoản giữ cũ, đối chiếu `quota_reservations` với `ai_calls` và lịch sử website. Migration giữ nguyên số dư.
 
+Migration `0011_password_reset` thêm mục đích `password_reset` vào `otp_challenges` để tách các yêu cầu đặt lại mật khẩu khỏi mã đăng nhập và đổi email.
+
 Xem [truy vấn đối soát dữ liệu trước nâng cấp](docs/04-thiet-ke-mysql.md#đối-soát-dữ-liệu-trước-nâng-cấp) để tìm khoản giữ cần kiểm tra và lịch bị lệch kỳ.
 
 ### Tự cập nhật khi sửa code
@@ -56,7 +58,17 @@ Chạy `pnpm dev:all` trong một terminal. Khi lưu file, Next.js cập nhật 
 
 CRM và worker dùng chung `.env` ở thư mục gốc. Sau khi sửa file này, dừng và chạy lại các tiến trình để nạp cấu hình mới.
 
-Khi chạy `pnpm dev` (`NODE_ENV=development`), bạn đăng nhập bằng tên tài khoản và mật khẩu, kể cả khi đã cấu hình SMTP. Bản production vẫn yêu cầu OTP trên thiết bị mới nếu tài khoản có email đã xác minh và CRM đã bật SMTP. Đổi email vẫn cần mã xác minh ở cả hai môi trường.
+Khi chạy `pnpm dev` (`NODE_ENV=development`), bạn đăng nhập bằng tên tài khoản và mật khẩu, kể cả khi đã cấu hình SMTP. Bản production vẫn yêu cầu OTP trên thiết bị mới nếu tài khoản có email đã xác minh và CRM đã bật SMTP. Đổi email và đặt lại mật khẩu vẫn cần mã xác minh ở cả hai môi trường.
+
+### Quên mật khẩu
+
+Quản trị viên cấu hình **Cài đặt → Email / SMTP** và đặt `PUBLIC_URL` trỏ tới địa chỉ CRM mà người dùng có thể mở. Trên production, địa chỉ này phải dùng HTTPS. Mỗi tài khoản cần có địa chỉ email đã xác minh.
+
+1. Tại trang đăng nhập, chọn **Quên mật khẩu?**, nhập tên đăng nhập rồi bấm **Gửi mã và liên kết**.
+2. Mở liên kết trong email mới nhất, nhập mã OTP 8 chữ số trong cùng thư và nhập mật khẩu mới hai lần. Mật khẩu dài 12–256 ký tự và phải khác mật khẩu hiện tại.
+3. Đăng nhập lại. Mọi phiên và thiết bị tin cậy cũ của tài khoản đã được thu hồi.
+
+Mã và liên kết có chung thời hạn 10 phút tính từ khi cấp. Mở hoặc tải lại trang không tiêu thụ liên kết. Sau khi đổi mật khẩu thành công, nhập sai mã 5 lần hoặc nhận mã thay thế, liên kết cũ không còn dùng được. Có thể yêu cầu gửi lại sau 60 giây. Nếu chưa có email đã xác minh hoặc mất quyền truy cập hộp thư, hãy liên hệ quản trị viên.
 
 ### Dùng sandbox
 

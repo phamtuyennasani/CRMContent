@@ -1,0 +1,140 @@
+.preview {
+  --paper: #fffefa;
+  width: 100%;
+  color: var(--ink);
+  background: var(--paper);
+  container-type: inline-size;
+}
+
+.scene { width: 100%; max-height: clamp(144px, 28vh, 360px); }
+.boat { transform: translateX(266px); }
+.oar { transform-origin: 2px 123px; }
+.paper { padding: 16px var(--panel-gutter) 24px; }
+.title { font: 600 clamp(20px, 5cqi, 26px)/1.24 var(--font-serif); }
+.excerpt {
+  position: relative;
+  overflow: hidden;
+  width: fit-content;
+  padding-right: 4px;
+  margin-top: 4px;
+  color: var(--ink-2);
+  font: 400 clamp(14px, 3cqi, 16px)/22px var(--font-ui);
+}
+
+.timeline {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 2.5cqi, 16px);
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--accent);
+  font: var(--type-caption-bold);
+}
+.step, .swap > span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.step svg { width: 16px; height: 16px; }
+.meter { stroke-dasharray: 92 100; }
+.swap { display: grid; overflow: hidden; line-height: 20px; }
+.swap > span { grid-area: 1 / 1; transform: translateY(-100%); }
+.swap > span:first-child { color: var(--ink-3); }
+.swap > span:last-child { position: relative; top: 100%; }
+.track { flex: 1; height: 2px; background: var(--line); }
+.track::before { content: ''; display: block; height: 100%; background: currentColor; transform-origin: left; }
+
+@media (height < 680px) or (width < 900px) {
+  .paper { padding-block: 12px; }
+  .timeline { padding-top: 12px; margin-top: 12px; }
+}
+
+@media (width < 900px) {
+  .scene { max-height: none; }
+  .paper {
+    padding-inline: max(20px, (100% - 420px) / 2);
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+}
+@container (width < 380px) {
+  .paper { padding-inline: 16px; }
+  .title { font-size: clamp(18px, 5.5cqi, 20px); }
+  .excerpt { font-size: clamp(13px, 4cqi, 14px); }
+  .timeline { gap: 6px; font-size: 12px; }
+  .step, .swap > span { gap: 4px; }
+}
+
+/* Cùng một nhịp cho cảnh và bài mẫu trên mọi màn hình. */
+@media (prefers-reduced-motion: no-preference) {
+  .sun { animation: sunrise var(--cycle) ease-in-out infinite; }
+  .clouds { animation: drift var(--cycle) ease-in-out infinite; }
+  .birds { animation: glide var(--cycle) ease-in-out infinite; }
+  .reflection { animation: ripple var(--cycle) ease-in-out infinite; }
+  .boat { animation: row var(--cycle) linear infinite; }
+  .oar { animation: paddle 2s ease-in-out infinite; }
+  .excerpt::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--paper);
+    border-left: 2px solid var(--accent);
+    animation: typeLine var(--cycle) steps(var(--letters)) infinite;
+  }
+  .track::before { animation: write var(--cycle) linear infinite; }
+  .track ~ .track::before { animation-name: send; }
+  .meter { animation: assess var(--cycle) ease-in-out infinite; }
+  .swap > span { animation: scoreLabel var(--cycle) ease-in-out infinite; }
+  .delivery > span { animation-name: deliveryLabel; }
+}
+
+@keyframes sunrise {
+  0%, 100% { transform: translateY(22px); }
+  60%, 80% { transform: translateY(-6px); }
+}
+@keyframes drift {
+  0%, 100% { transform: translateX(-24px); }
+  55% { transform: translateX(24px); }
+}
+@keyframes glide {
+  0% { transform: translate(-74px, 18px); opacity: 0; }
+  12%, 78% { opacity: 1; }
+  45% { transform: translate(5px, -6px); }
+  90%, 100% { transform: translate(104px, 8px); opacity: 0; }
+}
+@keyframes ripple {
+  0%, 50%, 100% { transform: translateX(-8px); opacity: .55; }
+  25%, 75% { transform: translateX(8px); opacity: 1; }
+}
+@keyframes row {
+  from { transform: translateX(88px); }
+  to { transform: translateX(544px); }
+}
+@keyframes paddle {
+  0%, 100% { transform: rotate(-76deg); }
+  50% { transform: rotate(0); }
+}
+@keyframes typeLine {
+  0%, 4% { transform: translateX(0); }
+  40%, 92% { transform: translateX(100%); opacity: 1; }
+  93% { transform: translateX(100%); opacity: 0; }
+  94% { transform: translateX(0); opacity: 0; }
+  100% { transform: translateX(0); opacity: 1; }
+}
+@keyframes write {
+  0%, 4% { transform: scaleX(0); }
+  40%, 92% { transform: scaleX(1); }
+  100% { transform: scaleX(0); }
+}
+@keyframes assess {
+  0%, 40%, 100% { stroke-dashoffset: 92; }
+  56%, 92% { stroke-dashoffset: 0; }
+}
+@keyframes send {
+  0%, 56%, 100% { transform: scaleX(0); }
+  76%, 92% { transform: scaleX(1); }
+}
+@keyframes scoreLabel {
+  0%, 52%, 100% { transform: translateY(0); }
+  56%, 94% { transform: translateY(-100%); }
+}
+@keyframes deliveryLabel {
+  0%, 72%, 100% { transform: translateY(0); }
+  76%, 92% { transform: translateY(-100%); }
+}

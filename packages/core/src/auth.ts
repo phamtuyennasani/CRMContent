@@ -1,6 +1,6 @@
 import { withTransaction, type Database, type Tx } from '@crm/db'
 import { digest, hashPassword, issueToken, tokenPattern, verifyPassword } from './crypto.ts'
-import { passwordSchema } from './accounts.ts'
+import { passwordSchema, usernameSchema } from './accounts.ts'
 import { UserError } from './errors.ts'
 import { MailError, smtpMailer, type Mailer, type SmtpConfig } from './mail.ts'
 import { roleAllowed, type CrmMode, type Role } from './mode.ts'
@@ -291,6 +291,122 @@ export async function resendLoginOtp(ctx: AuthContext, input: { challengeId: str
     throw error
   }
   return challengeInfo(input.challengeId, challenge.email, expiresAt, now, now)
+}
+
+/** Chỉ gửi tới địa chỉ đã xác minh. Không để yêu cầu quên mật khẩu làm gián đoạn mã đăng nhập. */
+export async function requestPasswordReset(ctx: AuthContext & { publicUrl: URL }, input: { username: string, ip: string }, now = new Date()): Promise<void> {
+  const { db } = ctx
+  const username = usernameSchema.safeParse(input.username)
+  if (!username.success) return
+  if (await consume(db, { action: 'reset-send-ip', subject: input.ip, max: 20, windowSeconds: 900 }, now)) return
+  if (await consume(db, { action: 'reset-send', subject: username.data, max: 5, windowSeconds: 900 }, now)) return
+  const smtp = await smtpFor(ctx)
+  if (!smtp) throw mailUnavailable()
+
+  const token = issueToken()
+  const id = digest(token)
+  const code = createOtp()
+  const email = await withTransaction(db, async tx => {
+    // Cùng thứ tự khóa với bước đổi mật khẩu. Hai yêu cầu đồng thời chỉ gửi một thư.
+    const user = await tx.selectFrom('users')
+      .select(['id', 'enabled', 'role', 'verified_email', 'email_revision', 'password_hash'])
+      .where('username', '=', username.data).forUpdate().executeTakeFirst()
+    if (!user?.enabled || !user.verified_email || !roleAllowed(ctx.mode, user.role)) return
+    const recent = await tx.selectFrom('otp_challenges').select('id')
+      .where('user_id', '=', user.id).where('purpose', '=', 'password_reset')
+      .where('last_sent_at', '>', new Date(now.getTime() - otpResendMs)).executeTakeFirst()
+    if (recent) return
+    await tx.deleteFrom('otp_challenges').where('user_id', '=', user.id).where('purpose', '=', 'password_reset').execute()
+    await tx.insertInto('otp_challenges').values({
+      id, user_id: user.id, purpose: 'password_reset', email: user.verified_email,
+      code_hash: otpHash(ctx.encryptionKey, token, 'password_reset', code),
+      credential_version: digest(user.password_hash), email_revision: user.email_revision,
+      last_sent_at: now, expires_at: new Date(now.getTime() + otpLifetimeMs),
+    }).execute()
+    return user.verified_email
+  })
+  if (!email) return
+
+  // Fragment không đi vào URL của HTTP GET. Mở thư hoặc xem trước liên kết chưa tiêu thụ mã.
+  const resetUrl = new URL('/dat-lai-mat-khau#token=' + token, ctx.publicUrl).href
+  try {
+    await (ctx.mailer ?? smtpMailer).sendOtp(smtp, { to: email, purpose: 'password_reset', code, resetUrl })
+  } catch (error) {
+    await db.deleteFrom('otp_challenges').where('id', '=', id).execute()
+    if (error instanceof MailError) throw mailUnavailable()
+    throw error
+  }
+}
+
+async function readPasswordReset(ctx: AuthContext, token: string, now: Date) {
+  if (!tokenPattern.test(token)) return
+  const row = await ctx.db.selectFrom('otp_challenges as c').innerJoin('users as u', 'u.id', 'c.user_id')
+    .select(['c.id', 'c.user_id', 'c.code_hash', 'c.credential_version', 'c.email_revision', 'c.email', 'c.expires_at',
+      'u.role', 'u.password_hash', 'u.verified_email'])
+    .where('c.id', '=', digest(token)).where('c.purpose', '=', 'password_reset')
+    .where('c.expires_at', '>', now).where('c.attempts', '<', otpMaxAttempts)
+    .where('u.enabled', '=', 1).whereRef('u.email_revision', '=', 'c.email_revision').executeTakeFirst()
+  if (row && roleAllowed(ctx.mode, row.role) && row.verified_email === row.email && digest(row.password_hash) === row.credential_version) return row
+}
+
+export async function passwordResetSeconds(ctx: AuthContext, token: string, now = new Date()): Promise<number> {
+  const row = await readPasswordReset(ctx, token, now)
+  return row ? Math.ceil((row.expires_at.getTime() - now.getTime()) / 1000) : 0
+}
+
+const resetExpired = () => otpGone('Liên kết đã hết hạn hoặc không còn hiệu lực. Vui lòng yêu cầu liên kết mới.')
+
+export interface PasswordResetInput {
+  token: string
+  code: string
+  password: string
+  confirm: string
+  ip: string
+}
+
+export async function resetPassword(ctx: AuthContext, input: PasswordResetInput, now?: Date): Promise<void> {
+  const { db } = ctx
+  const at = now ?? new Date()
+  const wait = await consume(db, { action: 'reset-verify-ip', subject: input.ip, max: 30, windowSeconds: 900 }, at)
+  if (wait) throw new AuthError('too_many_attempts', 'Bạn đã thử quá nhiều lần. Vui lòng thử lại sau.', wait)
+  const challenge = await readPasswordReset(ctx, input.token, at)
+  if (!challenge) throw resetExpired()
+  const parsed = passwordSchema.safeParse(input.password)
+  if (!parsed.success) throw new AuthError('invalid_password', parsed.error.issues[0]?.message ?? 'Mật khẩu mới không hợp lệ.')
+  if (input.password !== input.confirm) throw new AuthError('invalid_password', 'Hai lần nhập mật khẩu không khớp.')
+  const code = input.code.replace(/\s/g, '')
+  if (!otpPattern.test(code)) throw new AuthError('otp_invalid', 'Mã OTP gồm 8 chữ số.')
+  if (!otpMatches(challenge.code_hash, otpHash(ctx.encryptionKey, input.token, 'password_reset', code))) {
+    // Ghi nhận lần sai ngay cả khi yêu cầu bị từ chối, kể cả khi nhiều máy thử cùng lúc.
+    await db.updateTable('otp_challenges').set(eb => ({ attempts: eb('attempts', '+', 1) }))
+      .where('id', '=', challenge.id).where('attempts', '<', otpMaxAttempts).execute()
+    const row = await db.selectFrom('otp_challenges').select('attempts').where('id', '=', challenge.id).executeTakeFirst()
+    if (!row || row.attempts >= otpMaxAttempts) throw resetExpired()
+    throw new AuthError('otp_invalid', `Mã OTP không đúng. Còn ${otpMaxAttempts - row.attempts} lần thử.`)
+  }
+  const passwordHash = await passwordWork(async () => {
+    if (await verifyPassword(input.password, challenge.password_hash)) {
+      throw new AuthError('same_password', 'Mật khẩu mới phải khác mật khẩu hiện tại.')
+    }
+    return hashPassword(input.password)
+  })
+
+  await withTransaction(db, async tx => {
+    const user = await tx.selectFrom('users').select(['enabled', 'role', 'verified_email', 'email_revision', 'password_hash'])
+      .where('id', '=', challenge.user_id).forUpdate().executeTakeFirst()
+    if (!user?.enabled || !roleAllowed(ctx.mode, user.role) || user.password_hash !== challenge.password_hash ||
+        user.email_revision !== challenge.email_revision || user.verified_email !== challenge.email) throw resetExpired()
+
+    // Kiểm tra lại sau khi băm và chờ khóa. Chỉ giao dịch xóa được đúng mã mới được cập nhật mật khẩu.
+    const consumed = await tx.deleteFrom('otp_challenges').where('id', '=', challenge.id)
+      .where('purpose', '=', 'password_reset').where('attempts', '<', otpMaxAttempts)
+      .where('expires_at', '>', now ?? new Date()).executeTakeFirst()
+    if (!consumed.numDeletedRows) throw resetExpired()
+    await tx.updateTable('users').set({ password_hash: passwordHash }).where('id', '=', challenge.user_id).execute()
+    await tx.deleteFrom('otp_challenges').where('user_id', '=', challenge.user_id).execute()
+    await tx.deleteFrom('trusted_devices').where('user_id', '=', challenge.user_id).execute()
+    await tx.deleteFrom('sessions').where('user_id', '=', challenge.user_id).execute()
+  })
 }
 
 export async function createSession(db: Pick<Database | Tx, 'insertInto'>, user: { id: string, passwordHash: string, emailRevision: number },

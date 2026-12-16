@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer'
+import { tokenPattern } from './crypto.ts'
 
 /**
  * Gửi email mã xác thực (OTP) qua SMTP trong Cài đặt → Email / SMTP.
@@ -16,13 +17,13 @@ export interface SmtpConfig {
   password: string | null
 }
 
-export type OtpPurpose = 'login' | 'email_current' | 'email_new'
+type OtpContent = { code: string } & (
+  | { purpose: 'login' | 'email_current' | 'email_new', resetUrl?: never }
+  | { purpose: 'password_reset', resetUrl: string }
+)
 
-export interface OtpMessage {
-  to: string
-  code: string
-  purpose: OtpPurpose
-}
+export type OtpPurpose = OtpContent['purpose']
+export type OtpMessage = OtpContent & { to: string }
 
 /** Thay được trong test. */
 export interface Mailer {
@@ -83,14 +84,32 @@ const copy: Record<OtpPurpose, { subject: string, title: string, intro: string }
     title: 'Xác minh email',
     intro: 'Nhập mã dưới đây vào ô "Mã gửi tới email mới" để dùng email này nhận mã đăng nhập.',
   },
+  password_reset: {
+    subject: 'Đặt lại mật khẩu Bàn biên tập',
+    title: 'Đặt lại mật khẩu',
+    intro: 'Mở liên kết trong thư này, nhập mã OTP bên dưới rồi nhập mật khẩu mới hai lần.',
+  },
 }
 
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
 
-/** Thư tự đứng được: không ảnh, font hay liên kết bên ngoài, không theo dõi lượt mở. */
-export function renderOtpEmail(message: Pick<OtpMessage, 'code' | 'purpose'>): { subject: string, text: string, html: string } {
+/** Liên kết do CRM tạo từ PUBLIC_URL. Mã bí mật phải nằm sau dấu #. */
+function checkedResetUrl(value: string): string {
+  const url = URL.parse(value)
+  const prefix = '#token='
+  if (!url || !['https:', 'http:'].includes(url.protocol) ||
+      value !== url.origin + '/dat-lai-mat-khau' + url.hash ||
+      !url.hash.startsWith(prefix) || !tokenPattern.test(url.hash.slice(prefix.length))) {
+    throw new TypeError('Liên kết đặt lại mật khẩu không hợp lệ')
+  }
+  return value
+}
+
+/** Thư không tải tài nguyên từ xa. Chỉ thư đặt lại mật khẩu có liên kết về CRM. */
+export function renderOtpEmail(message: OtpContent): { subject: string, text: string, html: string } {
   if (!/^\d{8}$/.test(message.code) || !Object.hasOwn(copy, message.purpose)) throw new TypeError('Mã OTP hoặc loại thư không hợp lệ')
+  const resetUrl = message.purpose === 'password_reset' ? checkedResetUrl(message.resetUrl) : null
   const purpose = copy[message.purpose]
   const { subject } = purpose
   const login = message.purpose === 'login'
@@ -98,15 +117,26 @@ export function renderOtpEmail(message: Pick<OtpMessage, 'code' | 'purpose'>): {
   const intro = login
     ? 'Có yêu cầu đăng nhập vào tài khoản của bạn trên một thiết bị mới. Nhập mã dưới đây để tiếp tục.'
     : purpose.intro
-  const label = login ? 'Mã đăng nhập' : 'Mã xác thực'
+  const label = login ? 'Mã đăng nhập' : resetUrl ? 'Mã OTP đặt lại mật khẩu' : 'Mã xác thực'
   const code = `${message.code.slice(0, 4)} ${message.code.slice(4)}`
-  const warning = 'Không chia sẻ mã này với bất kỳ ai, kể cả người tự xưng là quản trị viên hay nhân viên hỗ trợ. Bàn biên tập không bao giờ hỏi mã qua điện thoại hay tin nhắn.'
+  const expires = resetUrl ? 'Liên kết và mã OTP có hiệu lực 10 phút và chỉ dùng được một lần.' : 'Mã có hiệu lực 10 phút và chỉ dùng được một lần.'
+  const warning = resetUrl
+    ? 'Không chia sẻ mã OTP hay liên kết này với bất kỳ ai, kể cả người tự xưng là quản trị viên hoặc nhân viên hỗ trợ.'
+    : 'Không chia sẻ mã này với bất kỳ ai, kể cả người tự xưng là quản trị viên hay nhân viên hỗ trợ. Bàn biên tập không bao giờ hỏi mã qua điện thoại hay tin nhắn.'
+  const unrequested = resetUrl
+    ? 'Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua thư này. Mật khẩu của bạn vẫn giữ nguyên.'
+    : 'Không phải bạn? Đổi mật khẩu ngay và báo cho quản trị viên.'
   const footer = 'Bạn nhận thư này vì địa chỉ này được dùng để nhận mã OTP. Vui lòng không trả lời thư.'
   const text = [
     senderName, title, intro, `${label}: ${message.code}`,
-    'Mã có hiệu lực 10 phút và chỉ dùng được một lần.', warning,
-    'Không phải bạn? Đổi mật khẩu ngay và báo cho quản trị viên.', footer,
+    ...(resetUrl ? [resetUrl] : []), expires, warning, unrequested, footer,
   ].join('\n\n')
+  const resetLink = resetUrl ? `
+<p style="margin:20px 0;text-align:center">
+<a href="${escapeHtml(resetUrl)}" style="display:inline-block;background:#17614e;color:#fff;padding:12px 24px;border-radius:8px;font-weight:600;text-decoration:none">Đặt lại mật khẩu</a>
+</p>
+<p style="margin:0;color:#4a544f;font-size:14px;line-height:21px">Nếu nút không mở được, hãy sao chép toàn bộ liên kết dưới đây vào trình duyệt.</p>
+<p dir="ltr" style="margin:6px 0 0;word-break:break-all;overflow-wrap:anywhere;font-size:13px;line-height:20px">${escapeHtml(resetUrl)}</p>` : ''
 
   const html = `<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(subject)}</title>
@@ -134,10 +164,11 @@ export function renderOtpEmail(message: Pick<OtpMessage, 'code' | 'purpose'>): {
 <div style="padding:20px 8px;text-align:center;background:#f2f7f4;border:1px solid #d6e6de;border-radius:14px;color:#4a544f;font-size:13px;line-height:19px">
 <div style="font-weight:500;line-height:16px;letter-spacing:.26px">${label}</div>
 <div class="code" aria-label="${message.code}" dir="ltr" style="margin:8px 0 10px;font:500 40px/44px 'DM Mono',Consolas,monospace;letter-spacing:5.6px;color:#18201c;white-space:nowrap">${code}</div>
-Hết hạn sau <strong style="color:#18201c">10 phút</strong>, chỉ dùng được một lần.
+${expires}
 </div>
+${resetLink}
 <p style="margin:22px 0 16px;padding:14px 16px;background:#fbf4e6;color:#5e420c;border-radius:12px;font-size:14px;line-height:21px">${warning}</p>
-<p style="margin:0;font-size:14px;line-height:22px;color:#4a544f">Không phải bạn? <strong style="color:#2f6b5c">Đổi mật khẩu ngay</strong> và báo cho quản trị viên.</p>
+<p style="margin:0;font-size:14px;line-height:22px;color:#4a544f">${unrequested}</p>
 </td></tr></table>
 <p style="margin:18px 4px 0;font-size:13px;line-height:20px;color:#5f6964">Thư tự động từ ${senderName}.<br>${footer}</p>
 </td></tr></table></td></tr></table>

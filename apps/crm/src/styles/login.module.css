@@ -1,18 +1,21 @@
 .login {
+  --cycle: 12s;
   --field-height: 48px;
   --field-radius: var(--radius-8);
+  --panel-gutter: clamp(32px, 5vw, 96px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(460px, 1fr);
+  grid-template-rows: 1fr auto;
   min-height: 100dvh;
   background: var(--bg-card);
 }
+.marketing, .formPanel { position: relative; isolation: isolate; }
 .marketing {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   align-items: flex-start;
-  gap: 40px;
-  padding: clamp(32px, 6vh, 72px) clamp(32px, 5vw, 96px);
+  gap: clamp(28px, 5vh, 56px);
+  padding: clamp(24px, 6vh, 72px) var(--panel-gutter);
   background: var(--ink-panel);
   color: var(--ink-panel-text);
 }
@@ -27,9 +30,11 @@
   background: var(--ink-panel-mark);
   color: var(--ink-panel);
 }
+.pitch { width: 100%; margin-top: auto; --pair-cycle: calc(var(--cycle) / 2); }
+.pitch:last-child { margin-bottom: auto; }
 .pitch p:first-child {
   max-width: 14em;
-  font: 400 clamp(40px, 4.25vw, 68px)/1.14 var(--font-serif);
+  font: 400 clamp(40px, min(4.25vw, 8vh), 68px)/1.14 var(--font-serif);
   letter-spacing: -.02em;
 }
 .pitch p + p {
@@ -38,28 +43,53 @@
   color: #c9ded6;
   font: 400 17px/28px var(--font-ui);
 }
-.preview {
+.thought { min-height: 2lh; text-wrap: balance; }
+.draft, .publish {
+  display: inline-block;
+  position: relative;
+  isolation: isolate;
+  white-space: nowrap;
+}
+/* Chừa khoảng hở quanh đuôi chữ khi nét bút đi qua. */
+@supports (paint-order: stroke fill) {
+  .draft, .publish { -webkit-text-stroke: .07em var(--ink-panel); paint-order: stroke fill; }
+}
+.draft svg, .publish svg {
+  position: absolute;
+  z-index: -1;
+  left: -1%;
+  bottom: -.1em;
+  width: 102%;
+  height: .32em;
+  fill: none;
+  stroke: #f6bd6a;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.draft svg { opacity: 0; }
+.publish svg { width: 119%; height: 1em; bottom: -.14em; }
+.proof { stroke-width: 5; }
+
+.device {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   width: min(100%, 560px);
-  padding: 0 24px;
+  margin-bottom: auto;
+  padding: 20px;
   background: var(--bg-card);
   border-radius: var(--radius-12);
   color: var(--ink);
+  font: var(--type-label-bold);
+  overflow-wrap: anywhere;
 }
-.legend, .sample {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: space-between;
-  padding: 16px 0;
-}
-.legend { padding-block: 12px; color: var(--ink-3); font: var(--type-caption-medium); }
-.sample { border-top: 1px solid var(--line); font: 600 17px/24px var(--font-serif); }
-.preview small { display: block; margin-top: 4px; font: var(--type-small); color: var(--ink-3); }
-.sample progress { display: block; height: 4px; width: 100%; margin-top: 8px; accent-color: var(--status-running-dot); }
-.device { display: flex; align-items: center; gap: 16px; padding: 20px; font: var(--type-label-bold); overflow-wrap: anywhere; }
+.device small { display: block; margin-top: 4px; font: var(--type-small); color: var(--ink-3); }
 .device .tile { background: var(--accent-soft); }
 .formPanel {
+  grid-column: 2;
+  grid-row: 1 / -1;
   display: grid;
   place-items: center;
   padding: 24px 20px;
@@ -76,7 +106,7 @@
 .textButton:hover { color: var(--accent-ink); }
 
 .password h1 { font-size: 30px; line-height: 38px; letter-spacing: -.3px; }
-.password form { display: grid; gap: 18px; margin-top: 28px; }
+.password form { display: grid; gap: 20px; margin-top: 28px; }
 .duration { margin-left: 8px; color: var(--ink-3); font-weight: 400; }
 .password form > button { margin-top: 4px; }
 .password form p, .password footer { font: 400 13px/19px var(--font-ui); text-align: center; color: var(--ink-3); }
@@ -97,7 +127,7 @@
 .digits {
   margin-top: 22px;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 44px)) 8px repeat(4, minmax(0, 44px));
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 8px repeat(4, minmax(0, 1fr));
   align-items: center;
   gap: 6px;
 }
@@ -136,16 +166,115 @@
   font: 400 13px/20px var(--font-ui);
 }
 
+.recovery .back { padding-inline: 8px; margin: 0 0 12px -8px; min-height: 44px; }
+.recovery .mail { margin: 0 0 20px; }
+.recovery .mail svg { width: 24px; height: 24px; }
+.recovery h1 + p { line-height: 24px; }
+.recovery form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; margin-top: 24px; }
+.recovery > :global(.btn-48) { margin-top: 24px; }
+.recovery footer { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); font: var(--type-small); }
+.otpHeader { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--ink-body); font: var(--type-caption-bold); }
+.recovery .digits { margin-top: 8px; }
+.countdown { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font: var(--type-caption-medium); font-variant-numeric: tabular-nums; }
+
 @media (width < 900px) {
   .login { display: flex; flex-direction: column; }
   .marketing { padding: 16px 20px; gap: 16px; align-items: center; }
-  .brand { width: min(420px, 100%); }
-  .pitch, .preview:not(.device) { display: none; }
+  .brand, .pitch { width: min(420px, 100%); }
+  .brand { gap: 8px; font-size: 16px; }
+  .brand .tile { width: 32px; height: 32px; }
+  .pitch p:first-child { max-width: none; font-size: clamp(20px, 6vw, 28px); }
+  .pitch br { display: none; }
+  .pitch p + p { margin-top: 8px; font: var(--type-secondary); text-wrap: balance; }
   .device { width: min(420px, 100%); padding: 12px; }
-  .formPanel { flex: 1; padding: clamp(32px, 10vh, 96px) 20px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .formPanel { flex: 1; padding: 20px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .formPanel:has(.password) { align-items: center; }
+  .formPanel:has(.recovery) { padding-block: 20px 32px; }
+  .password form { gap: 16px; margin-top: 24px; }
+  .password footer { margin-top: 20px; }
   .otp form:first-child button { min-height: 44px; }
   .digits { gap: 4px; }
   .digits input { height: 48px; font-size: 20px; }
   .textButton { position: relative; }
   .textButton::after { content: ''; position: absolute; inset: -12px 0; }
+}
+
+@media (width < 900px) and (height < 680px) {
+  .marketing { gap: 12px; padding-block: 12px; }
+  .formPanel { padding-block: 16px; }
+}
+@media (width >= 900px) and (height < 740px) {
+  .marketing { gap: 20px; padding-block: 24px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand, .pitch, .formPanel > div {
+    animation: arrive .48s var(--ease-out) backwards;
+  }
+  .pitch, .formPanel > div { animation-delay: .06s; }
+  .brand path { stroke-dasharray: 80; animation: draw .8s var(--ease-out); }
+  /* Hai cặp tiêu đề và câu dẫn trong một vòng cảnh hồ. Đổi cả cặp lúc chữ mờ hẳn. */
+  .thought { animation: turnPage var(--pair-cycle) ease-in-out infinite; }
+  .draft, .publish { animation: highlight var(--pair-cycle) ease-in-out infinite; }
+  .draft svg { opacity: 1; }
+  .draft path, .publish path {
+    stroke-dasharray: 100;
+    animation: underline var(--pair-cycle) ease-in-out infinite;
+  }
+  .publish, .publish path { animation-delay: calc(var(--pair-cycle) * -.5), 0s; }
+  .publish .proof { animation: approve var(--pair-cycle) ease-in-out infinite; }
+  @media (width >= 900px) {
+    .draft, .publish { animation-name: highlight, turnPage; }
+  }
+  @media (width < 900px) {
+    .headline { animation: turnPage var(--pair-cycle) ease-in-out infinite; }
+  }
+  .password :global(.field-label) label, .digits input, .formPanel :global(.bx) {
+    transition: color .16s, background-color .16s, border-color .16s, box-shadow .16s;
+  }
+  .formPanel :global(.ck) input:checked + span svg { animation: tick .22s var(--ease-out); }
+  .password :global(.field):focus-within label { color: var(--accent); }
+  .arrow { transition: transform .22s var(--ease-out); }
+  .password button:is(:hover, :focus-visible) .arrow { transform: translateX(4px); }
+  .textButton { position: relative; }
+  .textButton::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 -2px;
+    height: 1px;
+    background: currentColor;
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform .2s var(--ease-out);
+  }
+  .textButton:is(:hover, :focus-visible)::before { transform: scaleX(1); }
+}
+
+@keyframes arrive {
+  from { opacity: 0; transform: translateY(10px); }
+}
+@keyframes highlight {
+  0%, 48%, 100% { color: var(--ink-panel-text); }
+  10%, 34% { color: #ffdda6; }
+}
+@keyframes underline {
+  0%, 4% { stroke-dashoffset: 100; }
+  19%, 34% { stroke-dashoffset: 0; }
+  48%, 100% { stroke-dashoffset: -100; }
+}
+@keyframes approve {
+  0%, 72% { stroke-dashoffset: 100; opacity: 1; }
+  77%, 91% { stroke-dashoffset: 0; opacity: 1; }
+  98%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes turnPage {
+  0%, 1% { opacity: 0; transform: translateY(.24em); }
+  8%, 94% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-.2em); }
+}
+@keyframes draw {
+  from { stroke-dashoffset: 80; }
+}
+@keyframes tick {
+  from { opacity: 0; transform: scale(.6); }
 }

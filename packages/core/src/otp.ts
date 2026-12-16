@@ -1,7 +1,7 @@
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto'
 import type { OtpPurpose } from './mail.ts'
 
-/** Mã 8 chữ số gửi qua email: đăng nhập trên thiết bị mới và đổi email nhận mã. */
+/** Mã 8 chữ số gửi qua email: đăng nhập trên thiết bị mới, đổi email và đặt lại mật khẩu. */
 
 export const otpLifetimeMs = 10 * 60_000
 export const otpResendMs = 60_000
