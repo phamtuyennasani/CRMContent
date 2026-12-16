@@ -175,8 +175,14 @@ describeDb('đăng nhập và phiên', () => {
 
   it('dọn phiên và bộ đếm hết hạn', async () => {
     const start = new Date('2026-12-15T00:00:00Z')
+    await db.insertInto('realtime_events').values([
+      { topic: 'job', entity_id: 'old', created_at: start },
+      { topic: 'job', entity_id: 'recent', created_at: new Date(start.getTime() + 2 * 86_400_000) },
+    ]).execute()
     await signIn({}, 'single', start)
     const counts = await deleteExpired(db, new Date(start.getTime() + 2 * 86_400_000))
+    expect(counts.realtime_events).toBe(1)
+    expect(await db.selectFrom('realtime_events').select('entity_id').execute()).toEqual([{ entity_id: 'recent' }])
     expect(counts.sessions).toBe(1)
     expect(counts.attempt_counters).toBe(3)
   })

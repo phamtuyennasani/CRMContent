@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, test } from 'vitest'
 import type { Database } from '@crm/db'
 import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
 import { addPrice, currentPrice, deletePrices, listPrices, priceCost } from '../src/ai/pricing.ts'
-import { addModels, connectProvider } from '../src/ai/providers.ts'
+import { addModels, connectProvider, deleteModel } from '../src/ai/providers.ts'
 import { startFakeOpenAi, type FakeOpenAi } from './fake-openai.ts'
 
 const rate = '26000'
@@ -41,6 +41,25 @@ describeDb('bảng giá', () => {
   afterAll(async () => { await db?.destroy(); await fake.close() })
 
   const day = (offset: number) => new Date(Date.UTC(2026, 11, 15 + offset))
+
+  it('không kế thừa giá đã lưu của nhà cung cấp cũ kể cả với dữ liệu từng bị trùng mã', async () => {
+    const code = 'gpt-4o-mini'
+    const price = { modelCode: code, effectiveAt: day(0), mode: 'total' as const, currency: 'VND' as const, totalPrice: 5, usdToVnd: rate }
+    const old = await addPrice(db, 'company', price)
+    await deleteModel(db, code)
+    const ctx = { db, encryptionKey: Buffer.alloc(32, 5), policy: { allowPrivate: true } }
+    const replacement = await connectProvider(ctx, { name: 'B', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
+    const [fresh] = await addModels(ctx, replacement.code, 'text', [code])
+    expect(fresh).not.toBe(code)
+    expect(await currentPrice(db, fresh!, day(1))).toBeNull()
+    await db.updateTable('ai_models').set({ code }).where('code', '=', fresh!).execute()
+    expect(await currentPrice(db, code, day(1))).toBeNull()
+    const active = await addPrice(db, 'company', { ...price, totalPrice: 9 })
+    expect((await currentPrice(db, code, day(1)))?.id).toBe(active)
+    const history = await listPrices(db, 'company', { modelCode: code }, day(1))
+    expect(history.find(item => item.id === old)).toMatchObject({ state: 'old', modelName: null, providerName: 'A' })
+    expect(history.find(item => item.id === active)).toMatchObject({ state: 'current', providerName: 'B' })
+  })
 
   it('chỉ có ở chế độ company', async () => {
     await expect(addPrice(db, 'single', { modelCode: 'gpt-4o-mini', effectiveAt: day(0), mode: 'total', currency: 'VND', totalPrice: 1, usdToVnd: rate }))

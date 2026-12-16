@@ -2,11 +2,12 @@
 
 import Link from 'next/link'
 import { useId, useState, useTransition } from 'react'
-import { manageArticles, type Operation } from '@/app/(app)/bai-viet/actions'
+import { manageArticles, previewRewrite, type Operation } from '@/app/(app)/bai-viet/actions'
 import { Alert16, Check, Copy, Refresh, SendBold } from '@/components/icons'
 import { Button, ButtonLink, Checkbox, Dialog, Field, Notice, Textarea, type ButtonProps } from '@/components/ui'
 import type { ArticleRow } from '@/server/articles'
 import { useAppRouter } from '@/components/shell/navigation'
+import { credit, number } from './format'
 
 const labels = {
   cancel: 'Hủy bài', unpublish: 'Hủy đăng', rewrite: 'Viết lại', delete: 'Xóa', send: 'Gửi bài', retry: 'Gửi lại', copy: 'Sao chép HTML',
@@ -14,7 +15,7 @@ const labels = {
 const messages = {
   cancel: 'Dừng yêu cầu viết và hoàn lại hạn mức chưa dùng.',
   unpublish: 'Bài vẫn được giữ trong CRM. Lịch gửi về website sẽ bị hủy.',
-  rewrite: 'Tạo phiên bản mới và giữ nguyên bài cũ. Lần viết mới được tính riêng và không tự gửi về website.',
+  rewrite: 'Tạo phiên bản mới và giữ nguyên bài cũ. Lần viết mới bắt đầu ngay và được tính riêng.',
   delete: 'Thao tác này không thể hoàn tác. Hạn mức đã trừ không được hoàn lại. Bài trên website vẫn được giữ nguyên.',
   send: 'Gửi nội dung tới website đã kết nối. Website có thể đăng bài ngay khi nhận.',
   retry: 'Kiểm tra bài trên website để tránh đăng trùng trước khi gửi lại.',
@@ -32,26 +33,52 @@ type Props = ButtonProps & {
   own?: boolean
   detail?: boolean
   onComplete?: (completed: string[]) => void
+  onRewrite?: (id: string) => void
 }
 
-export function ArticleAction({ operation, ids, keyword, images, own, detail, label, message, onComplete, children, ...props }: Props) {
+export function ArticleAction({ operation, ids, keyword, images, own, detail, label, message, onComplete, onRewrite, children, ...props }: Props) {
   const router = useAppRouter()
   const [pending, start] = useTransition()
   const [open, setOpen] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const [done, setDone] = useState('')
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewRewrite>>>()
+  const [quoting, check] = useTransition()
+  const [auto, setAuto] = useState(false)
+  const quote = preview?.quote
   const formId = useId()
   const danger = ['delete', 'cancel', 'unpublish'].includes(operation)
   const title = label ?? labels[operation]
   const close = () => { setErrors([]); setOpen(false); setDone('') }
 
+  function loadQuote(withImages: boolean) {
+    setPreview(undefined)
+    check(async () => {
+      try { setPreview(await previewRewrite(ids[0]!, withImages)) }
+      catch { setPreview({ error: 'Chưa kiểm tra được hạn mức. Đóng và thử lại sau.' }) }
+    })
+  }
+
+  function begin() {
+    if (operation === 'copy') return run(new FormData())
+    if (operation === 'rewrite') {
+      setAuto(Boolean(onRewrite))
+      loadQuote(Boolean(images))
+    }
+    setOpen(true)
+  }
+
   function run(data: FormData) {
+    if (operation === 'rewrite' && (quoting || !quote)) return
     setErrors([])
     start(async () => {
       try {
         const result = await manageArticles(operation, ids, data)
         if (result.html) await navigator.clipboard.writeText(result.html)
-        if (result.newId) return router.push('/bai-viet/' + result.newId)
+        if (result.newId) {
+          close()
+          return onRewrite ? onRewrite(result.newId) : router.push('/bai-viet/' + result.newId)
+        }
         if (result.errors.length) {
           setErrors(result.errors)
           if (result.completed.length) setDone(`Đã thực hiện với ${result.completed.length} bài.`)
@@ -73,14 +100,15 @@ export function ArticleAction({ operation, ids, keyword, images, own, detail, la
   }
 
   return <>
-    <Button variant={danger ? 'danger' : 'secondary'} {...props} loading={pending}
-      onClick={() => operation === 'copy' ? run(new FormData()) : setOpen(true)}>
+    <Button variant={danger ? 'danger' : 'secondary'} {...props} loading={pending || (quoting && !open)}
+      onClick={begin}>
       {!open && done ? done : children ?? title}
     </Button>
     {open && <Dialog width={450} open onClose={close} title={title} dismissible={!pending}
       actions={<>
         <Button variant="secondary" disabled={pending} onClick={close}>{errors.length ? 'Đóng' : 'Quay lại'}</Button>
-        {!errors.length && <Button type="submit" form={formId} variant={danger ? 'danger' : 'primary'} loading={pending}>{title}</Button>}
+        {!errors.length && <Button type="submit" form={formId} variant={danger ? 'danger' : 'primary'} loading={pending}
+          disabled={operation === 'rewrite' && (quoting || !quote)}>{title}</Button>}
       </>}>
       <form id={formId} className="stack" onSubmit={e => { e.preventDefault(); run(new FormData(e.currentTarget)) }}>
         {done && <p role="status">{done}</p>}
@@ -88,16 +116,35 @@ export function ArticleAction({ operation, ids, keyword, images, own, detail, la
           <strong style={{ overflowWrap: 'anywhere' }}>{keyword ?? `Đã chọn ${ids.length} bài`}</strong>
           <p>{message ?? messages[operation]}</p>
           {operation === 'rewrite' && <>
-            {own && <Notice>Bài sẽ dùng API key mặc định trong <Link href="/goi-va-api-key">Gói & API key</Link>.</Notice>}
             <Field label="Hướng dẫn viết lại" hint="Để trống để dùng lại hướng dẫn cũ.">
               <Textarea name="instructions" maxLength={4000} />
             </Field>
-            {images && <Checkbox name="images" defaultChecked>Tạo ảnh mới</Checkbox>}
+            {images && <Checkbox name="images" defaultChecked disabled={quoting || pending} onChange={e => loadQuote(e.target.checked)}>Tạo ảnh mới</Checkbox>}
+            {quoting ? <p role="status">Đang kiểm tra model và hạn mức…</p>
+              : preview?.error ? <Notice tone="error">{preview.error}</Notice>
+              : quote && <>
+                <input type="hidden" name="quote" value={JSON.stringify(quote)} />
+                <p>Viết bằng {quote.textModel} · {quote.ownText ? 'key riêng' : 'key hệ thống'}.
+                  {quote.images > 0 && <> Tạo {quote.images} ảnh bằng {quote.imageModel} · {quote.ownImage ? 'key riêng' : 'key hệ thống'}.</>}</p>
+                {(own || quote.ownText || quote.ownImage) && <p>Key riêng dùng kết nối mặc định trong <Link href="/goi-va-api-key">Gói & API key</Link>.</p>}
+                <Notice>{rewriteHold(quote.billing)}</Notice>
+              </>}
+            {quote?.canAutoDeliver ? <Checkbox name="auto" checked={auto} onChange={e => setAuto(e.target.checked)}>Tự gửi về website khi viết xong</Checkbox>
+              : quote && <p>Bài sẽ được giữ trong CRM, không tự gửi về website.</p>}
           </>}
         </>}
       </form>
     </Dialog>}
   </>
+}
+
+function rewriteHold(billing: NonNullable<Awaited<ReturnType<typeof previewRewrite>>['quote']>['billing']) {
+  const held = [
+    billing.articles && '1 bài',
+    billing.creditHold != null && credit(billing.creditHold, 'up') + ' Credit',
+    billing.imageQuota > 0 && number(billing.imageQuota) + ' ảnh',
+  ].filter(Boolean)
+  return held.length ? 'Tạm giữ ' + held.join(' và ') + '.' : 'Không giữ hạn mức.'
 }
 
 export function MainAction({ row, large = false, admin }: { row: Omit<ArticleRow, 'languages' | 'cost'>, large?: boolean, admin: boolean }) {
@@ -110,12 +157,12 @@ export function MainAction({ row, large = false, admin }: { row: Omit<ArticleRow
   if (row.status === 'writing') {
     if (row.cancel_requested_at) return null
     const stop = <ArticleAction {...props} operation="cancel" label="Dừng viết"
-      message={row.key_mode === 'own' ? 'Dừng bài đang viết. Phần đã viết dở sẽ bị bỏ.'
+      message={row.key_mode === 'own' && !row.quotaStatus && !row.imageQuotaStatus ? 'Dừng bài đang viết. Phần đã viết dở sẽ bị bỏ.'
         : 'Dừng bài đang viết. Hạn mức đã giữ được hoàn lại, gói Credit chỉ trừ phần AI đã chạy.'}>Dừng viết</ArticleAction>
     // Chi tiết bài còn chỗ cho cả Hủy đăng (giữ bài, không gửi về website).
     return large && row.publish_at && !row.publication_canceled_at ? <>{stop}<ArticleAction {...props} operation="unpublish" /></> : stop
   }
-  if (row.publication_canceled_at) return null
+  if (row.publication_canceled_at || row.delivery_history_removed_at) return null
   if (row.publish_at && row.delivery === 'pending' && !row.attempts) {
     return <ArticleAction {...props} operation="unpublish" />
   }

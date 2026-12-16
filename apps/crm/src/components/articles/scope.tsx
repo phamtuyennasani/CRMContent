@@ -10,7 +10,7 @@ export function ScopeFilters({ scope, path, params }: { scope: Scope, path: stri
   const customer = scope.companyAdmin ? value(params.customer) : ''
   return (
     <>
-      {scope.companyAdmin && <div style={{ width: 181 }}>
+      {scope.companyAdmin && <div style={{ width: 200, maxWidth: '100%' }}>
         <Select aria-label="Khách hàng" value={customer}
           onChange={e => router.push(href(path, params, { customer: e.target.value, site: '', page: '' }))}>
           <option value="">Tất cả khách hàng</option>

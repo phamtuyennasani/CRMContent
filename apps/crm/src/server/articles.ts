@@ -2,7 +2,7 @@ import 'server-only'
 import { notFound } from 'next/navigation'
 import {
   availableModels, canUse, creditHoldsByImages, creditQuote, maxInlineImages, currentPrice, customerBalance, evaluateSeoFields, seoReportVersion, getDelivery, getJob,
-  jobCostVnd, listConnections, readyMaxAttempts, deliverySettings, imageCreditHold, imageHolds, maxImageRegenerations, planOf, ownProviderCode, listJobs, mediaPrefix, runtimeSettings, sanitizeArticleContent,
+  jobReportCostVnd, listConnections, readyMaxAttempts, deliverySettings, imageCreditHold, imageHolds, maxImageRegenerations, planOf, ownProviderCode, listJobs, mediaPrefix, runtimeSettings, sanitizeArticleContent,
   startOfVietnamDay, UserError, customerImageGrant, imageBalance, researchAccess, type Actor, type JobStatus, type DeliveryStatus, type Outline, type ResearchReview, type SeoReport,
 } from '@crm/core'
 import { sql, type Database } from '@crm/db'
@@ -41,6 +41,7 @@ export function siteIds(params: Params) {
 
 // Mỗi yêu cầu chỉ có một dòng, kể cả khi website nhận thêm thông báo lỗi.
 export function jobQuery({ db, actor, companyAdmin }: Context, params: Params) {
+  if (actor.role === 'customer' && !actor.customerId) notFound()
   let query = db.selectFrom('jobs as j')
     .innerJoin('sites as s', 's.id', 'j.site_id')
     .innerJoin('customers as c', 'c.id', 'j.customer_id')
@@ -54,7 +55,7 @@ export function jobQuery({ db, actor, companyAdmin }: Context, params: Params) {
 
 export const commonColumns = [
   'j.id', 'j.site_id', 'j.keyword', 'j.status', 'j.writing_stage', 'j.created_at', 'j.scheduled_at', 'j.started_at',
-  'j.completed_at', 'j.publication_canceled_at', 'j.lease_expires_at', 'j.cancel_requested_at', 's.domain', 'd.status as delivery', 'd.id_post',
+  'j.completed_at', 'j.publication_canceled_at', 'j.delivery_history_removed_at', 'j.lease_expires_at', 'j.cancel_requested_at', 's.domain', 'd.status as delivery', 'd.id_post',
 ] as const
 
 export const failedWrite = sql<boolean>`j.status = 'failed' and not exists (
@@ -86,7 +87,7 @@ function filtered(ctx: Context, params: Params) {
   if (isDay(from)) query = query.where(sql<boolean>`coalesce(j.scheduled_at, j.created_at) >= ${startOfVietnamDay(from)}`)
   if (isDay(to)) query = query.where(sql<boolean>`coalesce(j.scheduled_at, j.created_at) < ${startOfVietnamDay(shiftDay(to, 1))}`)
   if (write) query = query.where('j.status', '=', write)
-  if (send === 'none') query = query.where('d.id', 'is', null)
+  if (send === 'none') query = query.where('d.id', 'is', null).where('j.delivery_history_removed_at', 'is', null).where('j.publication_canceled_at', 'is', null)
   else if (send) query = query.where('d.status', '=', send)
   if (source === 'translation') query = query.where('j.is_translation', '=', 1)
   if (source === 'rewrite') query = query.where(eb => eb.or([eb('j.mode', '=', 'rewrite'), eb('j.retry_of_job_id', 'is not', null)]))
@@ -98,9 +99,11 @@ export const pageSize = 25
 
 function rowsQuery(query: ReturnType<typeof jobQuery>, ctx: Context) {
   return query.leftJoin('quota_reservations as r', join => join.onRef('r.job_id', '=', 'j.id').on('r.charge_key', '=', 'article'))
+    .leftJoin('quota_reservations as ir', join => join.onRef('ir.job_id', '=', 'j.id').on('ir.charge_key', '=', 'images'))
     .select([...commonColumns, 'j.group_id', 'j.mode', 'j.locale', 'j.is_translation', 'j.translation_of_job_id',
       'j.retry_of_job_id', 'j.error_message', 'j.model_code', 'j.key_mode', 'j.auto_deliver', 'j.publish_at', 'j.generate_images',
       'd.error_message as deliveryError', 'd.attempt_count as attempts', 'd.http_status', 'r.amount', 'r.quota_mode', 'r.status as quotaStatus',
+      'j.image_provider_code', 'ir.amount as imageAmount', 'ir.status as imageQuotaStatus',
       webhook.as('webhook'), pendingCredit.as('unsettled'),
       ctx.companyAdmin ? 'c.name as customer' : sql<null>`null`.as('customer'),
     ]).orderBy('j.created_at', 'desc').orderBy('j.id', 'desc')
@@ -121,7 +124,7 @@ export async function readArticles(ctx: Context, params: Params, now: Date) {
   const base = filtered(ctx, params)
   const flags = {
     running: running(now), failed: failedWrite, delivery: failedDelivery,
-    scheduled: sql<boolean>`j.status = 'scheduled'`, errors: sql<boolean>`(${failedWrite}) or (${failedDelivery})`,
+    scheduled: sql<boolean>`j.status = 'scheduled'`, errors: sql<boolean>`((${failedWrite}) or (${failedDelivery}))`,
     overdue: sql<boolean>`j.status = 'scheduled' and j.scheduled_at < ${now}`,
     recovery: recovery(now), credit: pendingCredit, cost: missingCost,
   }
@@ -150,7 +153,7 @@ export async function readArticles(ctx: Context, params: Params, now: Date) {
     : first?.items.length ? await rowsQuery(query.where('j.id', 'in', first.items.map(j => j.id)), ctx).execute()
     : await rowsQuery(query, ctx).limit(pageSize).offset(offset).execute()
   const [amounts, versions] = await Promise.all([
-    ctx.companyAdmin ? costs(ctx.db, rows.filter(r => r.key_mode === 'service').map(r => r.id)) : new Map<string, number>(),
+    ctx.companyAdmin ? costs(ctx.db, rows.map(r => r.id)) : new Map<string, number>(),
     rows.length ? jobQuery(ctx, {}).select(['j.group_id', 'j.locale']).distinct()
       .where('j.group_id', 'in', [...new Set(rows.map(r => r.group_id))]).execute() : [],
   ])
@@ -175,12 +178,12 @@ export async function readArticle(ctx: Context, id: string) {
     db.selectFrom('job_progress').select(['outline', 'research_review']).where('job_id', '=', job.id).executeTakeFirst(),
     db.selectFrom('articles').select(['seo_report', 'internal_link_report']).where('job_id', '=', job.id).executeTakeFirst(),
     Promise.all(job.deliveries.map(d => getDelivery(db, actor, d.id))),
-    db.selectFrom('ai_calls').select(['stage', 'status', 'model_code', 'requested_at', 'finished_at', 'input_tokens', 'output_tokens', 'error_message',
-      ctx.companyAdmin && job.keyMode === 'service' ? 'cost_source' : sql<null>`null`.as('cost_source'),
-      ctx.companyAdmin && job.keyMode === 'service' ? sql<string>`json_unquote(json_extract(pricing_snapshot, '$.vndExact'))`.as('amount') : sql<null>`null`.as('amount'),
+    db.selectFrom('ai_calls').select(['stage', 'status', 'model_code', 'requested_at', 'finished_at', 'input_tokens', 'output_tokens', 'error_message', 'key_mode',
+      ctx.companyAdmin ? 'cost_source' : sql<null>`null`.as('cost_source'),
+      ctx.companyAdmin ? sql<string>`json_unquote(json_extract(pricing_snapshot, '$.vndExact'))`.as('amount') : sql<null>`null`.as('amount'),
     ]).where('job_id', '=', job.id).orderBy('requested_at').execute(),
     row.is_translation ? db.selectFrom('job_inputs').select('translation_source').where('job_id', '=', job.id).executeTakeFirst() : null,
-    ctx.companyAdmin && job.keyMode === 'service' ? jobCostVnd(db, job.id) : null,
+    ctx.companyAdmin ? jobReportCostVnd(db, job.id) : null,
   ])
   const [request, site, acknowledged, sending, holds] = await Promise.all([
     db.selectFrom('jobs').select(['client_request_id', 'image_model_code', 'image_provider_code', 'image_cover', 'inline_images', 'customer_id'])
@@ -195,7 +198,7 @@ export async function readArticle(ctx: Context, id: string) {
   if (job.generateImages && request.image_model_code && request.image_provider_code !== ownProviderCode) {
     const customer = await db.selectFrom('customers').select(['key_mode', 'quota_mode', 'daily_limit', 'monthly_limit', 'credit_value_vnd', 'max_length', 'starts_at', 'ends_at'])
       .where('id', '=', request.customer_id).executeTakeFirst()
-    const plan = customer ? planOf(customer, []) : null
+    const plan = customer ? planOf(customer, [], actor.mode) : null
     if (plan?.kind === 'credits') imageQuote = await imageCreditHold(db, { creditValueVnd: plan.creditValueVnd, imageModel: request.image_model_code })
       .then(hold => hold.amount, () => null)
   }

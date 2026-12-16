@@ -96,7 +96,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
         const error = code === job.locale ? job.status === 'failed' : v.status === 'failed'
         return <Link key={code} href={code === job.locale ? path : '/bai-viet/' + v.id}
           data-error={error} aria-current={code === job.locale ? 'page' : undefined}>
-          {error && '! '}{language(code)}{error && ' · Lỗi viết'}
+          {language(code)}{error && ' · Lỗi viết'}
         </Link>
       })}
       <details>
@@ -113,10 +113,10 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
     return <>
       <div className={styles.bar}>
         <Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: job.keyword }]} actions={
-          <span className="live-label"><span className="pulse-dot" />Cập nhật trực tiếp</span>
+          live && <span className="live-label"><span className="pulse-dot" />Cập nhật trực tiếp</span>
         } />
       </div>
-      <WritingView initial={progress} send={[sendTone, sendLabel]} source={`${source(row)} · ${stamp(job.scheduledAt ?? job.createdAt)}`}
+      <WritingView initial={progress} source={`${source(row)} · ${stamp(job.scheduledAt ?? job.createdAt)}`}
         languages={languages} canDelete={!blocked && job.status === 'canceled'} canRewrite={!ctx.companyAdmin || job.keyMode === 'service'} />
     </>
   }
@@ -124,7 +124,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
   return <>
     <div className={styles.bar}>
       <Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: job.keyword }]} actions={
-        (live || ctx.companyAdmin) && <span className="live-label"><span className="pulse-dot" />Trực tiếp</span>
+        live && <span className="live-label"><span className="pulse-dot" />Trực tiếp</span>
       } />
     </div>
     <LiveUpdates active={live} />
@@ -132,7 +132,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
       <div>
         <div className={styles.badges}>
           <StatusBadge status={writeTone}>{writeLabel}</StatusBadge><StatusBadge status={sendTone}>{sendLabel}</StatusBadge>
-          <Badge>{row.domain}</Badge><Badge>{source(row)} · {stamp(job.scheduledAt ?? job.createdAt)}</Badge>
+          <span className={styles.context}>{row.domain} · {source(row)} · {stamp(job.scheduledAt ?? job.createdAt)}</span>
           {job.missingImages > 0 && <Link href={path + '?tab=edit'}><Badge status="attention">Thiếu {job.missingImages} ảnh</Badge></Link>}
         </div>
         <h1>{article?.Title || job.keyword}</h1>
@@ -171,7 +171,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
     </div>}
     {tab === 'edit' && <Editorial data={data} admin={ctx.companyAdmin} />}
     {tab === 'delivery' && <DeliveryLog data={data} selected={value(query.d)} admin={ctx.companyAdmin} />}
-    {tab === 'tech' && <Technical data={data} pricing={ctx.companyAdmin && job.keyMode === 'service'} errorsOnly={value(query.calls) === 'error'}
+    {tab === 'tech' && <Technical data={data} pricing={ctx.companyAdmin && (job.keyMode === 'service' || data.calls.some(c => c.key_mode === 'service'))} errorsOnly={value(query.calls) === 'error'}
       companyAdmin={ctx.companyAdmin} />}
     <div className={styles.secondary}>
       {article && <>

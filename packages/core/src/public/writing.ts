@@ -7,7 +7,7 @@ import { normalizeBaseUrl } from '../ai/openai.ts'
 import { availableModels } from '../ai/providers.ts'
 import { planActive, planOf, type Plan } from '../customers/plan.ts'
 import { creditQuote, customerBalance, customerImageGrant, maxInlineImages } from '../customers/quota.ts'
-import { createJob, type CreateOptions, type CreatedJob, type JobLink } from '../jobs/create.ts'
+import { createJob, replayJob, type CreateOptions, type CreatedJob, type JobLink } from '../jobs/create.ts'
 import { composeArticle, imageInArticle } from '../jobs/manage.ts'
 import { contentIdSchema } from '../sites/catalog.ts'
 import { languageConfigSchema, localeSchema, translationSourceSchema, validateWritingLanguage, type LanguageConfig } from '../writing/languages.ts'
@@ -69,12 +69,11 @@ export interface PublicContext {
   mode: CrmMode
 }
 
-async function planFor(db: Database | Tx, customerId: string): Promise<{ plan: Plan, allowImages: boolean, hasLogin: boolean }> {
+async function planFor(db: Database | Tx, customerId: string, mode: CrmMode): Promise<Plan> {
   const customer = await db.selectFrom('customers').selectAll().where('id', '=', customerId).executeTakeFirst()
   if (!customer) throw apiNotFound()
   const models = await db.selectFrom('customer_models').select('model_code').where('customer_id', '=', customerId).execute()
-  const login = await db.selectFrom('users').select('enabled').where('customer_id', '=', customerId).executeTakeFirst()
-  return { plan: planOf(customer, models.map(row => row.model_code)), allowImages: customer.allow_images === 1, hasLogin: Boolean(login) }
+  return planOf(customer, models.map(row => row.model_code), mode)
 }
 
 /** "own" khi gói chỉ dùng key riêng; các gói khác dùng hạn mức của CRM (bản cũ gọi là "service"). */
@@ -137,7 +136,14 @@ export async function createSiteJob(ctx: PublicContext, writing: Writing, option
   try { validateWritingLanguage(writing, Boolean(options.link?.sourceJobId)) }
   catch (error) { throw new ApiError(400, 'invalid_language_config', (error as Error).message) }
   if (writing.translation_of_job_id && !writing.translation_source) throw new ApiError(400, 'invalid_translation_parent', 'Chỉ bản dịch mới được chỉ định lần viết gốc.')
-  const { plan } = await planFor(ctx.db, options.site.customerId)
+  const { api_key: _key, keyAI: _keyAI, ...fingerprint } = writing
+  const requestHash = createHmac('sha256', ctx.encryptionKey).update(JSON.stringify({
+    writing: fingerprint, key: writing.api_key ?? writing.keyAI ?? null, mode: options.mode, scheduledAt: options.scheduledAt?.toISOString() ?? null,
+    link: options.link ?? null, widgetKey: options.widgetConnection?.id ?? null, imageKey: options.ownImage?.id ?? null, serviceImages: options.serviceImages ?? null,
+  })).digest('hex')
+  const existing = await replayJob(ctx.db, options.site.id, options.site.customerId, options.clientRequestId, requestHash, options.widgetOrigin)
+  if (existing) return existing
+  const plan = await planFor(ctx.db, options.site.customerId, ctx.mode)
   const customerMode = keyModeOf(plan)
   if (customerMode === 'own' && writing.key_mode === 'service') {
     throw new ApiError(403, 'service_not_allowed', 'Khách hàng chưa được cấp quyền dùng số lượng bài viết của CRM.')
@@ -152,11 +158,6 @@ export async function createSiteJob(ctx: PublicContext, writing: Writing, option
   const ownConnection = keyMode === 'own'
     ? { sealed: options.widgetConnection?.sealed ?? sealOwnConnection(writing, ctx.encryptionKey), model: writing.model }
     : undefined
-  const { api_key: _key, keyAI: _keyAI, ...fingerprint } = writing
-  const requestHash = createHmac('sha256', ctx.encryptionKey).update(JSON.stringify({
-    writing: fingerprint, key: writing.api_key ?? writing.keyAI ?? null, mode: options.mode, scheduledAt: options.scheduledAt?.toISOString() ?? null,
-    link: options.link ?? null, widgetKey: options.widgetConnection?.id ?? null, imageKey: options.ownImage?.id ?? null, serviceImages: options.serviceImages ?? null,
-  })).digest('hex')
   const expected = writing.expected_quota
   const createOptions: CreateOptions = {
     requestHash, publishAt: false, useResearch: writing.use_research, guard: options.guard,
@@ -265,7 +266,7 @@ export async function jobResult(ctx: PublicContext, row: JobView, options: { ima
 const legacyProvider = (code: string) => /^[0-9a-f-]{36}$/.test(code) ? `openai-compatible-${code}` : code
 
 export async function modelsFor(db: Database, mode: CrmMode, customerId: string) {
-  const { plan } = await planFor(db, customerId)
+  const plan = await planFor(db, customerId, mode)
   const grant = await customerImageGrant(db, mode, customerId)
   const providers = new Map((await db.selectFrom('ai_providers').select(['code', 'display_name']).execute()).map(row => [row.code, row.display_name]))
   const images = grant.kind !== 'none' ? await availableModels(db, 'image') : []
@@ -295,8 +296,8 @@ export async function modelsFor(db: Database, mode: CrmMode, customerId: string)
 }
 
 /** Số dư hiển thị trong widget. Bản cũ chỉ trả cho gói Credit, hoặc cho khách có tài khoản đăng nhập. */
-export async function widgetQuota(db: Database, customerId: string, personal: boolean) {
-  const balance = await customerBalance(db, customerId)
+export async function widgetQuota(db: Database, customerId: string, personal: boolean, mode: CrmMode = 'company') {
+  const balance = await customerBalance(db, customerId, new Date(), mode)
   const plan = balance.plan
   if (plan.kind === 'own' || (!personal && plan.kind !== 'credits')) return {}
   return {
@@ -310,8 +311,8 @@ export async function widgetQuota(db: Database, customerId: string, personal: bo
 }
 
 /** GET /v1/usage. Gói Không giới hạn trả như gói theo số bài nhưng không có số dư. */
-export async function usageFor(db: Database, customerId: string, at: Date, models: string[]) {
-  const balance = await customerBalance(db, customerId, at)
+export async function usageFor(db: Database, customerId: string, at: Date, models: string[], mode: CrmMode = 'company') {
+  const balance = await customerBalance(db, customerId, at, mode)
   const plan = balance.plan
   const terms = plan.kind === 'own' ? null : plan
   const period = (value: typeof balance.day) => value ? { limit: value.limit, used: value.used, reserved: value.reserved, remaining: value.remaining, resets_at: value.resetsAt } : null

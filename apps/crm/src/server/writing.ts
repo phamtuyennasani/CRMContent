@@ -2,6 +2,7 @@ import 'server-only'
 import { composeArticle, evaluateSeoFields, researchProviderNames, type Outline, type ResearchReview } from '@crm/core'
 import { sql } from '@crm/db'
 import type { Context } from './articles'
+import { deliveryDescription } from '@/components/articles/format'
 import { readProgress, type Progress, type ProgressStep } from './progress'
 
 /** Một mục trong "Nhật ký" của trang bài đang viết. */
@@ -95,7 +96,8 @@ export async function readWritingLive(ctx: Context, id: string): Promise<Writing
 
   const imageText = !progress.images.total ? 'Không tạo ảnh'
     : [progress.images.cover && '1 ảnh đại diện', progress.images.inline && `${progress.images.inline} ảnh trong bài`].filter(Boolean).join(' + ')
-  const after = job.publish_at ? 'Gửi lúc ' + stampOf(job.publish_at) : job.auto_deliver ? 'Tự gửi về website' : 'Giữ trong CRM'
+  const after = progress.status === 'ready' || progress.publicationCanceled ? deliveryDescription(progress)
+    : job.publish_at ? 'Gửi lúc ' + stampOf(job.publish_at) : job.auto_deliver ? 'Tự gửi về website' : 'Giữ trong CRM'
 
   return {
     ...progress, stoppedStep,

@@ -23,8 +23,9 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "kysely-codegen": "^0.20.0",
+    "mysql2": "^3.26.7",
+    "playwright-core": "^1.66.0",
     "typescript": "~6.0.3",
-    "vitest": "^5.1.2",
-    "mysql2": "^3.26.7"
+    "vitest": "^5.1.2"
   }
 }

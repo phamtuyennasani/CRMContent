@@ -17,12 +17,20 @@ async function Costs({ id, path, page }: { id: string, path: string, page: numbe
   const calls = await customerCosts(id, page)
   const labels = { draft: 'Viết bài', image: 'Tạo ảnh', keyword: 'Từ khóa', outline: 'Dàn ý', seo_repair: 'Sửa SEO' }
   return <>
-    {calls.length ? <Table className={common.table}>
-      <thead><tr><th>Bài</th><th>Thời gian</th><th>Giai đoạn</th><th>Model</th><th className="num">Chi phí (USD)</th></tr></thead>
-      <tbody>{calls.slice(0, pageSize).map(call => <tr key={call.id}>
-        <td><strong>{call.keyword ?? '—'}</strong></td><td>{dateTime(call.requested_at)}</td>
-        <td>{labels[call.stage]}</td><td>{call.model_code}</td>
-        <td className="num">{call.key_mode === 'own' ? 'Key riêng' : call.cost_usd == null ? 'Chưa có dữ liệu'
+    {calls.length ? <Table role="table" aria-label="Chi phí AI" className={common.table}>
+      <thead role="rowgroup"><tr role="row">
+        <th scope="col" role="columnheader">Bài</th>
+        <th scope="col" role="columnheader">Thời gian</th>
+        <th scope="col" role="columnheader">Giai đoạn</th>
+        <th scope="col" role="columnheader">Model</th>
+        <th scope="col" role="columnheader" className="num">Chi phí (USD)</th>
+      </tr></thead>
+      <tbody role="rowgroup">{calls.slice(0, pageSize).map(call => <tr role="row" key={call.id}>
+        <td role="cell" className={common.lead}><strong>{call.keyword ?? '—'}</strong></td>
+        <td role="cell"><span className={common.mobile} aria-hidden>Thời gian</span>{dateTime(call.requested_at)}</td>
+        <td role="cell"><span className={common.mobile} aria-hidden>Giai đoạn</span>{labels[call.stage]}</td>
+        <td role="cell"><span className={common.mobile} aria-hidden>Model</span>{call.model_code}</td>
+        <td role="cell" className="num"><span className={common.mobile} aria-hidden>Chi phí (USD)</span>{call.key_mode === 'own' ? 'Key riêng' : call.cost_usd == null ? 'Chưa có dữ liệu'
           : `${call.cost_source === 'estimated' ? 'Ước tính ' : ''}${usd(call.cost_usd)}`}</td>
       </tr>)}</tbody>
     </Table> : <EmptyState title="Chưa có lần gọi AI nào" />}

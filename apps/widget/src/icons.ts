@@ -1,20 +1,23 @@
-// Biểu tượng xuất từ Figma, đóng gói cùng widget để không tải tài nguyên ngoài.
+// Biểu tượng vẽ trong widget, cùng nét và màu chữ. Không tải thêm phông hay SVG từ website.
+const line = (path: string) =>
+  `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`
+
+const check = line('M3 9.5 7 13l8-8')
+const arrow = line('M2.5 9h13m-5-5 5 5-5 5')
+const chevron = line('m4.5 7 4.5 4.5L13.5 7')
+const minimize = line('M3 13h12')
+const alert = line('M9 2a7 7 0 1 1 0 14A7 7 0 0 1 9 2ZM9 5.5V10m0 2.5v.1')
+
 export const icons = {
-  launch: '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 17 17" fill="none"><g><path d="M8.5 2.125L9.84583 5.7375L13.4583 7.08333L9.84583 8.42917L8.5 12.0417L7.15417 8.42917L3.54167 7.08333L7.15417 5.7375L8.5 2.125Z" stroke-width="1.34583" stroke-linecap="round" stroke-linejoin="round" stroke="white"/></g></svg>',
-  spark: '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 21 21" fill="none"><g><path d="M10.5 2.625L12.1625 7.0875L16.625 8.75L12.1625 10.4125L10.5 14.875L8.8375 10.4125L4.375 8.75L8.8375 7.0875L10.5 2.625ZM16.625 13.125L17.325 15.05L19.25 15.75L17.325 16.45L16.625 18.375L15.925 16.45L14 15.75L15.925 15.05L16.625 13.125Z" stroke-width="1.6625" stroke-linecap="round" stroke-linejoin="round" stroke="#2F6B5C"/></g></svg>',
-  close: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none"><g><path d="M13.5 4.5L4.5 13.5M4.5 4.5L13.5 13.5" stroke-width="1.5" stroke-linecap="round" stroke="#4A544F"/></g></svg>',
-  arrow: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none"><g><path d="M3 9H14.25M9.75 13.5L14.25 9L9.75 4.5" stroke-width="1.5" stroke-linecap="round" stroke="#9AA29D"/></g></svg>',
-  search: '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 17 17" fill="none"><g><path d="M14.875 14.875L11.8292 11.8292M7.79167 13.4583C9.29456 13.4583 10.7359 12.8613 11.7986 11.7986C12.8613 10.7359 13.4583 9.29456 13.4583 7.79167C13.4583 6.28877 12.8613 4.84743 11.7986 3.78473C10.7359 2.72202 9.29456 2.125 7.79167 2.125C6.28877 2.125 4.84743 2.72202 3.78473 3.78473C2.72202 4.84743 2.125 6.28877 2.125 7.79167C2.125 9.29456 2.72202 10.7359 3.78473 11.7986C4.84743 12.8613 6.28877 13.4583 7.79167 13.4583Z" stroke-width="1.41667" stroke-linecap="round" stroke="#5F6964"/></g></svg>',
-  more: '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 17 17" fill="none"><g><path d="M4.25 6.375L8.5 10.625L12.75 6.375" stroke-width="1.41667" stroke-linecap="round" stroke="#5F6964"/></g></svg>',
-  chevron: '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none"><g><path d="M3 4.5L6 7.5L9 4.5" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke="#18201C"/></g></svg>',
-  check: '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 13 13" fill="none"><g><path d="M10.8333 3.25L4.875 9.20833L2.16667 6.5" stroke-width="1.73333" stroke-linecap="round" stroke-linejoin="round" stroke="white"/></g></svg>',
-  next: '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 17 17" fill="none"><g><path d="M3.54167 8.5H13.4583M9.20833 12.75L13.4583 8.5L9.20833 4.25" stroke-width="1.41667" stroke-linecap="round" stroke="currentColor"/></g></svg>',
-  minimize: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none"><g><path d="M3.75 13.5H14.25" stroke-width="1.5" stroke-linecap="round" stroke="#4A544F"/></g></svg>',
-  shrink: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none"><g><path d="M3.33333 12H12.6667" stroke-width="1.33333" stroke-linecap="round" stroke="#18201C"/></g></svg>',
-  image: '<svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28" fill="none"><g><path d="M4.66667 18.6667L10.5 12.8333L15.1667 17.5L18.6667 14L23.3333 18.6667M17.5 10.5H17.5117M4.66667 4.66667H23.3333V23.3333H4.66667V4.66667Z" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" stroke="#5E5446"/></g></svg>',
-  alert: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none"><g><path d="M9 6V9.75M9 12H9.0075M9 15.75C9.88642 15.75 10.7642 15.5754 11.5831 15.2362C12.4021 14.897 13.1462 14.3998 13.773 13.773C14.3998 13.1462 14.897 12.4021 15.2362 11.5831C15.5754 10.7642 15.75 9.88642 15.75 9C15.75 8.11358 15.5754 7.23583 15.2362 6.41689C14.897 5.59794 14.3998 4.85382 13.773 4.22703C13.1462 3.60023 12.4021 3.10303 11.5831 2.76381C10.7642 2.42459 9.88642 2.25 9 2.25C7.20979 2.25 5.4929 2.96116 4.22703 4.22703C2.96116 5.4929 2.25 7.20979 2.25 9C2.25 10.7902 2.96116 12.5071 4.22703 13.773C5.4929 15.0388 7.20979 15.75 9 15.75Z" stroke-width="1.5" stroke-linecap="round" stroke="#A9372B"/></g></svg>',
-  spinner: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none"><g opacity="0.91"><path d="M15.75 9C15.7426 10.4246 15.2847 11.8103 14.4418 12.9588C13.5989 14.1073 12.4143 14.9596 11.0575 15.3939C9.70068 15.8281 8.24128 15.8219 6.8882 15.3762C5.53512 14.9304 4.35776 14.0681 3.52465 12.9125C2.69154 11.7569 2.24541 10.3673 2.25013 8.94271C2.25484 7.51812 2.71016 6.13155 3.5509 4.98149C4.39164 3.83142 5.57468 2.97685 6.93068 2.5401C8.28668 2.10334 9.74609 2.10681 11.1 2.55" stroke-width="1.5" stroke-linecap="round" stroke="#8A5A0B"/></g></svg>',
-  error: '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 21 21" fill="none"><g><path d="M10.5 7V11.375M10.5 14H10.5088M10.5 18.375C11.5342 18.375 12.5582 18.1713 13.5136 17.7756C14.4691 17.3798 15.3372 16.7997 16.0685 16.0685C16.7997 15.3372 17.3798 14.4691 17.7756 13.5136C18.1713 12.5582 18.375 11.5342 18.375 10.5C18.375 9.46584 18.1713 8.44181 17.7756 7.48637C17.3798 6.53093 16.7997 5.6628 16.0685 4.93153C15.3372 4.20027 14.4691 3.6202 13.5136 3.22445C12.5582 2.82869 11.5342 2.625 10.5 2.625C8.41142 2.625 6.40838 3.45469 4.93153 4.93153C3.45469 6.40838 2.625 8.41142 2.625 10.5C2.625 12.5886 3.45469 14.5916 4.93153 16.0685C6.40838 17.5453 8.41142 18.375 10.5 18.375Z" stroke-width="1.6625" stroke-linecap="round" stroke-linejoin="round" stroke="#A9372B"/></g></svg>',
-  warning: '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none"><g><path d="M10 7.5V10.8333M10 14.1667H10.0083M8.58333 3.25L1.5 15C1.3548 15.2514 1.27779 15.5364 1.2766 15.8267C1.27541 16.117 1.35008 16.4026 1.49322 16.6552C1.63635 16.9078 1.84299 17.1186 2.09266 17.2668C2.34233 17.415 2.62638 17.4954 2.91667 17.5H17.0833C17.3736 17.4954 17.6577 17.415 17.9073 17.2668C18.157 17.1186 18.3636 16.9078 18.5068 16.6552C18.6499 16.4026 18.7246 16.117 18.7234 15.8267C18.7222 15.5364 18.6452 15.2514 18.5 15L11.4167 3.25C11.2672 3.00882 11.0586 2.80979 10.8107 2.67177C10.5628 2.53375 10.2837 2.4613 10 2.4613C9.71625 2.4613 9.43721 2.53375 9.18929 2.67177C8.94138 2.80979 8.7328 3.00882 8.58333 3.25Z" stroke-width="1.66667" stroke-linecap="round" stroke-linejoin="round" stroke="#9C4510"/></g></svg>',
-  success: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none"><g><path d="M15 4.5L6.75 12.75L3 9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke="#22693F"/></g></svg>',
+  launch: line('m2 15.5 1-4 9-9a1.5 1.5 0 0 1 2 0l1.5 1.5a1.5 1.5 0 0 1 0 2l-9 9-4.5.5Zm8.5-11.5L14 7.5M10 15.5h6'),
+  page: line('M3 2.5h12v13H3zM6 6h6M6 9h6M6 12h3'),
+  close: line('M4 4l10 10M4 14 14 4'),
+  search: line('M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2Zm4.5 10.5L16 16'),
+  download: line('M9 2v9m-3.5-3.5L9 11l3.5-3.5M2.5 12v3.5h13V12'),
+  image: line('M2 3h14v12H2zM2 12l4.5-4.5 5 5 2.5-2.5 2 2M12 6.5h.1'),
+  globe: line('M9 2a7 7 0 1 1 0 14A7 7 0 0 1 9 2Zm0 0c-4 3-4 11 0 14 4-3 4-11 0-14ZM2 9h14'),
+  spinner: line('M16 9a7 7 0 1 1-5-6.7'),
+  warning: line('M8 2.5a1.15 1.15 0 0 1 2 0l6.3 11a1.15 1.15 0 0 1-1 1.75H2.7a1.15 1.15 0 0 1-1-1.75ZM9 6.5v3m0 2.5v.1'),
+  arrow, next: arrow, chevron, more: chevron, minimize, shrink: minimize,
+  check, success: check, alert, error: alert,
 }

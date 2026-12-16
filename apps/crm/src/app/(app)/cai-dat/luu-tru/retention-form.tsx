@@ -35,7 +35,7 @@ function Impact({ articles, deliveries }: { articles: number, deliveries: number
     <StatTile label="Nếu lưu thay đổi"
       value={counts ? <span className={styles.danger}>{counts}</span>
         : impact ? 'Không có dữ liệu cần xóa' : impact === null ? 'Chưa tính được' : 'Đang tính…'}
-      description={counts ? 'sẽ bị xóa ở lần dọn tới' : undefined} />
+      description={counts ? 'đang đủ điều kiện xóa, gồm lịch sử giao xóa theo bài' : undefined} />
   )
 }
 
@@ -93,10 +93,10 @@ export function RetentionForm({ view, schedule }: { view: RuntimeView, schedule:
         setCustom(false)
       }}>
       <Card title="Thời gian lưu"
-        description="Dữ liệu cũ hơn số ngày này được dọn tự động. Nhập 0 nếu không muốn tự xóa.">
+        description="Nhập 0 để tắt dọn theo thời hạn tương ứng. Khi xóa bài, CRM luôn xóa lịch sử giao của bài đó.">
         <div className={styles.three}>
-          {days('articleRetentionDays', 'bài viết', 'Gồm nội dung, ảnh và dàn ý trong CRM.')}
-          {days('deliveryRetentionDays', 'lịch sử giao')}
+          {days('articleRetentionDays', 'bài viết', 'Xóa nội dung, liên kết ảnh, dàn ý và lịch sử giao của bài. Tệp ảnh trên đĩa vẫn được giữ.')}
+          {days('deliveryRetentionDays', 'lịch sử giao', 'Áp dụng cho bài còn lưu. Xóa lịch sử không cho phép gửi trùng bài.')}
           {custom ? (
             <IntegerField name="cleanupIntervalMinutes" view={view} value={interval} label="Chu kỳ dọn" unit="phút"
               hint="Giờ Việt Nam."

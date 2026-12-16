@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { sql, withTransaction, type Database, type Tx } from '@crm/db'
+import { jobDeletionBlock } from '../jobs/deletion.ts'
 import { parseRuntime, retentionLock, runtimeSettings, type Retention } from './runtime.ts'
 
 /**
  * Dọn dữ liệu theo Cài đặt → Lưu trữ dữ liệu. Xóa bài đã kết thúc quá số ngày lưu, và lịch sử giao
  * (lượt giao đã xong cùng các lần gửi) quá số ngày lưu. Hạn mức, Credit và chi phí AI không bị ảnh hưởng.
  *
- * Không xóa bài còn bản dịch, bài đang được viết lại, bài còn lệnh gửi chưa xong, hay bài có Credit chờ đối soát.
+ * Bỏ qua bài có bản dịch, đang được viết lại, còn ảnh hoặc lượt giao chưa xong hay còn khoản đang giữ.
  * Mỗi lần xóa kiểm tra lại thời gian lưu trong cùng transaction: người dùng vừa tắt hoặc kéo dài thì dừng ngay.
  */
 
@@ -73,24 +74,22 @@ export async function deleteOldData(db: Database, policy: Pick<Retention, 'artic
             .where('status', 'in', ['ready', 'failed', 'canceled']).where('completed_at', '<', cutoff).forUpdate().executeTakeFirst()
           if (!job) return 'skipped' as const
           if (!await samePolicy(tx, policy)) return 'stop' as const
-          const [translation, rewriting, sending, pendingCredit] = await Promise.all([
-            tx.selectFrom('jobs').select('id').where('translation_of_job_id', '=', id).executeTakeFirst(),
-            tx.selectFrom('jobs').select('id').where('source_job_id', '=', id).where('status', 'in', ['scheduled', 'queued', 'writing']).executeTakeFirst(),
-            tx.selectFrom('deliveries').select('id').where('job_id', '=', id).where('status', 'in', ['pending', 'sending']).executeTakeFirst(),
-            tx.selectFrom('quota_reservations').select('id').where('job_id', '=', id).where('pending_reason', 'is not', null).executeTakeFirst(),
-          ])
-          if (translation || rewriting || sending || pendingCredit) {
+          if (await jobDeletionBlock(tx, id)) {
             await tx.updateTable('jobs').set({ retention_checked_at: now }).where('id', '=', id).execute()
             return 'skipped' as const
           }
+          const cascaded = await tx.selectFrom('deliveries').select('id').where('job_id', '=', id).forUpdate().execute()
           await tx.deleteFrom('jobs').where('id', '=', id).execute()
           const left = await tx.selectFrom('jobs').select('id').where('group_id', '=', job.group_id).executeTakeFirst()
           if (!left) await tx.deleteFrom('article_groups').where('id', '=', job.group_id).execute()
           await tx.insertInto('realtime_events').values({ customer_id: job.customer_id, topic: 'job', entity_id: id }).execute()
-          return 'deleted' as const
+          return { deliveries: cascaded.length }
         })
         if (outcome === 'stop') return result
-        if (outcome === 'deleted') result.articles += 1
+        if (outcome !== 'skipped') {
+          result.articles += 1
+          result.deliveries += outcome.deliveries
+        }
         if (examined >= maxPerRun) break outer
       }
       if (candidates.length < batch) break
@@ -107,10 +106,13 @@ export async function deleteOldData(db: Database, policy: Pick<Retention, 'artic
       for (const { id } of candidates) {
         examined += 1
         const outcome = await withTransaction(db, async tx => {
-          const delivery = await tx.selectFrom('deliveries as d').innerJoin('jobs as j', 'j.id', 'd.job_id').select(['d.id', 'j.customer_id'])
+          const delivery = await tx.selectFrom('deliveries as d').innerJoin('jobs as j', 'j.id', 'd.job_id').select(['d.id', 'd.event', 'd.job_id', 'j.customer_id'])
             .where('d.id', '=', id).where('d.status', 'in', ['delivered', 'failed']).where('d.updated_at', '<', cutoff).forUpdate().executeTakeFirst()
           if (!delivery) return 'skipped' as const
           if (!await samePolicy(tx, policy)) return 'stop' as const
+          if (delivery.event === 'article.ready') {
+            await tx.updateTable('jobs').set({ delivery_history_removed_at: now }).where('id', '=', delivery.job_id).execute()
+          }
           await tx.deleteFrom('deliveries').where('id', '=', id).execute()
           await tx.insertInto('realtime_events').values({ customer_id: delivery.customer_id, topic: 'delivery', entity_id: id }).execute()
           return 'deleted' as const

@@ -10,6 +10,7 @@ import { useOperation } from '@/components/providers/use-operation'
 import type { PricingData } from '@/server/providers'
 import { removePrices } from './actions'
 import { PriceDrawer } from './price-drawer'
+import common from '@/components/customers/records.module.css'
 import styles from './pricing.module.css'
 import { useAppRouter } from '@/components/shell/navigation'
 
@@ -53,9 +54,9 @@ export function PriceList({ data, initial }: { data: PricingData, initial: strin
   const toggle = (id: string) => setSelected(old => old.includes(id) ? old.filter(item => item !== id) : [...old, id])
   return (
     <div className={styles.page}>
-      <PageHeader title="Bảng giá" description="Dùng để tính Credit và chi phí AI. Giá không sửa, chỉ thêm phiên bản mới có ngày hiệu lực."
+      <PageHeader title="Bảng giá" description="Giá dùng để tính Credit và chi phí AI. Để đổi giá, thêm phiên bản mới và chọn ngày hiệu lực."
         actions={<Button icon={<Plus />} onClick={() => setDrawer('new')}>Thêm phiên bản giá</Button>} />
-      <div className={styles.filters}>
+      <div className={common.filter}>
         <TextInput icon={<Search17 />} type="search" aria-label="Lọc theo mã model" placeholder="Lọc theo mã model" value={query}
           onChange={event => { setQuery(event.target.value); setSelected([]) }} />
         <Select aria-label="Lọc nhà cung cấp" value={provider} onChange={event => { setProvider(event.target.value); setSelected([]) }}>
@@ -64,41 +65,49 @@ export function PriceList({ data, initial }: { data: PricingData, initial: strin
         </Select>
         {selected.length > 0 && <div className="ui-actions">
           {copy && <Button variant="secondary" disabled={models.get(copy.modelCode)?.providerCode !== copy.providerCode}
-            onClick={() => setDrawer(copy)}>Tạo bản mới từ bản có sẵn</Button>}
+            onClick={() => setDrawer(copy)}>Tạo từ bản đã chọn</Button>}
           <Button variant="danger" onClick={() => { clear(); setConfirm(true) }}>Xóa ({number(selected.length)})</Button>
         </div>}
       </div>
       {message && <Notice>{message}</Notice>}
-      <Table aria-label="Phiên bản giá" className={styles.table}>
-        <thead><tr>
-          <th><Checkbox aria-label="Chọn tất cả phiên bản giá" checked={!!rows.length && selected.length === rows.length}
+      <Table role="table" aria-label="Phiên bản giá" className={`${common.table} ${common.selectable} ${styles.table}`}>
+        <thead role="rowgroup"><tr role="row">
+          <th scope="col" role="columnheader"><Checkbox aria-label="Chọn tất cả phiên bản giá" checked={!!rows.length && selected.length === rows.length}
             disabled={!rows.length} indeterminate={selected.length > 0 && selected.length < rows.length}
-            onChange={event => setSelected(event.target.checked ? rows.map(row => row.id) : [])} /></th>
-          <th>Model</th><th>Nhà cung cấp</th><th>Hiệu lực từ</th><th>Cách tính</th>
-          <th className="num">Giá In</th><th className="num">Giá Out / chung</th><th>Nguồn</th><th>Trạng thái</th>
+            onChange={event => setSelected(event.target.checked ? rows.map(row => row.id) : [])}>
+              <span aria-hidden className={common.mobile}>Chọn tất cả ({number(rows.length)})</span>
+            </Checkbox></th>
+          <th scope="col" role="columnheader">Model</th>
+          <th scope="col" role="columnheader">Nhà cung cấp</th>
+          <th scope="col" role="columnheader">Hiệu lực từ</th>
+          <th scope="col" role="columnheader">Cách tính</th>
+          <th scope="col" role="columnheader" className="num">Giá In</th>
+          <th scope="col" role="columnheader" className="num">Giá Out / chung</th>
+          <th scope="col" role="columnheader">Nguồn</th>
+          <th scope="col" role="columnheader">Trạng thái</th>
         </tr></thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.map(row => (
-            <tr key={row.id} data-state={row.state} aria-selected={selected.includes(row.id)}>
-              <td><Checkbox checked={selected.includes(row.id)} onChange={() => toggle(row.id)}
+            <tr role="row" key={row.id} data-state={row.state} aria-selected={selected.includes(row.id)}>
+              <td role="cell" className={common.action}><Checkbox checked={selected.includes(row.id)} onChange={() => toggle(row.id)}
                 aria-label={'Chọn ' + codeOf(row) + ' hiệu lực ' + priceDate(row.effectiveAt)} /></td>
-              <td title={codeOf(row)}><code>{codeOf(row)}</code></td>
-              <td title={row.providerName ?? 'Đã xóa'}>{row.providerName ?? 'Đã xóa'}</td>
-              <td title={priceDate(row.effectiveAt)}>{priceDate(row.effectiveAt)}</td>
-              <td>{methods[row.mode]}</td>
-              <td className="num">{money(row, row.inputPrice)}</td>
-              <td className="num">{money(row, row.outputPrice ?? row.totalPrice ?? row.imagePrice)}{row.mode === 'image' && '/ảnh'}</td>
-              <td><Source url={row.sourceUrl} /></td>
-              <td>{status[row.state]}</td>
+              <td role="cell" className={common.lead} title={codeOf(row)}><code>{codeOf(row)}</code></td>
+              <td role="cell" title={row.providerName ?? 'Đã xóa'}><span className={common.mobile} aria-hidden>Nhà cung cấp</span>{row.providerName ?? 'Đã xóa'}</td>
+              <td role="cell" title={priceDate(row.effectiveAt)}><span className={common.mobile} aria-hidden>Hiệu lực từ</span>{priceDate(row.effectiveAt)}</td>
+              <td role="cell"><span className={common.mobile} aria-hidden>Cách tính</span>{methods[row.mode]}</td>
+              <td role="cell" className="num"><span className={common.mobile} aria-hidden>Giá In</span>{money(row, row.inputPrice)}</td>
+              <td role="cell" className="num"><span className={common.mobile} aria-hidden>Giá Out / chung</span>{money(row, row.outputPrice ?? row.totalPrice ?? row.imagePrice)}{row.mode === 'image' && '/ảnh'}</td>
+              <td role="cell"><span className={common.mobile} aria-hidden>Nguồn</span><Source url={row.sourceUrl} /></td>
+              <td role="cell"><span className={common.mobile} aria-hidden>Trạng thái</span>{status[row.state]}</td>
             </tr>
           ))}
-          {!rows.length && <tr><td colSpan={9}>
+          {!rows.length && <tr role="row"><td role="cell" colSpan={9}>
             {query || provider ? <EmptyState variant="filtered" title="Không tìm thấy phiên bản giá phù hợp" />
               : <EmptyState icon={<Tag />} title="Chưa có phiên bản giá" description="Thêm phiên bản giá cho model viết bài hoặc tạo ảnh." />}
           </td></tr>}
         </tbody>
       </Table>
-      <p className={styles.note}>Giá trên 1 triệu token. Giá USD được đổi theo tỷ giá lúc nhập. Chọn một dòng để Tạo bản mới từ bản có sẵn.</p>
+      <p className={styles.note}>Giá tính trên 1 triệu token hoặc mỗi ảnh. Giá USD quy đổi theo tỷ giá lúc nhập. Chọn một dòng để tạo phiên bản mới từ giá đó.</p>
       {data.prices.length === 2000 && <Notice>Danh sách hiển thị tối đa 2.000 phiên bản giá.</Notice>}
       {drawer && <PriceDrawer data={data} copy={drawer === 'new' ? null : drawer} initial={initial} provider={provider}
         close={close} saved={() => { setSelected([]); setMessage('Đã lưu phiên bản giá.'); close() }} />}

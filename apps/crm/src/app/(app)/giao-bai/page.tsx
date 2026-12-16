@@ -1,10 +1,11 @@
 import Link from 'next/link'
 import { routes } from '@crm/core/mode'
-import { MoreBold, Send } from '@/components/icons'
+import { Send } from '@/components/icons'
 import { PageTopbar } from '@/components/shell/page-topbar'
-import { ButtonLink, EmptyState, Notice, PageHeader, Pagination, Table } from '@/components/ui'
+import { ButtonLink, EmptyState, Notice, PageHeader, Pagination, StatusBadge, Table } from '@/components/ui'
 import { number } from '@/components/providers/format'
-import { canRetry, DateStack, DeliveryBadge, events, NextAttempt } from '@/components/deliveries/status'
+import { canRetry, DateStack, events, NextAttempt } from '@/components/deliveries/status'
+import { delivery } from '@/components/articles/format'
 import { DeliveryFilters } from '@/components/deliveries/filters'
 import { DeliveryDrawer } from '@/components/deliveries/drawer'
 import { deliveryData, type DeliveryQuery } from '@/server/deliveries'
@@ -30,39 +31,48 @@ export default async function Page({ searchParams }: { searchParams: Promise<Del
       <PageTopbar title="Giao bài" />
       <div className={styles.page}>
         <PageHeader title="Giao bài"
-          description={<>Mỗi lượt gửi bài hoặc báo lỗi về website. Hệ thống tự gửi tối đa {attempts['article.ready']} lần, cách nhau {number(retryMinutes)} phút.</>} />
+          description={<>Theo dõi bài và thông báo lỗi gửi đến website. Mỗi bài được gửi tự động tối đa {attempts['article.ready']} lần, cách nhau {number(retryMinutes)} phút.</>} />
         <DeliveryFilters key={href()} filters={filters} sites={sites} customers={customers} counts={counts} />
         {error && <Notice tone="error">{error}</Notice>}
         {params.xong === 'gui' && <Notice>Đã đưa bài vào hàng đợi gửi lại.</Notice>}
         {params.xong === 'huy' && <Notice>Đã hủy lịch đăng và xóa lượt giao chưa gửi.</Notice>}
-        <Table className={styles.table} aria-label="Danh sách lượt giao">
-          <thead><tr>
-            <th>Bài viết</th><th>Sự kiện</th><th>Trạng thái</th><th>Website</th><th>Số lần</th><th>HTTP</th>
-            <th>ID bài</th><th>Đã giao lúc</th><th>Lần thử tiếp</th><th>Thao tác</th>
+        <Table className={styles.table} role="table" aria-label="Danh sách lượt giao">
+          <thead role="rowgroup"><tr role="row">
+            <th scope="col" role="columnheader">Bài viết · Website</th>
+            <th scope="col" role="columnheader" className={styles.state}>Sự kiện</th>
+            <th scope="col" role="columnheader" className={styles.state}>Giao</th>
+            <th scope="col" role="columnheader" className={styles.tries}>Số lần</th>
+            <th scope="col" role="columnheader" className={styles.post}>ID bài</th>
+            <th scope="col" role="columnheader" className={styles.schedule}>Lịch giao</th>
+            <th scope="col" role="columnheader" className={styles.action}>Thao tác</th>
           </tr></thead>
-          <tbody>
+          <tbody role="rowgroup">
             {rows.map(item => {
               const max = attempts[item.event]
               const link = href({ luot: item.id })
+              const [tone, label] = delivery[item.status]
               return (
-                <tr key={item.id} aria-selected={item.id === detail?.id}>
-                  <td><Link href={link} scroll={false}>{item.keyword}</Link></td>
-                  <td>{events[item.event]}</td>
-                  <td><DeliveryBadge status={item.status} /></td>
-                  <td>{item.siteDomain}</td>
-                  <td>{number(item.attemptCount)}/{number(max)}</td>
-                  <td className={item.status === 'failed' && item.httpStatus ? styles.error : ''}>{item.httpStatus ?? '—'}</td>
-                  <td title={item.idPost === null ? undefined : String(item.idPost)}>{item.idPost ?? '—'}</td>
-                  <td>{item.deliveredAt ? <DateStack date={item.deliveredAt} /> : <span className={styles.muted}>—</span>}</td>
-                  <td><NextAttempt item={item} max={max} /></td>
-                  <td>{canRetry(item)
+                <tr role="row" className={styles.record} key={item.id} aria-selected={item.id === detail?.id}>
+                  <td role="cell" className={styles.title}><Link href={link} scroll={false}>{item.keyword}</Link><small>{item.siteDomain}</small></td>
+                  <td role="cell" className={styles.state}><span className={styles.mobile} aria-hidden>Viết</span>{events[item.event]}</td>
+                  <td role="cell" className={styles.state}><span className={styles.mobile} aria-hidden>Giao</span><StatusBadge status={tone}>{label}</StatusBadge></td>
+                  <td role="cell" className={styles.tries}><span className={styles.mobile} aria-hidden>Số lần gửi</span>{number(item.attemptCount)}/{number(max)}
+                    {item.httpStatus != null && <small className={item.status === 'failed' ? styles.error : undefined}>HTTP {item.httpStatus}</small>}</td>
+                  <td role="cell" className={styles.post}><span className={styles.mobile} aria-hidden>ID bài</span>{item.idPost ?? '—'}</td>
+                  <td role="cell" className={styles.schedule}>
+                    {item.deliveredAt && <><small>Đã giao lúc</small><DateStack date={item.deliveredAt} /></>}
+                    {item.status === 'pending' && item.nextAttemptAt && <small>Lần thử tiếp</small>}
+                    {(item.status === 'pending' || item.status === 'failed') && <NextAttempt item={item} max={max} />}
+                    {!item.deliveredAt && item.status !== 'pending' && item.status !== 'failed' && <span className={styles.muted}>—</span>}
+                  </td>
+                  <td role="cell" className={styles.action}>{canRetry(item)
                     ? <ButtonLink size={32} variant={item.attemptCount >= max ? 'primary' : 'secondary'}
                       href={href({ luot: item.id, gui: '1' })} scroll={false}>Gửi lại</ButtonLink>
-                    : <ButtonLink size={32} variant="ghost" icon={<MoreBold />} aria-label={'Chi tiết lượt giao ' + item.keyword} href={link} scroll={false} />}</td>
+                    : <ButtonLink size={32} variant="ghost" aria-label={'Chi tiết lượt giao ' + item.keyword} href={link} scroll={false}>Chi tiết</ButtonLink>}</td>
                 </tr>
               )
             })}
-            {!rows.length && <tr><td colSpan={10}>
+            {!rows.length && <tr role="row"><td role="cell" colSpan={7}>
               {filtered ? <EmptyState title="Không có lượt giao phù hợp" variant="filtered"
                 actions={<ButtonLink href={routes.deliveries} variant="secondary">Xóa bộ lọc</ButtonLink>} />
                 : <EmptyState icon={<Send />} title="Chưa có lượt giao" description="Lượt gửi bài và báo lỗi viết sẽ xuất hiện ở đây." />}

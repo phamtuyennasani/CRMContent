@@ -33,6 +33,7 @@ export interface ActionTokens {
 
 export interface AiCalls {
   analysis_id: string | null;
+  budget_tokens: Generated<number>;
   /**
    * Khớp với quota_reservations.charge_key
    */
@@ -242,13 +243,13 @@ export interface Customers {
   notes: string | null;
   phone: string | null;
   /**
-   * API key Tavily/Brave riêng của khách, mã hóa
-   */
-  research_keys_encrypted: string | null;
-  /**
    * unlimited: dùng key của CRM, không giữ hạn mức
    */
   quota_mode: Generated<"articles" | "credits" | "unlimited">;
+  /**
+   * API key Tavily/Brave riêng của khách, mã hóa
+   */
+  research_keys_encrypted: string | null;
   starts_at: Date | null;
   updated_at: Generated<Date>;
 }
@@ -332,6 +333,7 @@ export interface Jobs {
   connection_encrypted: string | null;
   created_at: Generated<Date>;
   customer_id: string;
+  delivery_history_removed_at: Date | null;
   error_code: string | null;
   error_message: string | null;
   generate_images: Generated<number>;
@@ -424,6 +426,13 @@ export interface KeywordQuota {
   customer_id: string;
   quota_day: Date;
   status: Generated<"released" | "reserved" | "used">;
+}
+
+export interface KeywordRequests {
+  analysis_id: string;
+  client_request_id: string;
+  request_hash: string;
+  site_id: string;
 }
 
 export interface MaintenanceLocks {
@@ -713,6 +722,7 @@ export interface DB {
   jobs: Jobs;
   keyword_analyses: KeywordAnalyses;
   keyword_quota: KeywordQuota;
+  keyword_requests: KeywordRequests;
   maintenance_locks: MaintenanceLocks;
   media_files: MediaFiles;
   model_prices: ModelPrices;

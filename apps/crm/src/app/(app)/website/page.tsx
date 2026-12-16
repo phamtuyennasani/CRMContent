@@ -18,7 +18,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
   return <>
     <ListBar title="Website" home={homePath(scope.mode, personal ? 'customer' : 'admin')} />
     <div className={common.list}>
-      <PageHeader title="Website" description="Nơi nhận bài. Hoàn tất 3 bước kết nối để gửi bài và hẹn giờ tự động."
+      <PageHeader title="Website" description="Hoàn tất 3 bước đầu để gửi bài và hẹn giờ đăng. Bước 4 dành cho liên kết nội bộ."
         actions={<SiteEditor customers={customers} customerId={customer} companyAdmin={companyAdmin} />} />
       <Filter search={q} placeholder="Tìm theo tên hoặc tên miền" label="Tất cả khách hàng" name="customer" value={customer} options={customers} />
       <SiteTable showCustomer={companyAdmin} customerId={customer} q={q} cursor={param(query.sau)} path={queryUrl(routes.websites, { q, customer })} />

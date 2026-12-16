@@ -605,7 +605,8 @@ function mount(config: Config) {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'secondary'
-      button.textContent = 'Tải xuống'
+      button.innerHTML = icons.download
+      button.append('Tải ảnh')
       button.setAttribute('aria-label', `Tải ${imageLabel(image)} (${image.fileName})`)
       button.onclick = () => { void downloadImage(image) }
       item.append(thumb, text, button)
@@ -615,7 +616,18 @@ function mount(config: Config) {
   const confirm = select<HTMLDialogElement>('.confirm')
   const modelLabel = select<HTMLElement>('.model-label')
   const fixedModel = select<HTMLElement>('.fixed-model')
-    const quote = select<HTMLElement>('.quote')
+  const quote = select<HTMLElement>('.quote')
+  function showQuote(primary: string, detail = '', title = '') {
+    const amount = document.createElement('strong')
+    amount.textContent = primary
+    quote.replaceChildren(amount)
+    if (detail) {
+      const note = document.createElement('span')
+      note.textContent = detail
+      quote.append(note)
+    }
+    quote.title = title
+  }
   const keywordInput = select<HTMLInputElement>('[name="keyword"]')
   const ownKeyOption = select<HTMLLabelElement>('.own-key-option')
   const ownKeyToggle = select<HTMLInputElement>('.own-key-toggle')
@@ -623,7 +635,7 @@ function mount(config: Config) {
   let translationError: ReturnType<typeof translationFailure> | undefined
   let minimized = false
   let releaseScroll: (() => void) | undefined
-  select('.eyebrow').textContent = 'Bàn biên tập · ' + location.hostname
+  select('.eyebrow').textContent = location.hostname
   const updateCounter = () => { select('.counter').textContent = keywordInput.value.length + '/500' }
   keywordInput.oninput = updateCounter
   updateCounter()
@@ -747,7 +759,7 @@ function mount(config: Config) {
     select('#ai-title').textContent = title
     select('#ai-subtitle').textContent = subtitle
     const tile = select('.modal-header .tile')
-    tile.innerHTML = error ? icons.error : icons.spark
+    tile.innerHTML = error ? icons.error : icons.page
     tile.classList.toggle('error', error)
     select<HTMLElement>('header .minimize').hidden = !canMinimize
     if (minimized) {
@@ -759,7 +771,7 @@ function mount(config: Config) {
   function showRequest() {
     access.hidden = failure.hidden = preview.hidden = activity.hidden = true
     form.hidden = false
-    heading('Viết bài AI', 'Xem trước bản nháp rồi mới điền vào form bài viết.')
+    heading('Viết bài AI', 'Xem bản nháp trước khi điền vào bài viết')
   }
 
   function setStatus(message = '', error = false) {
@@ -775,7 +787,7 @@ function mount(config: Config) {
     if (!expired && !denied && !(pending?.unconfirmedCredit && error.disposition === 'access')) return false
     form.hidden = failure.hidden = preview.hidden = activity.hidden = true
     access.hidden = false
-    heading('Viết bài AI', 'Xem trước bản nháp rồi mới điền vào form bài viết.')
+    heading('Viết bài AI', 'Kiểm tra kết nối với CRM', false, true)
     select('.access strong').textContent = expired ? 'Phiên viết bài đã hết hạn' : 'Website không có quyền viết bài'
     select('.access p').textContent = expired
       ? 'Hãy lưu các thay đổi trên website rồi tải lại trang để tiếp tục.'
@@ -797,7 +809,7 @@ function mount(config: Config) {
     form.hidden = preview.hidden = activity.hidden = true
     failure.hidden = false
     const conflict = Boolean(pending?.conflict)
-    heading('Chưa viết được bài', 'Lỗi viết. Nội dung yêu cầu vẫn được giữ.', !conflict, true)
+    heading('Chưa viết được bài', 'Nội dung yêu cầu vẫn được giữ', !conflict, true)
     select<HTMLElement>('.failure footer').hidden = conflict
     // API không có cờ hoàn tiền. Chỉ nhắc lại xác nhận rõ ràng trong thông báo của CRM.
     const refund = 'Phần Credit đã giữ được hoàn lại.'
@@ -851,7 +863,9 @@ function mount(config: Config) {
     const limit = imageLimit()
     const extra = picked === 'service' && creditValue && keyMode === 'service' ? (modelHold(model.value, true) ?? 0) - (modelHold(model.value, false) ?? 0)
       : picked === 'service' && serviceImages?.kind === 'credits' ? serviceImages.credit_hold ?? 0 : 0;
-    imageNote.textContent = limit === 0 ? 'Đã hết lượt tạo ảnh tháng này'
+    imageNote.textContent = picked === 'web' ? '3 ảnh · key của website'
+      : picked === 'connection' ? '3 ảnh · key đã lưu trong CRM'
+      : limit === 0 ? 'Đã hết lượt tạo ảnh tháng này'
       : limit !== undefined ? `${limit < 3 ? `${limit} ảnh` : '3 ảnh'} · còn ${format(limit)} ảnh tháng này`
       : extra > 0 ? `3 ảnh · ${keyMode === 'service' ? 'giữ thêm' : 'giữ'} ${format(extra)} Credit` : '1 ảnh đại diện và 2 ảnh trong bài';
     imageToggle.disabled = limit === 0
@@ -860,7 +874,7 @@ function mount(config: Config) {
       button.hidden = !imageSources().includes(button.value as Source)
       button.setAttribute('aria-pressed', String(button.value === picked))
     }
-    imageSourceRow.hidden = imageOption.hidden || !imageToggle.checked || imageSources().length < 2
+    imageSourceRow.hidden = imageOption.hidden || (!imageToggle.checked && limit !== 0) || imageSources().length < 2
   }
 
   function insufficientCredit() {
@@ -880,10 +894,37 @@ function mount(config: Config) {
       }
     }
     showImageNote()
-    const hold = modelHold(model.value)
-    quote.textContent = hold ? `Sẽ giữ ${format(hold)} Credit. Chỉ trừ chi phí thật, phần dư được hoàn lại.` : 'Chọn model có bảng giá.'
-    quote.title = `1 Credit = ${format(creditValue)}đ. Tính cả lần thử lại và bài lỗi có phí. Hoàn phần dư.`
     showBalance()
+  }
+
+  /** Nguồn chữ và ảnh có thể khác nhau. Luôn xác nhận cả hai trước khi gửi. */
+  function showRequestCost() {
+    if (!available().length) return showQuote('Chưa có nguồn viết bài')
+    if (keyMode === 'service' && !serviceAvailable) return showQuote('Chưa thể viết bằng gói hiện tại')
+    const image = wantsImages() ? imageSource() : undefined
+    const ownImage = image === 'web' ? 'Ảnh dùng key của website'
+      : image === 'connection' ? 'Ảnh dùng key đã lưu trong CRM' : ''
+    const remaining = image === 'service' ? imageLimit() : undefined
+    const count = remaining == null ? 0 : Math.min(3, remaining)
+    const imageCost = image === 'service' && serviceImages?.kind === 'credits' ? serviceImages.credit_hold : undefined
+    const imageNote = ownImage || (count ? `Tạm giữ ${count} lượt ảnh tháng này` : image ? 'Ảnh dùng API của CRM' : '')
+
+    if (keyMode === 'own') {
+      const writing = source === 'connection' ? 'Bài dùng key đã lưu trong CRM' : 'Bài dùng key của website'
+      if (imageCost) showQuote(`Tạm giữ ${format(imageCost)} Credit cho 3 ảnh`, writing)
+      else if (count) showQuote(imageNote, writing)
+      else showQuote(writing, image === source ? 'Ảnh dùng cùng nguồn với bài viết' : imageNote)
+    } else if (creditValue && credits) {
+      const hold = modelHold(model.value)
+      if (!hold) return showQuote('Chọn model có bảng giá')
+      const detail = ownImage || (image ? 'Gồm bài viết và 3 ảnh. Hoàn phần dư khi chốt phí.' : 'Hoàn phần dư khi chốt phí.')
+      showQuote(`Tạm giữ ${format(hold)} Credit`, detail,
+        `1 Credit = ${format(creditValue)} ₫. Tính cả lần thử lại và bài lỗi có phí.`)
+    } else if (articleQuota) {
+      showQuote('Tạm giữ 1 bài', imageNote)
+    } else {
+      showQuote(crmMode === 'single' ? 'Bài dùng API của CRM' : 'Không giới hạn số bài', imageNote)
+    }
   }
 
   function showBalance() {
@@ -899,21 +940,14 @@ function mount(config: Config) {
     // Chỉ có một nguồn viết thì không cần khung nguồn key.
     keyPanel.hidden = !catalogReady || available().length < 2 || (!single && !own)
     select<HTMLElement>('.quota').hidden = balance.hidden && keyPanel.hidden && ownKeyOption.hidden
-    select('.key-panel small').textContent = source === 'service' ? 'Viết bằng API key đã cấu hình trong CRM.'
-      : source === 'connection' ? 'Phí AI tính vào key đã lưu trong CRM, không trừ hạn mức.' : 'Phí AI tính vào key của website, không trừ hạn mức.'
+    select('.key-panel small').textContent = source === 'service' ? 'Viết bằng API đã cấu hình trong CRM'
+      : source === 'connection' ? 'Viết bằng key đã lưu trong CRM' : 'Viết bằng key của website'
+    showRequestCost()
     if (own) {
-      quote.title = ''
-      // Ảnh vẫn có thể dùng API của CRM: gói Credit giữ Credit cho ảnh, gói khác trừ số ảnh tháng này.
-      const imageCredit = wantsImages() && imageSource() === 'service' && serviceImages?.kind === 'credits' ? serviceImages.credit_hold : undefined
-      const imageQuota = wantsImages() && imageLimit() !== undefined
-      quote.textContent = imageCredit ? `Bài tính vào key riêng; ảnh giữ ${format(imageCredit)} Credit.`
-        : imageQuota ? 'Bài tính vào key riêng; ảnh trừ vào số ảnh tháng này.' : 'Tính vào key riêng của bạn, không trừ hạn mức.'
       warning.hidden = true
       return
     }
     if (single || !credits) {
-      quote.title = ''
-      quote.textContent = 'Xem trước bản nháp rồi mới điền vào form bài viết.'
       warning.hidden = !serviceProblem
       select('.quota-alert strong').textContent = serviceProblem
       select('.quota-alert span').textContent = available().includes('web') ? 'Chọn “Key trên website” để viết bằng key của website.' : ''
@@ -924,11 +958,7 @@ function mount(config: Config) {
       }
       return
     }
-    if (!creditValue) {
-      quote.title = ''
-      quote.textContent = 'Xem trước bản nháp rồi mới điền vào form bài viết.'
-    }
-    number.textContent = amount == null ? 'Hạn mức CRM' : format(amount) + (creditValue ? ' Credit' : ' bài')
+    number.textContent = amount == null ? 'Không giới hạn số bài' : format(amount) + (creditValue ? ' Credit' : ' bài')
     const exhausted = credits?.active && (amount === 0 || credits.today === 0)
     number.classList.toggle('empty', Boolean(exhausted))
     let reset = ''
@@ -942,12 +972,13 @@ function mount(config: Config) {
       : amount == null ? '' : 'còn tháng này' + (credits?.today == null ? '' : ` · ${format(credits.today)} hôm nay`)
     const hold = creditValue ? modelHold(model.value) : 1
     // API chỉ trả số dư. Thể hiện phần dự kiến giữ trong số còn dùng được.
-    meter.hidden = amount == null || hold == null
+    meter.hidden = amount == null || hold == null || exhausted
     if (amount != null && hold != null && credits) {
       const available = Math.min(amount, credits.today ?? amount)
-      const ratio = available ? Math.min(1, hold / available) : 0
+      const ratio = available ? hold / available : 0
       meter.title = 'Phần tạm giữ trong hạn mức còn dùng được hôm nay'
-      select<HTMLElement>('.meter i').style.width = ratio * 100 + '%'
+      select('.meter b').textContent = ratio > 0 && ratio < 0.01 ? '<1%' : format(Math.round(ratio * 100)) + '%'
+      select<HTMLElement>('.meter i').style.width = Math.min(1, ratio) * 100 + '%'
     }
     const problem = serviceProblem || (insufficientCredit() ? 'Không đủ Credit cho model này.' : '')
     warning.hidden = !problem || Boolean(pending?.unconfirmedCredit)
@@ -983,8 +1014,7 @@ function mount(config: Config) {
     select<HTMLElement>('.request-fields').inert = verifyOnly
     form.noValidate = verifyOnly
     if (verifyOnly && catalogReady && !form.hidden) {
-      quote.textContent = wait ? `Chưa xác nhận được yêu cầu trước. ${countdown}.`
-        : 'Chưa xác nhận được yêu cầu trước. Bấm Viết ngay để kiểm tra lại yêu cầu đó.'
+      showQuote('Chưa xác nhận được yêu cầu trước', wait ? countdown : 'Bấm Viết ngay để kiểm tra lại yêu cầu đó.')
     }
     const unavailable = (!sourceConfirm.hidden && !confirmInput.checked) || !available().includes(source) || !model.value ||
       (source === 'service' && (!serviceAvailable || insufficientCredit()))
@@ -1124,9 +1154,10 @@ function mount(config: Config) {
     const translatingNow = languages && locale !== sourceLocale
     access.hidden = form.hidden = preview.hidden = failure.hidden = true
     activity.hidden = false
+    activity.scrollTop = 0
     select<HTMLElement>('.activity .scroll').scrollTop = 0
     heading(translatingNow ? 'Đang dịch bài' : 'Đang viết bài',
-      translatingNow ? 'Bạn có thể thu nhỏ cửa sổ, bài vẫn tiếp tục dịch.' : 'Bạn có thể thu nhỏ cửa sổ, bài vẫn tiếp tục viết.', true)
+      translatingNow ? 'Thu nhỏ cửa sổ để tiếp tục làm việc trong lúc dịch' : 'Theo dõi từng bước của bản nháp', true)
     const languagePair = translatingNow ? {
       pair: `Đã dịch ${drafts.size - 1}/${languages.targets.length} · ${languageLabel(sourceLocale)} → ${languageLabel(locale)}`,
       names: languages.targets.map(languageLabel),
@@ -1158,7 +1189,7 @@ function mount(config: Config) {
     researchAvailable = false;
     imageOption.hidden = researchOption.hidden = imageSourceRow.hidden = true;
     serviceProblem = '';
-    quote.textContent = 'Đang kiểm tra nguồn viết bài…'
+    showQuote('Đang kiểm tra nguồn viết bài…')
     ownKeyOption.hidden = true;
     model.replaceChildren(new Option('Đang tải danh sách model…', ''));
     model.disabled = true;
@@ -1201,6 +1232,8 @@ function mount(config: Config) {
           const label = typeof row.provider_display_name === 'string' && row.provider_display_name.trim()
             ? `${row.display_name} · ${row.provider_display_name}` : row.display_name;
           const option = new Option(label, row.model)
+          option.dataset.name = row.display_name
+          if (typeof row.provider_display_name === 'string' && row.provider_display_name.trim()) option.dataset.provider = row.provider_display_name
           if (creditValue) {
             const hold = Number(row.credit_hold)
             if (!Number.isFinite(hold) || hold <= 0) throw new Error('invalid_credit_hold');
@@ -1232,7 +1265,7 @@ function mount(config: Config) {
     } catch (error) {
       if (!loading.signal.aborted) {
         catalogReady = false;
-        quote.textContent = 'Chưa xác nhận được nguồn viết bài.'
+        showQuote('Chưa xác nhận được nguồn viết bài')
         ownKeyOption.hidden = true;
         model.disabled = true;
         model.replaceChildren(new Option('Tải model thất bại. Đóng rồi mở lại để thử.', ''));
@@ -1257,27 +1290,32 @@ function mount(config: Config) {
     if (!report) return
     select('.seo-score span').textContent = `SEO ${report.score}/100`
     select('.seo-score circle:last-child').setAttribute('stroke-dasharray', `${report.score} 100`)
-    select('.criteria').textContent = `${report.passed} tiêu chí đạt`
-    select('.seo-summary').textContent = `${report.score}/100 điểm tiêu chí nội bộ · ${report.passed}/${report.applicable} tiêu chí đạt · ${report.warnings.length} tiêu chí cần xem lại.`;
+    select('.criteria').textContent = `Đạt ${report.passed}/${report.applicable} tiêu chí`
+    select('.seo-summary').textContent = !report.keywordPresent ? 'Thiếu từ khóa chính để chấm điểm'
+      : report.warnings.length ? `${report.warnings.length} tiêu chí cần xem lại`
+        : report.applicable ? 'Đã đạt các tiêu chí áp dụng' : 'Chưa có tiêu chí để chấm điểm'
     select('.seo-repair').textContent = job.seo_repair_status === 'applied'
-      ? 'Đã áp dụng chỉnh sửa SEO. Báo cáo được kiểm tra từ bản cuối trong CRM.'
+      ? 'Đã chỉnh sửa SEO và kiểm tra lại bản cuối.'
       : job.seo_repair_status === 'kept_draft'
-        ? 'CRM giữ lại bản nháp vì lượt chỉnh sửa SEO chưa hoàn tất hoặc chưa cải thiện đủ các tiêu chí. Xem các gợi ý dưới đây.'
+        ? 'CRM giữ bản nháp vì lượt sửa SEO chưa hoàn tất hoặc chưa cải thiện đủ các tiêu chí.'
         : job.seo_repair_status === 'skipped'
-          ? 'CRM đã lưu bài. Các tiêu chí còn thiếu cần được biên tập viên xem lại.'
-          : 'Đây là kết quả kiểm tra của bài viết được lưu trong CRM.';
+          ? 'Bài được lưu mà không sửa SEO tự động.'
+          : 'Kết quả kiểm tra dựa trên bản đã lưu trong CRM.';
     const excluded = report.findings.filter(finding => !finding.applicable && !finding.advisory).length;
     const advisory = report.findings.filter(finding => finding.advisory).length;
-    select('.seo-details-label').textContent = `${report.findings.length} tiêu chí SEO (${report.applicable} áp dụng, ${excluded} chưa áp dụng${advisory ? `, ${advisory} tham khảo` : ''})`;
+    select('.seo-details-label').textContent = [`${report.applicable} tiêu chí áp dụng`, excluded && `${excluded} chưa áp dụng`,
+      advisory && `${advisory} tham khảo`].filter(Boolean).join(' · ')
     const findings = select('.seo-findings');
     findings.replaceChildren();
     for (const finding of report.findings) {
       const row = document.createElement('li');
       const state = finding.advisory ? 'Tham khảo' : !finding.applicable ? 'Chưa áp dụng' : finding.passed ? 'Đạt' : 'Cần xem lại';
-      row.dataset.state = !finding.applicable ? 'excluded' : finding.passed ? 'passed' : 'warning';
+      row.dataset.state = finding.advisory || !finding.applicable ? 'excluded' : finding.passed ? 'passed' : 'warning';
       const label = document.createElement('strong');
-      label.textContent = `${finding.label}: ${state}`;
-      row.append(label);
+      label.textContent = finding.label
+      const result = document.createElement('span')
+      result.textContent = state
+      row.append(label, result)
       if ((!finding.passed || finding.advisory) && finding.message) {
         const message = document.createElement('p');
         message.textContent = finding.message;
@@ -1289,8 +1327,8 @@ function mount(config: Config) {
 
   function showArticle(draft: Draft, focusResult = true) {
     const { article, job, keyword, locale } = draft;
-    heading('Bản nháp đã sẵn sàng', languages?.targets.length
-      ? 'Kiểm tra từng ngôn ngữ rồi bấm Áp dụng.' : 'Kiểm tra nội dung rồi bấm Áp dụng.')
+    heading('Xem trước bản nháp', languages?.targets.length
+      ? 'Kiểm tra từng ngôn ngữ trước khi điền bài' : 'Kiểm tra nội dung và thông tin SEO trước khi điền bài')
     if (focusResult) select<HTMLDetailsElement>('.metadata-details').open = false
     previewLocale = locale
     const locales = translationRequested && languages ? [sourceLocale, ...languages.targets] : [sourceLocale]
@@ -1311,11 +1349,11 @@ function mount(config: Config) {
       if (code === sourceLocale) badge.textContent = 'Bản gốc'
       else if (item) {
         badge.className = 'translated'
-        badge.textContent = '✓'
+        badge.innerHTML = icons.check
         badge.setAttribute('aria-label', 'Đã dịch')
       } else if (code === translationError?.locale) {
         badge.className = 'failed'
-        badge.textContent = '! Lỗi'
+        badge.textContent = 'Lỗi'
       } else badge.textContent = 'Chờ'
       tab.append(name, badge)
       if (item) tab.onclick = () => showArticle(item, false)
@@ -1329,7 +1367,7 @@ function mount(config: Config) {
     summary.dataset.complete = String(drafts.size - 1 === languages?.targets.length)
     const error = select<HTMLElement>('.translation-error')
     error.hidden = !translationError
-    error.textContent = translationError ? `Chưa thể áp dụng. ${translationError.message}` : ''
+    error.textContent = translationError ? `Chưa thể điền bản nháp. ${translationError.message}` : ''
     select('.title').textContent = article.Title;
     const metadata = select('.metadata');
     metadata.replaceChildren();
@@ -1339,6 +1377,8 @@ function mount(config: Config) {
     ]) {
       const term = document.createElement('dt');
       const detail = document.createElement('dd');
+      detail.lang = locale
+      detail.dir = 'auto'
       term.textContent = label;
       detail.textContent = value;
       metadata.append(term, detail);
@@ -1349,6 +1389,7 @@ function mount(config: Config) {
     select('.words').textContent = format(job.seo_report?.metrics?.words ?? body.textContent.trim().split(/\s+/).filter(Boolean).length) + ' từ'
     select('.image-count').textContent = images.length + ' ảnh'
     showImageFiles(images)
+    preview.scrollTop = 0
     select<HTMLElement>('.preview .scroll').scrollTop = 0
     for (const section of [select<HTMLElement>('.body'), select<HTMLElement>('.title')]) {
       section.lang = locale;
@@ -1358,7 +1399,7 @@ function mount(config: Config) {
     activity.hidden = failure.hidden = form.hidden = true
     preview.hidden = false
     updateSubmit();
-    if (focusResult) accept.focus();
+    if (focusResult && preview.scrollHeight <= preview.clientHeight && !accept.disabled) accept.focus({ preventScroll: true })
     else previewLanguage.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
   }
   previewLanguage.onkeydown = event => {
@@ -1742,7 +1783,7 @@ function mount(config: Config) {
   };
   function confirmOverwrite(locales: string[]) {
     const names = locales.map(languageLabel).join(', ')
-    select('#confirm-hint').textContent = `Nội dung hiện có trong form (${names}) sẽ được thay bằng bản nháp này. Các bản dịch được điền vào ô ngôn ngữ tương ứng.`
+    select('#confirm-hint').textContent = `Bản nháp sẽ thay nội dung hiện có (${names}). Mỗi bản dịch sẽ được điền vào ô ngôn ngữ tương ứng.`
     return new Promise<boolean>(resolve => {
       confirm.returnValue = ''
       confirm.addEventListener('close', () => resolve(confirm.returnValue === 'overwrite'), { once: true })
@@ -1788,7 +1829,7 @@ function mount(config: Config) {
       toastDownload.hidden = !images.length
       toast.hidden = false
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Không thể điền bài vào form.', true);
+      setStatus(error instanceof Error ? error.message : 'Không thể điền bản nháp vào bài viết.', true);
     } finally {
       applying = false;
       accept.disabled = false

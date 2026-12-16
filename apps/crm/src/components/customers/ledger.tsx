@@ -101,15 +101,21 @@ export function Ledger({ items, customerId }: { items: LedgerRow[], customerId: 
   }, [])
   if (!items.length) return <EmptyState title="Chưa có lịch sử hạn mức" description="Các khoản đã dùng, đang giữ và đã hoàn sẽ xuất hiện tại đây." />
   return <div className={styles.ledger} data-open={!!active} data-auto={selection.auto}>
-    <Table className={`${common.table} ${styles.table}`}>
-      <thead><tr><th>Bài</th><th>Ngày tính</th><th className="num">Số lượng</th><th className="num">Chi phí thật</th><th>Trạng thái</th></tr></thead>
-      <tbody>{items.map(row => <tr key={row.id} data-current={row.id === active?.id}>
-        <td><strong>{row.keyword ?? 'Bài đã xóa'}</strong><small>{row.domain}{row.chargeKey === 'images' ? ' · Ảnh của bài' : row.chargeKey !== 'article' && ' · Tạo lại ảnh'}</small></td>
-        <td>{day(row.day)}</td>
-        <td className="num" title={unit(row.unit)}>{number(row.amount)}{row.unit === 'articles' ? ' bài' : row.unit === 'images' && ' ảnh'}</td>
-        <td className="num">{row.actualVnd != null ? vnd(row.actualVnd) :
+    <Table role="table" aria-label="Lịch sử hạn mức" className={`${common.table} ${styles.table}`}>
+      <thead role="rowgroup"><tr role="row">
+        <th scope="col" role="columnheader">Bài</th>
+        <th scope="col" role="columnheader">Ngày tính</th>
+        <th scope="col" role="columnheader" className="num">Số lượng</th>
+        <th scope="col" role="columnheader" className="num">Chi phí thật</th>
+        <th scope="col" role="columnheader">Trạng thái</th>
+      </tr></thead>
+      <tbody role="rowgroup">{items.map(row => <tr role="row" key={row.id} data-current={row.id === active?.id}>
+        <td role="cell" className={common.lead}><strong>{row.keyword ?? 'Bài đã xóa'}</strong><small>{row.domain}{row.chargeKey === 'images' ? ' · Ảnh của bài' : row.chargeKey !== 'article' && ' · Tạo lại ảnh'}</small></td>
+        <td role="cell"><span className={common.mobile} aria-hidden>Ngày tính</span>{day(row.day)}</td>
+        <td role="cell" className="num" title={unit(row.unit)}><span className={common.mobile} aria-hidden>Số lượng</span>{number(row.amount)}{row.unit === 'articles' ? ' bài' : row.unit === 'images' && ' ảnh'}</td>
+        <td role="cell" className="num"><span className={common.mobile} aria-hidden>Chi phí thật</span>{row.actualVnd != null ? vnd(row.actualVnd) :
           row.pendingReason === 'missing_usage' ? <small>Thiếu dữ liệu</small> : '—'}</td>
-        <td><div className={styles.state}><Status row={row} />
+        <td role="cell"><span className={common.mobile} aria-hidden>Trạng thái</span><div className={styles.state}><Status row={row} />
           {row.status === 'pending' && <Button size={32} variant="secondary"
             aria-expanded={row.id === active?.id && (wide || !selection.auto)} aria-controls="doi-soat" onClick={event => {
               trigger.current = event.currentTarget

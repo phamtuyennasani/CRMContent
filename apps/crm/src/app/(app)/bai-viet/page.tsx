@@ -23,7 +23,7 @@ export default async function ArticlesPage({ searchParams }: { searchParams: Pro
   const month = balance?.month
   const fmt = (n: number, round?: 'down' | 'up') => balance?.unit === 'credits' ? credit(n, round) : number(n)
   const description = grouped ? 'Các phiên bản và bản dịch của cùng một bài'
-    : `Mọi lần viết${scope.companyAdmin ? ' của ' + number(scope.customers.length) + ' khách hàng' : ''}, mới nhất trước`
+    : `${number(total)} lần viết${scope.companyAdmin ? ' · ' + number(scope.customers.length) + ' khách hàng' : ''} · Mới nhất trước`
   return <>
     <PageTopbar title="Bài viết" />
     <LiveUpdates active={articles.some(activeJob)} />

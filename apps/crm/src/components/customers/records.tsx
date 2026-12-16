@@ -18,7 +18,7 @@ export function DetailHeader({ path, root, crumb, name, icon, children, actions 
   path: string, root: string, crumb: string, name: string, icon: ReactNode, children: ReactNode, actions: ReactNode
 }) {
   return <>
-    <div className={styles.compact}><Topbar items={[{ label: root, href: path }, { label: crumb }]} /></div>
+    <Topbar items={[{ label: root, href: path }, { label: crumb }]} />
     <header className={styles.header}>
       {icon}
       <div className={styles.title}><h1>{name}</h1><div className={styles.meta}>{children}</div></div>
@@ -49,12 +49,18 @@ export async function Articles({ customerId, siteId, path, cursor }: {
     ...(siteId ? { siteId } : {}), status: 'ready', cursor,
   })
   return <>
-    {items.length ? <Table className={styles.table}>
-      <thead><tr><th>Bài viết</th><th>Model</th><th>Hoàn thành</th><th><span className="visually-hidden">Thao tác</span></th></tr></thead>
-      <tbody>{items.map(item => <tr key={item.id}>
-        <td><Link href={`${routes.articles}/${item.id}`}>{item.keyword}</Link></td>
-        <td>{item.modelCode}</td><td>{dateTime(item.completedAt ?? item.createdAt)}</td>
-        <td className="num"><ButtonLink size={32} variant="secondary" href={`${routes.articles}/${item.id}`}>Mở</ButtonLink></td>
+    {items.length ? <Table role="table" aria-label="Bài viết đã hoàn thành" className={styles.table}>
+      <thead role="rowgroup"><tr role="row">
+        <th scope="col" role="columnheader">Bài viết</th>
+        <th scope="col" role="columnheader">Model</th>
+        <th scope="col" role="columnheader">Hoàn thành</th>
+        <th scope="col" role="columnheader"><span className="visually-hidden">Thao tác</span></th>
+      </tr></thead>
+      <tbody role="rowgroup">{items.map(item => <tr role="row" key={item.id}>
+        <td role="cell" className={styles.lead}><Link href={`${routes.articles}/${item.id}`}>{item.keyword}</Link></td>
+        <td role="cell"><span className={styles.mobile} aria-hidden>Model</span>{item.modelCode}</td>
+        <td role="cell"><span className={styles.mobile} aria-hidden>Hoàn thành</span>{dateTime(item.completedAt ?? item.createdAt)}</td>
+        <td role="cell" className={styles.action}><ButtonLink aria-label={`Mở ${item.keyword}`} size={32} variant="secondary" href={`${routes.articles}/${item.id}`}>Mở</ButtonLink></td>
       </tr>)}</tbody>
     </Table> : <EmptyState title="Chưa có bài viết hoàn thành" />}
     <CursorLinks base={queryUrl(path, { tab: 'bai-viet' })} cursor={cursor} next={nextCursor} />

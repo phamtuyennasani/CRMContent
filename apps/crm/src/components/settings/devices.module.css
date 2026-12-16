@@ -18,7 +18,7 @@
 .admin th:nth-child(2) { width: 26%; }
 .admin th:nth-child(3) { width: 16%; }
 .admin th:nth-child(4) { width: 14%; }
-.admin td button, .footer button { min-height: 34px; padding-inline: 12px; border-radius: 10px; }
+.admin td button, .footer button { min-height: 36px; padding-inline: 12px; border-radius: var(--radius-8); }
 .footer :global(.btn):disabled:not([aria-busy=true]) { background: #f3f4f1; border-color: var(--line-strong); color: #7a837e; }
 .tools :global(.btn-d):not(:disabled), .personal :global(.card-header) :global(.btn-d):not(:disabled) { color: var(--status-error-ink); }
 .name { font-weight: 500; }
@@ -70,7 +70,10 @@
   .admin th:nth-child(4) { width: 18%; }
 }
 @media (width < 600px) {
-  .tools { --field-height: 44px; }
+  .tools { --field-height: 44px; gap: 8px; padding: 16px; }
+  .tools > :nth-child(2) { width: 100%; }
+  .tools.tools :global(.control) input { font-size: 16px; }
+  .card.personal :global(.card-header) { padding: 16px; flex-wrap: wrap; }
   .tools button { margin-left: 0; }
   .card button { min-height: 44px; }
 }

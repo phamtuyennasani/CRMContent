@@ -1,9 +1,17 @@
 import 'server-only'
 import { notFound } from 'next/navigation'
-import type { JobStatus } from '@crm/core'
+import { ownProviderCode, type DeliveryStatus, type JobStatus } from '@crm/core'
 import type { Context } from './articles'
 
 export type ProgressStep = 'research' | 'outline' | 'draft' | 'seo_check' | 'seo_repair' | 'images'
+
+export type ProgressQuota = {
+  unit: 'credits' | 'articles' | 'images'
+  held: number
+  used: number | null
+  status: 'reserved' | 'used' | 'released'
+  pending: boolean
+}
 
 /** Tiến độ một bài cho modal "Đang tạo bài viết". Chỉ đọc dữ liệu nhẹ để hỏi lại mỗi vài giây. */
 export interface Progress {
@@ -31,8 +39,14 @@ export interface Progress {
   error: string | null
   seoScore: number | null
   wordCount: number | null
-  quota: { unit: 'credits' | 'articles', held: number, used: number | null, status: 'reserved' | 'used' | 'released' } | null
+  quota: ProgressQuota | null
+  imageQuota: ProgressQuota | null
   ownKey: boolean
+  ownImages: boolean
+  autoDeliver: boolean
+  publicationCanceled: boolean
+  deliveryHistoryRemoved: boolean
+  delivery: DeliveryStatus | null
 }
 
 const secondsBetween = (from?: Date | null, to?: Date | null) =>
@@ -40,9 +54,11 @@ const secondsBetween = (from?: Date | null, to?: Date | null) =>
 
 export async function readProgress({ db, actor }: Context, id: string): Promise<Progress> {
   let query = db.selectFrom('jobs as j').innerJoin('sites as s', 's.id', 'j.site_id')
+    .leftJoin('deliveries as d', join => join.onRef('d.job_id', '=', 'j.id').on('d.event', '=', 'article.ready'))
     .select(['j.id', 'j.keyword', 'j.model_code', 'j.target_words', 'j.tone', 'j.status', 'j.writing_stage', 'j.use_research',
       'j.generate_images', 'j.image_cover', 'j.inline_images', 'j.key_mode', 'j.available_at', 'j.started_at', 'j.completed_at', 'j.created_at', 'j.attempt_count',
-      'j.error_message', 'j.cancel_requested_at', 's.domain'])
+      'j.error_message', 'j.cancel_requested_at', 's.domain', 'j.image_provider_code', 'j.auto_deliver',
+      'j.publication_canceled_at', 'j.delivery_history_removed_at', 'd.status as delivery'])
     .where('j.id', '=', id)
   if (actor.customerId) query = query.where('j.customer_id', '=', actor.customerId)
   const job = await query.executeTakeFirst()
@@ -52,7 +68,8 @@ export async function readProgress({ db, actor }: Context, id: string): Promise<
     db.selectFrom('ai_calls').select(['stage', 'status', 'requested_at', 'finished_at'])
       .where('job_id', '=', id).orderBy('requested_at').execute(),
     job.generate_images ? db.selectFrom('article_images').select(['status']).where('job_id', '=', id).where('status', '!=', 'removed').execute() : [],
-    db.selectFrom('quota_reservations').select(['quota_mode', 'status', 'amount', 'held_amount']).where('job_id', '=', id).where('charge_key', '=', 'article').execute(),
+    db.selectFrom('quota_reservations').select(['charge_key', 'quota_mode', 'status', 'amount', 'held_amount', 'pending_reason'])
+      .where('job_id', '=', id).where('charge_key', 'in', ['article', 'images']).execute(),
     job.status === 'ready' ? db.selectFrom('articles').select(['seo_score', 'content']).where('job_id', '=', id).executeTakeFirst() : undefined,
     job.status === 'queued' ? db.selectFrom('jobs').select(eb => eb.fn.countAll().as('n')).where('status', '=', 'queued')
       .where(eb => eb.or([eb('available_at', '<', job.available_at), eb.and([eb('available_at', '=', job.available_at), eb('id', '<', job.id)])]))
@@ -82,9 +99,13 @@ export async function readProgress({ db, actor }: Context, id: string): Promise<
   const stopped: ProgressStep | undefined = (job.writing_stage as ProgressStep | null) ?? (lastCall && callStep[lastCall.stage])
   const failedStep = job.status === 'failed' ? stopped ?? steps[0]! : null
 
-  const service = quota.filter(row => row.quota_mode === 'credits' || row.quota_mode === 'articles')
-  const sum = (values: (string | number | null)[]) => values.reduce<number>((total, value) => total + Number(value ?? 0), 0)
-  const status = service.some(row => row.status === 'reserved') ? 'reserved' : service.some(row => row.status === 'used') ? 'used' : 'released'
+  function charge(key: 'article' | 'images'): ProgressQuota | null {
+    const row = quota.find(q => q.charge_key === key)
+    return row ? {
+      unit: row.quota_mode, held: Number(row.held_amount ?? row.amount), status: row.status, pending: Boolean(row.pending_reason),
+      used: row.status === 'reserved' ? null : row.status === 'used' ? Number(row.amount) : 0,
+    } : null
+  }
   const words = article?.content ? article.content.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length : null
 
   return {
@@ -96,12 +117,9 @@ export async function readProgress({ db, actor }: Context, id: string): Promise<
       cover: Boolean(job.image_cover), inline: job.inline_images },
     startedAt: job.created_at.getTime(), finishedAt: job.completed_at?.getTime() ?? null, serverNow: Date.now(),
     attempts: job.attempt_count, error: job.error_message, seoScore: article?.seo_score ?? null, wordCount: words,
-    quota: service.length ? {
-      unit: service[0]!.quota_mode as 'credits' | 'articles',
-      held: sum(service.map(row => row.held_amount ?? row.amount)),
-      used: status === 'reserved' ? null : sum(service.filter(row => row.status === 'used').map(row => row.amount)),
-      status,
-    } : null,
-    ownKey: job.key_mode === 'own',
+    quota: charge('article'), imageQuota: charge('images'),
+    ownKey: job.key_mode === 'own', ownImages: job.image_provider_code === ownProviderCode,
+    autoDeliver: Boolean(job.auto_deliver), delivery: job.delivery,
+    publicationCanceled: Boolean(job.publication_canceled_at), deliveryHistoryRemoved: Boolean(job.delivery_history_removed_at),
   }
 }

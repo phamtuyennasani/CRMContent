@@ -6,6 +6,7 @@ import { researchProviders, type ResearchChoice, type ResearchProvider } from '.
 import { UserError } from '../errors.ts'
 import type { CrmMode } from '../mode.ts'
 import { assertAdmin, lockSection, writeSection } from './store.ts'
+import { deletionBlock } from '../jobs/deletion.ts'
 
 /**
  * Cài đặt → Vận hành và Lưu trữ dữ liệu. Lưu chung một dòng settings (section runtime).
@@ -254,18 +255,20 @@ const shorter = (next: number, previous: number) => next > 0 && (previous === 0 
 
 /** Số dòng sẽ bị xóa nếu áp dụng thời gian lưu mới ngay bây giờ. */
 export async function retentionImpact(db: Database | Tx, retention: Pick<Retention, 'articleRetentionDays' | 'deliveryRetentionDays'>, now = new Date()): Promise<RetentionImpact> {
-  const count = async (query: Promise<{ n: number | string | bigint } | undefined>) => Number((await query)?.n ?? 0)
+  const cutoff = (days: number) => new Date(now.getTime() - days * dayMs)
+  const expired = retention.articleRetentionDays ? db.selectFrom('jobs as j')
+    .where('j.status', 'in', ['ready', 'failed', 'canceled'])
+    .where('j.completed_at', '<', cutoff(retention.articleRetentionDays)).where(deletionBlock, 'is', null) : null
+  // Một lượt giao có thể bị xóa do hết hạn hoặc do xóa bài. Chỉ đếm một lần.
   const [articles, deliveries] = await Promise.all([
-    retention.articleRetentionDays
-      ? count(db.selectFrom('jobs').select(eb => eb.fn.countAll<number>().as('n')).where('status', 'in', ['ready', 'failed', 'canceled'])
-          .where('completed_at', '<', new Date(now.getTime() - retention.articleRetentionDays * dayMs)).executeTakeFirst())
-      : 0,
-    retention.deliveryRetentionDays
-      ? count(db.selectFrom('deliveries').select(eb => eb.fn.countAll<number>().as('n')).where('status', 'in', ['delivered', 'failed'])
-          .where('updated_at', '<', new Date(now.getTime() - retention.deliveryRetentionDays * dayMs)).executeTakeFirst())
-      : 0,
+    expired?.select(eb => eb.fn.countAll().as('n')).executeTakeFirst(),
+    db.selectFrom('deliveries').select(eb => eb.fn.countAll().as('n'))
+      .where('status', 'in', ['delivered', 'failed']).where(eb => eb.or([
+        ...(retention.deliveryRetentionDays ? [eb('updated_at', '<', cutoff(retention.deliveryRetentionDays))] : []),
+        ...(expired ? [eb('job_id', 'in', expired.select('j.id'))] : []),
+      ])).executeTakeFirst(),
   ])
-  return { articles, deliveries }
+  return { articles: Number(articles?.n ?? 0), deliveries: Number(deliveries?.n ?? 0) }
 }
 
 /**
@@ -282,7 +285,7 @@ export async function saveRetention(db: Database, mode: CrmMode, confirmed: Pass
     if (!input.confirmDeletion && (shorter(values.articleRetentionDays, current.articleRetentionDays) || shorter(values.deliveryRetentionDays, current.deliveryRetentionDays))) {
       const impact = await retentionImpact(tx, values, now)
       throw new UserError('confirm_required',
-        `Rút ngắn thời gian lưu sẽ xóa vĩnh viễn ${impact.articles.toLocaleString('vi-VN')} bài viết và lịch sử của ${impact.deliveries.toLocaleString('vi-VN')} lượt giao ở lần dọn tới. Hạn mức, Credit và chi phí AI đã ghi không bị ảnh hưởng. Xác nhận để lưu.`,
+        `Hiện có ${impact.articles.toLocaleString('vi-VN')} bài viết và lịch sử của ${impact.deliveries.toLocaleString('vi-VN')} lượt giao đủ điều kiện xóa vĩnh viễn, kể cả lịch sử xóa theo bài. CRM xóa theo lô và giữ nguyên hạn mức, Credit và chi phí AI đã ghi. Xác nhận để lưu.`,
         undefined, impact)
     }
     const changed = (Object.keys(retentionFields) as RetentionKey[]).some(key => values[key] !== current[key])

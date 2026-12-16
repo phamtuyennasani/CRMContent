@@ -9,6 +9,8 @@ import { addModels, connectProvider, type AiContext } from '../src/ai/providers.
 import { createCustomer } from '../src/customers/customers.ts'
 import type { Plan } from '../src/customers/plan.ts'
 import { sendArticle } from '../src/deliveries/deliveries.ts'
+import { deleteOldData } from '../src/settings/retention.ts'
+import { retentionImpact } from '../src/settings/runtime.ts'
 import { createJob, type Actor } from '../src/jobs/create.ts'
 import {
   cancelImageRegeneration, imageChargeKey, imageHolds, maxImageRegenerations, regenerateImage, removeImage, restoreImage, updateImageAlt,
@@ -75,14 +77,13 @@ describeDb('sửa từng ảnh của bài', () => {
     writer = { db, encryptionKey, mediaDir, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true }, imageRetryDelayMs: 0 }
   })
 
-  /** Bài đã viết xong với 3 ảnh. */
-  const readyArticle = async (plan?: Plan) => {
+  const readyArticle = async (plan?: Plan, choice?: { cover: boolean, inline: number }) => {
     const customerId = await createCustomer(db, 'company', { name: `Khách ${Math.random()}`,
       plan: plan ?? { kind: 'articles', dailyLimit: 10, monthlyLimit: 100, models: [textModel], ...terms } })
     const sites = { db, encryptionKey, sitePolicy: { allowPrivate: true } }
     const siteId = await createSite(sites, { mode: 'company', customerId: null }, { customerId, name: 'Blog', domain: `b${Math.random()}.vn`.replace('0.', ''), webhookUrl: 'https://anphat.vn/hook' })
     await issueWebhookSecret(sites, { mode: 'company', customerId: null }, siteId)
-    const { jobId } = await createJob(db, admin, { siteId, keyword: 'đàn guitar', length: 1000, autoDeliver: false, key: { source: 'service' }, generateImages: true })
+    const { jobId } = await createJob(db, admin, { siteId, keyword: 'đàn guitar', length: 1000, autoDeliver: false, key: { source: 'service' }, generateImages: true, images: choice })
     const claim = (await claimJob(writer))!
     expect((await runJob(writer, claim)).outcome).toBe('ready')
     const images = await db.selectFrom('article_images').selectAll().where('job_id', '=', jobId).orderBy('slot').execute()
@@ -93,6 +94,30 @@ describeDb('sửa từng ảnh của bài', () => {
     const claim = await claimImage(writer)
     return claim ? runImage(writer, claim) : null
   }
+
+  const imageCases = [0, 1, 2, 3, 4, 5].flatMap(inline =>
+    (inline === 0 ? [true] : [false, true]).map(cover => ({ inline, cover })))
+  it.each(imageCases)('worker lưu đủ $inline ảnh nội dung, ảnh đại diện $cover', async ({ inline, cover }) => {
+    const { images } = await readyArticle(undefined, { cover, inline })
+    expect(images.map(i => i.slot)).toEqual(Array.from({ length: inline + Number(cover) }, (_, i) => i + Number(!cover)))
+    expect(images.every(i => i.status === 'ready' && (i.section_index === null) === (i.slot === 0))).toBe(true)
+  })
+
+  it('không dọn bài có ảnh chờ hoặc đang tạo lại, không treo khoản giữ', async () => {
+    const { jobId, images, customerId } = await readyArticle()
+    const policy = { articleRetentionDays: 30, deliveryRetentionDays: 0 }
+    await db.insertInto('settings').values({ section: 'runtime', settings: JSON.stringify(policy) }).execute()
+    await db.updateTable('customers').set({ image_monthly_limit: 5 }).where('id', '=', customerId).execute()
+    await db.updateTable('jobs').set({ completed_at: new Date(0) }).where('id', '=', jobId).execute()
+    await regenerateImage(db, admin, jobId, images[0]!.id, newPrompt)
+    expect((await retentionImpact(db, policy)).articles).toBe(0)
+    expect((await deleteOldData(db, policy)).articles).toBe(0)
+    const claim = await claimImage(writer)
+    expect((await deleteOldData(db, policy, new Date(Date.now() + 1000))).articles).toBe(0)
+    expect(await runImage(writer, claim!)).toBe('ready')
+    expect((await deleteOldData(db, policy, new Date(Date.now() + 2000))).articles).toBe(1)
+    expect(await db.selectFrom('quota_reservations').select('status').where('quota_mode', '=', 'images').execute()).toEqual([{ status: 'used' }])
+  })
 
   it('tạo lại: giữ ảnh cũ trong bài tới khi có ảnh mới rồi thay', async () => {
     const { jobId, images } = await readyArticle()

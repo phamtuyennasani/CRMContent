@@ -104,7 +104,7 @@ export async function ledger(id: string, cursor: string) {
     pending.length ? db.selectFrom('quota_reservations').select(['id', 'credit_value_vnd'])
       .where('customer_id', '=', id).where('id', 'in', pending.map(row => row.id)).execute() : [],
     pending.length ? db.selectFrom('ai_calls').select(['job_id', 'charge_key', 'model_code'])
-      .where('customer_id', '=', id).where('job_id', 'in', pending.map(row => row.jobId)).execute() : [],
+      .where('customer_id', '=', id).where('key_mode', '=', 'service').where('job_id', 'in', pending.map(row => row.jobId)).execute() : [],
   ])
   const items = result.items.map(row => {
     const related = calls.filter(call => call.job_id === row.jobId && call.charge_key === row.chargeKey)
@@ -136,7 +136,7 @@ export async function customerCosts(id: string, page: number) {
 }
 
 function usageHistory(db: Database, customerId: string, page: number) {
-  // Khoản trừ được giữ lại sau khi xóa bài. Bài dùng key riêng hoặc gói không giới hạn không có khoản giữ.
+  // Mỗi khoản giữ có một dòng, kể cả ảnh của bài dùng key viết riêng và khoản giữ của bài đã xóa.
   const unmetered = db.selectFrom('jobs as j')
     .select(['j.id as job_id', 'j.created_at', eb => eb.val('article').as('charge_key')])
     .where('j.customer_id', '=', customerId)
@@ -171,7 +171,9 @@ export async function ownPlan(page: number) {
     imageBalance(db, mode, customerId),
   ])
   const plan = balance.plan
-  const priced = plan.kind === 'credits' ? await db.selectFrom('model_prices').select('model_code').distinct()
+  const priced = plan.kind === 'credits' ? await db.selectFrom('model_prices as p')
+    .innerJoin('ai_models as m', join => join.onRef('m.code', '=', 'p.model_code').onRef('m.provider_code', '=', 'p.provider_code'))
+    .select('p.model_code').distinct()
     .where('effective_at', '<=', new Date()).where('pricing_mode', '!=', 'image').execute() : []
   const allowed = models.filter(model => {
     if (plan.kind === 'articles') return plan.models.includes(model.code)

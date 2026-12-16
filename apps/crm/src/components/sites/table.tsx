@@ -14,30 +14,35 @@ export async function SiteTable({ path, cursor, customerId, q = '', showCustomer
   const { items, next } = await siteList(customerId, q, cursor)
   const filtered = q || (showCustomer && customerId) || cursor
   return <>
-    {items.length ? <Table className={`${common.table} ${styles.table}`}>
-      <thead><tr>
-        <th>Website</th>{showCustomer && <th>Khách hàng</th>}<th>Kết nối</th><th>Bài đã viết</th><th>Kết nối gần nhất</th>
-        <th><span className="visually-hidden">Thao tác</span></th>
+    {items.length ? <Table role="table" aria-label="Website" className={`${common.table} ${styles.table}`}>
+      <thead role="rowgroup"><tr role="row">
+        <th scope="col" role="columnheader">Website</th>
+        {showCustomer && <th scope="col" role="columnheader">Khách hàng</th>}
+        <th scope="col" role="columnheader">Kết nối</th>
+        <th scope="col" role="columnheader">Bài đã viết</th>
+        <th scope="col" role="columnheader">Kết nối gần nhất</th>
+        <th scope="col" role="columnheader"><span className="visually-hidden">Thao tác</span></th>
       </tr></thead>
-      <tbody>{items.map(site => {
+      <tbody role="rowgroup">{items.map(site => {
         const href = `${routes.websites}/${site.id}`
-        return <tr key={site.id}>
-          <td><Link href={href}>{site.name}</Link><small>{site.domain}</small></td>
-          {showCustomer && <td><Link className={styles.customer} href={`${routes.customers}/${site.customerId}`}>{site.customerName}</Link></td>}
-          <td><div className={styles.progress}>
+        return <tr role="row" key={site.id}>
+          <td role="cell" className={common.lead}><Link href={href}>{site.name}</Link><small>{site.domain}</small></td>
+          {showCustomer && <td role="cell"><span className={common.mobile} aria-hidden>Khách hàng</span><Link className={styles.customer} href={`${routes.customers}/${site.customerId}`}>{site.customerName}</Link></td>}
+          <td role="cell"><span className={common.mobile} aria-hidden>Kết nối</span><div className={styles.progress}>
             <span aria-label={`${site.done}/4 bước`} role="img">
               {[1, 2, 3, 4].map(n => <i key={n} data-on={n <= site.done} />)}
             </span>
-            {!site.done ? <Badge status="attention">! Chưa kết nối</Badge>
+            {!site.done ? <Badge status="attention">Chưa kết nối</Badge>
               : site.done === 4 ? <StatusBadge status="success">4/4 bước</StatusBadge>
-                : !site.webhook && site.done >= 2 ? <Badge status="attention">! Thiếu webhook</Badge>
+                : !site.webhook && site.done >= 2 ? <Badge status="attention">Thiếu webhook</Badge>
                   : <Badge>{site.done}/4 bước</Badge>}
           </div></td>
-          <td>{number(site.articles)}</td>
-          <td><span className={styles.last}>{site.error && (!site.lastUsedAt || site.error > site.lastUsedAt)
+          <td role="cell"><span className={common.mobile} aria-hidden>Bài đã viết</span>{number(site.articles)}</td>
+          <td role="cell"><span className={common.mobile} aria-hidden>Kết nối gần nhất</span><span className={styles.last}>{site.error && (!site.lastUsedAt || site.error > site.lastUsedAt)
             ? <span className={common.error} title={dateTime(site.error)}>Lỗi giao {time(site.error)}</span>
             : site.lastUsedAt ? dateTime(site.lastUsedAt) : 'Chưa có'}</span></td>
-          <td className="num"><ButtonLink size={32} variant={site.done ? 'secondary' : 'primary'} href={href}>
+          <td role="cell" className={common.action}><ButtonLink size={32} variant="secondary" href={href}
+            aria-label={`${site.done ? 'Mở' : 'Kết nối'} ${site.name}`}>
             {site.done ? 'Mở' : 'Kết nối'}
           </ButtonLink></td>
         </tr>

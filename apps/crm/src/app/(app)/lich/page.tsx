@@ -41,25 +41,30 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <h1>{daily ? dateLabel(day) : `Tháng ${month}/${day.slice(0, 4)}`}</h1>
           <ButtonLink variant="secondary" href={link({ day: previous })} icon={<ChevronLeft />} aria-label={`Xem ${unit} trước`} />
           <ButtonLink variant="secondary" href={link({ day: next })} icon={<ChevronRight18 />} aria-label={`Xem ${unit} sau`} />
-          <ButtonLink variant="secondary" href={link({ day: today })}>Hôm nay</ButtonLink>
         </div>
-        <div className="ui-actions">
+        <div className={styles.view}>
+          <ButtonLink variant="secondary" href={link({ day: today })}>Hôm nay</ButtonLink>
           <Tabs label="Chế độ xem lịch" current={daily ? dayView : monthView} items={[
             { label: 'Tháng', href: monthView }, { label: 'Ngày', href: dayView },
           ]} />
+        </div>
+        <div className={styles.scope}>
           <ScopeFilters scope={scope} path={path} params={params} />
         </div>
       </div>
-      <div className={styles.stats}>
+      <section className={styles.stats} aria-label={daily ? 'Tổng trong ngày' : `Tổng tháng ${month}`}>
         {metrics.map((key, i) => <div key={key} className={styles.stat}>
-          <span className={styles[key]}>{icons[i]}</span>
-          <div>{i === 0 && (daily ? 'Trong ngày · ' : `Tháng ${month} · `)}{labels[i]}<strong>{number(total[key])}</strong></div>
+          <span className={styles[key]}>{icons[i]}{labels[i]}</span>
+          <strong>{number(total[key])}</strong>
         </div>)}
-        <p>Lên lịch tính theo giờ hẹn. Đã viết theo giờ hoàn tất. Đã giao theo giờ giao thành công đầu tiên.</p>
-      </div>
+        <p>Số bài theo giờ hẹn viết, giờ hoàn thành và giờ giao thành công lần đầu</p>
+      </section>
       <div className={styles.layout}>
         <nav className={daily ? styles.hours : styles.grid} aria-label={daily ? 'Chọn giờ' : 'Chọn ngày'}>
-          {!daily && weekdays.map(label => <strong key={label}>{label}</strong>)}
+          {!daily && weekdays.map((label, i) => <strong key={label}>
+            <span className={styles.dayFull}>{label}</span>
+            <abbr className={styles.dayShort} title={label}>{i === 6 ? 'CN' : 'T' + (i + 2)}</abbr>
+          </strong>)}
           {days.map(key => {
             const period = key.slice(11)
             const current = daily ? hour === period : day === key
@@ -68,9 +73,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             const title = daily ? period + ':00' : dateLabel(key)
             return <Link key={key} scroll={false} prefetch={false}
               href={link(daily ? { hour: current ? '' : period } : { day: key })}
-              aria-current={current ? 'date' : undefined} data-outside={outside}
+              aria-current={current ? 'date' : undefined} data-outside={outside} data-today={key === today || undefined}
               aria-label={[title + (key === today ? ' (Hôm nay)' : ''), ...metrics.map((metric, i) => labels[i] + ' ' + number(values[metric]))].join(', ')}>
-              <b>{daily ? title : Number(key.slice(8))}{key === today && <span>Hôm nay</span>}</b>
+              <b><span>{daily ? title : Number(key.slice(8))}</span>{key === today && <small>Hôm nay</small>}</b>
               {!outside && metrics.map((metric, i) => values[metric] > 0 &&
                 <span className={styles[metric]} key={metric}>{smallIcons[i]}{number(values[metric])}</span>)}
             </Link>
@@ -80,9 +85,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <p>{hour ? `Bài lúc ${hour}:00` : 'Bài trong ngày'}</p>
           <h2>{fullDay(day)}</h2>
           {items.map(item => {
-            const [status, label] = item.delivery ? sendState(item) : writeState(item, now)
+            const [status, label] = item.delivery || item.delivery_history_removed_at || item.publication_canceled_at ? sendState(item) : writeState(item, now)
             return <Link key={item.id} className={styles.item} href={'/bai-viet/' + item.id}>
-              <div>{time(item.eventTime)}<StatusBadge status={status}>{label}</StatusBadge></div>
+              <div><time dateTime={item.eventTime.toISOString()}>{time(item.eventTime)}</time><StatusBadge status={status}>{label}</StatusBadge></div>
               {item.keyword}<small>{item.domain}{item.id_post != null && ' · ID bài ' + String(item.id_post)}</small>
             </Link>
           })}

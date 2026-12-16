@@ -31,7 +31,8 @@ export async function readDashboard(ctx: Context, params: Params, now: Date) {
   const errors = base.where(eb => eb.or([failedWrite, failedDelivery]))
   const customer = value(params.customer)
   const sites = siteIds(params)
-  let calls = db.selectFrom('ai_calls').where('key_mode', '=', 'service').where('job_id', 'is not', null)
+  // Xóa bài chỉ xóa liên kết job_id. Chi phí các lần gọi vẫn thuộc kỳ báo cáo.
+  let calls = db.selectFrom('ai_calls').where('key_mode', '=', 'service').where('stage', '!=', 'keyword')
   if (customer) calls = calls.where('customer_id', '=', customer)
   if (sites.length) calls = calls.where('site_id', 'in', sites)
 
@@ -47,14 +48,14 @@ export async function readDashboard(ctx: Context, params: Params, now: Date) {
       .where('d.delivered_at', '>=', begin).where('d.delivered_at', '<', end).executeTakeFirstOrThrow(),
     written.select([
       sql<string>`date_format(date_add(j.completed_at, interval 7 hour), '%Y-%m-%d')`.as('day'),
-      sql<number>`count(*)`.as('n'), count(sql`j.key_mode = 'service'`).as('service'),
+      sql<number>`count(*)`.as('n'),
     ]).groupBy('day').execute(),
     companyAdmin ? calls.select([
       sql<string>`date_format(date_add(requested_at, interval 7 hour), '%Y-%m-%d')`.as('day'),
       costVnd.as('amount'), count(sql`cost_source = 'pending'`).as('pending'),
     ]).where('requested_at', '>=', begin).where('requested_at', '<', end).groupBy('day').execute() : [],
-    companyAdmin ? calls.select(sql<number>`count(*)`.as('n')).where('cost_source', '=', 'pending').executeTakeFirst() : null,
-    base.select([...commonColumns, 'c.name as customer',
+    companyAdmin ? calls.select(sql<number>`count(*)`.as('n')).where('cost_source', '=', 'pending').where('job_id', 'is not', null).executeTakeFirst() : null,
+    base.select([...commonColumns, 'c.name as customer', 'j.image_cover', 'j.inline_images',
       sql<number>`(select count(*) from article_images i where i.job_id=j.id and i.status='ready')`.as('images')])
       .where(writing).orderBy('j.started_at').limit(5).execute(),
     base.select(['j.id', 'j.keyword', 'j.available_at']).where('j.status', '=', 'queued')
@@ -74,7 +75,6 @@ export async function readDashboard(ctx: Context, params: Params, now: Date) {
   const cost = Math.round(costs.reduce((total, item) => total + Number(item.amount), 0))
   const unknown = costs.reduce((total, item) => total + Number(item.pending), 0)
   const writtenCount = output.reduce((total, item) => total + Number(item.n), 0)
-  const serviceCount = output.reduce((total, item) => total + Number(item.service), 0)
   const filteredSites = scope.sites.filter(s => (!customer || customer === s.customer_id) && (!sites.length || sites.includes(s.id)))
   const customerCount = sites.length ? new Set(filteredSites.map(s => s.customer_id)).size : scope.customers.filter(c => !customer || customer === c.id).length
   const checklist = []
@@ -91,7 +91,7 @@ export async function readDashboard(ctx: Context, params: Params, now: Date) {
   }
   return {
     scope, issues, active, recent: recent.map(r => ({ ...r, webhook: Number(r.webhook) === 1 })),
-    running, waiting, upcoming, range, costs, output, cost, unknown, writtenCount, serviceCount,
+    running, waiting, upcoming, range, costs, output, cost, unknown, writtenCount,
     delivered: Number(deliveries.n), customerCount, sites: filteredSites, perSite, checklist,
   }
 }

@@ -224,7 +224,7 @@ export async function recoverExpiredDeliveries(ctx: DeliveryContext, now = new D
 // ---------------------------------------------------------------------------
 
 async function lockJob(tx: Tx, actor: Actor, jobId: string) {
-  let query = tx.selectFrom('jobs').select(['id', 'site_id', 'customer_id', 'status', 'publish_at', 'publication_canceled_at']).where('id', '=', jobId)
+  let query = tx.selectFrom('jobs').select(['id', 'site_id', 'customer_id', 'status', 'publish_at', 'publication_canceled_at', 'delivery_history_removed_at']).where('id', '=', jobId)
   if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
   const job = await query.forUpdate().executeTakeFirst()
   if (!job) throw notFound('bài viết')
@@ -249,7 +249,7 @@ export async function sendArticle(db: Database, actor: Actor, jobId: string, opt
       await emit(tx, jobId, existing.id)
       return { deliveryId: existing.id, status: 'pending' as const, changed: true }
     }
-    if (options.retry || job.publish_at) {
+    if (options.retry || job.publish_at || job.delivery_history_removed_at) {
       throw new UserError('conflict', 'Lịch sử gửi bài đã bị xóa. Kiểm tra bài trên website trước khi gửi lại để tránh đăng trùng.')
     }
     const site = await tx.selectFrom('sites').select(['webhook_url', 'webhook_secret_encrypted']).where('id', '=', job.site_id).executeTakeFirstOrThrow()

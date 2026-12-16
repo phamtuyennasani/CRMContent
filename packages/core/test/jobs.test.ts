@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { Database } from '@crm/db'
+import { withTransaction, type Database } from '@crm/db'
+import { registerCall } from '../src/ai/limits.ts'
 import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
 import { createAdmin } from '../src/accounts.ts'
 import { confirmPassword, login, readSession } from '../src/auth.ts'
@@ -24,7 +25,8 @@ import { customerResearchKeys, researchAccess, researchChoices, saveCustomerRese
 import { cancelJob, createJob, customerLeadMs, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
 import { composeArticle, deleteJob, getJob, listJobs, rewriteJob } from '../src/jobs/manage.ts'
 import { jobCostVnd } from '../src/jobs/cost.ts'
-import { claimJob, defaultLeaseMs, recoverExpiredJobs, runJob, type WriterContext } from '../src/jobs/writer.ts'
+import { claimImage, claimJob, defaultLeaseMs, recoverExpiredImages, recoverExpiredJobs, runImage, runJob, type WriterContext } from '../src/jobs/writer.ts'
+import { regenerateImage } from '../src/jobs/images.ts'
 import { createSite, issueWebhookSecret, type SiteContext } from '../src/sites/sites.ts'
 import { applyMode } from '../src/system.ts'
 import { serveImage, storeImage } from '../src/media/media.ts'
@@ -664,6 +666,154 @@ describeDb('viết bài', () => {
     expect(await db.selectFrom('article_groups').select('id').where('id', '=', source.group_id).execute()).toHaveLength(0)
   })
 
+  it.each(['outline', 'article', 'repair', 'image'])('phản hồi %s đến muộn không sửa bài hoặc chi phí sau khi worker khác tiếp quản', async stage => {
+    const { jobId } = await job({ generateImages: stage === 'image', images: { cover: true, inline: 0 } })
+    const first = (await claimJob(writer))!
+    const waiting = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const hold = async () => { waiting.resolve(); await release.promise }
+    const chat = fake.chat
+    fake.chat = async body => {
+      if (stageOf(body) !== stage) return chat!(body)
+      await hold()
+      return { content: JSON.stringify(stage === 'outline' ? { ...outlineReply, title: 'Dàn ý cũ' } : articleReply('Bản nháp cũ')) }
+    }
+    if (stage === 'image') fake.image = async () => { await hold(); return undefined }
+    const oldWorker = runJob(writer, first)
+    try {
+      await waiting.promise
+      fake.chat = chat
+      fake.image = null
+      expect(await recoverExpiredJobs(writer, new Date(Date.now() + defaultLeaseMs + 1_000))).toBe(1)
+      expect(await runNext(new Date(Date.now() + 60 * 60_000))).toBe('ready')
+      const snapshot = async () => ({
+        job: await row(jobId), article: await composeArticle(db, jobId, publicUrl),
+        progress: await db.selectFrom('job_progress').selectAll().where('job_id', '=', jobId).execute(),
+        calls: await db.selectFrom('ai_calls').selectAll().where('job_id', '=', jobId).orderBy('id').execute(),
+        holds: await reservations(jobId), media: await db.selectFrom('media_files').select('id').orderBy('id').execute(),
+      })
+      const finished = await snapshot()
+      expect(finished.calls).toContainEqual(expect.objectContaining({ lease_token: first.leaseToken, status: 'abandoned', cost_source: 'pending' }))
+      release.resolve()
+      expect(await oldWorker).toMatchObject({ outcome: 'lost' })
+      expect(await snapshot()).toEqual(finished)
+    } finally {
+      release.resolve()
+      await oldWorker
+    }
+  })
+
+  it('phản hồi bản dịch đến sau khi hết lease không được ghi trước cả khi worker khác nhận bài', async () => {
+    const { jobId } = await createJob(db, admin, {
+      siteId, keyword: 'đàn', length: 900, autoDeliver: false, key: { source: 'service' }, locale: 'en',
+    }, new Date(), { language: {
+      languages: { source: 'vi', targets: ['en'] }, translationOfJobId: null, articleRef: null,
+      translationSource: { Title: 'Bài gốc', Content: '<p>Nội dung gốc</p>' },
+    } })
+    fake.chat = async () => {
+      await db.updateTable('jobs').set({ lease_expires_at: new Date(0) }).where('id', '=', jobId).execute()
+      return { content: JSON.stringify({ ...articleReply(), FocusKeyword: 'Guitar' }) }
+    }
+    expect(await runNext()).toBe('lost')
+    expect(await composeArticle(db, jobId, publicUrl)).toBeNull()
+    expect(await recoverExpiredJobs(writer)).toBe(1)
+    expect(await db.selectFrom('ai_calls').select('status').execute()).toEqual([{ status: 'abandoned' }])
+  })
+
+  it('mất lease khi tạo lại ảnh không thay ảnh cũ hay chốt lại hạn mức', async () => {
+    await db.updateTable('customers').set({ image_monthly_limit: 2 }).where('id', '=', customerId).execute()
+    const { jobId } = await job({ generateImages: true, images: { cover: true, inline: 0 } })
+    expect(await runNext()).toBe('ready')
+    const image = await db.selectFrom('article_images').select(['id', 'media_id']).where('job_id', '=', jobId).executeTakeFirstOrThrow()
+    await regenerateImage(db, admin, jobId, image.id, 'Thử một ảnh đại diện khác')
+    const claim = (await claimImage(writer))!
+    fake.image = async () => {
+      await recoverExpiredImages(writer, new Date(Date.now() + defaultLeaseMs))
+      return undefined
+    }
+    expect(await runImage(writer, claim)).toBe('lost')
+    expect(await db.selectFrom('article_images').selectAll().where('id', '=', image.id).executeTakeFirst())
+      .toMatchObject({ status: 'ready', media_id: image.media_id, error_code: 'worker_lost' })
+    expect(await db.selectFrom('ai_calls').select('status').where('lease_token', '=', claim.leaseToken).execute())
+      .toEqual([{ status: 'abandoned' }])
+    expect(await imageBalance(db, 'company', customerId)).toMatchObject({ used: 1, reserved: 0 })
+  })
+
+  it('xét chung lịch và bài viết ngay theo thời gian, bỏ qua bài đã bị worker khác khóa', async () => {
+    const now = new Date()
+    const before = new Date(now.getTime() - 3_600_000)
+    const early = await job({}, admin, before)
+    const due = await job({ scheduleAt: new Date(before.getTime() + 1_800_000) }, admin, before)
+    const last = await job({}, admin, now)
+    await withTransaction(db, async tx => {
+      await tx.selectFrom('jobs').select('id').where('id', '=', early.jobId).forUpdate().executeTakeFirstOrThrow()
+      expect(await claimJob(writer, now)).toMatchObject({ jobId: due.jobId })
+    })
+    expect(await claimJob(writer, now)).toMatchObject({ jobId: early.jobId })
+    expect(await claimJob(writer, now)).toMatchObject({ jobId: last.jobId })
+  })
+
+  it('bỏ qua hơn 10 bài cùng nhà cung cấp bận để nhận bài dùng key riêng phía sau', async () => {
+    await db.updateTable('customers').set({ daily_limit: 100 }).where('id', '=', customerId).execute()
+    await db.updateTable('ai_providers').set({ max_concurrency: 1 }).execute()
+    await job()
+    expect(await claimJob(writer)).not.toBeNull()
+    const earlier = new Date(Date.now() - 1000)
+    for (let i = 0; i < 11; i++) await job({}, admin, earlier)
+    await saveConnection(writer, 'company', customerId, 'u1',
+      { name: 'Key', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'text', model: 'gpt-4o-mini' })
+    const own = await job({ key: { source: 'own' } }, { ...admin, role: 'customer', customerId })
+    expect(await claimJob(writer)).toMatchObject({ jobId: own.jobId })
+  })
+
+  it('yêu cầu vượt trần token không được gửi, trả lại lượt thay vì chờ vô hạn', async () => {
+    await db.updateTable('ai_providers').set({ tokens_per_minute: 1 }).execute()
+    const { jobId } = await job()
+    expect(await runNext()).toBe('failed')
+    expect(calls).toEqual([])
+    expect(await row(jobId)).toMatchObject({ error_code: 'provider_limits', attempt_count: 1 })
+    expect(await reservations(jobId)).toMatchObject([{ status: 'released' }])
+  })
+
+  it('mỗi lần gọi phải lấy lượt kể cả trong cùng bài, hủy được trong khi chờ lượt tiếp theo', async () => {
+    await db.updateTable('ai_providers').set({ requests_per_minute: 1 }).execute()
+    writer.cancelPollMs = 20
+    const { jobId } = await job()
+    const running = runNext()
+    await expect.poll(async () => (await row(jobId)).writing_stage).toBe('draft')
+    expect(await cancelJob(db, admin, jobId)).toBe('stopping')
+    expect(await running).toBe('canceled')
+    expect(calls).toEqual(['outline'])
+    expect(await db.selectFrom('ai_calls').select('stage').execute()).toEqual([{ stage: 'outline' }])
+  })
+
+  it('ngân sách luồng, số lần gọi và token dùng chung giữa các worker, kể cả lần gửi lại và tạo ảnh', async () => {
+    const text = await db.selectFrom('ai_providers').select('code').where('purpose', '=', 'text').executeTakeFirstOrThrow()
+    const studio = await db.selectFrom('ai_providers').select('code').where('purpose', '=', 'image').executeTakeFirstOrThrow()
+    await db.updateTable('ai_providers').set({ max_concurrency: 1, requests_per_minute: 2, tokens_per_minute: 200 }).execute()
+    const request = (id: string, stage: 'outline' | 'keyword' | 'image', tokens: number, retry = false) =>
+      withTransaction(db, tx => registerCall(tx, {
+        id, stage, key_mode: 'service', provider_code: stage === 'image' ? studio.code : text.code,
+        model_code: stage === 'image' ? imageModel : textModel, budget_tokens: tokens,
+      }, retry))
+    const parallel = await Promise.all([request('a', 'image', 100), request('b', 'image', 100)])
+    expect(parallel.filter(Boolean)).toHaveLength(1)
+    expect(await request('c', 'outline', 120)).toBeInstanceOf(Date)
+    expect(await request('d', 'keyword', 10)).toBeNull()
+    await db.updateTable('ai_calls').set({ status: 'succeeded', input_tokens: 50, output_tokens: 20 }).where('id', '=', 'c').execute()
+    expect(await request('e', 'keyword', 131)).toBeNull()
+    expect(await request('e', 'keyword', 130)).toBeInstanceOf(Date)
+    await db.updateTable('ai_calls').set({ requested_at: new Date(Date.now() - 61_000) }).where('id', '=', 'c').execute()
+    await db.updateTable('ai_providers').set({ tokens_per_minute: 260 }).where('code', '=', text.code).execute()
+    expect(await request('e', 'keyword', 130, true)).toBeInstanceOf(Date)
+    await db.updateTable('ai_calls').set({ status: 'succeeded', input_tokens: 5, output_tokens: 2 }).where('id', '=', 'e').execute()
+    expect(await request('f', 'outline', 1)).toBeNull()
+    await job()
+    expect(await claimJob(writer)).toBeNull()
+    await db.updateTable('ai_calls').set({ requested_at: new Date(0), compatibility_retry_at: new Date(0) }).where('id', '=', 'e').execute()
+    expect(await claimJob(writer)).not.toBeNull()
+  })
+
   it('giới hạn số bài viết cùng lúc của nhà cung cấp', async () => {
     await db.updateTable('ai_providers').set({ max_concurrency: 1 }).execute()
     await job()
@@ -783,7 +933,7 @@ describeDb('viết bài', () => {
 
     const policy = { articleRetentionDays: 30, deliveryRetentionDays: 30, cleanupIntervalMinutes: 60 }
     await expect(saveRetention(db, 'company', confirmed, { revision: 0, values: policy }, now)).rejects.toMatchObject({
-      code: 'confirm_required', details: { articles: 2, deliveries: 2 },
+      code: 'confirm_required', details: { articles: 1, deliveries: 2 },
     })
     const saved = await saveRetention(db, 'company', confirmed, { revision: 0, values: policy, confirmDeletion: true }, now)
     expect(saved).toMatchObject({ revision: 1, retention: policy, retentionChangedAt: now })
@@ -794,7 +944,7 @@ describeDb('viết bài', () => {
     expect(await deleteOldData(db, { articleRetentionDays: 10, deliveryRetentionDays: 10 }, now)).toEqual({ articles: 0, deliveries: 0 })
 
     const due = new Date(now.getTime() + 61 * 60_000)
-    expect(await runScheduledRetention(db, due)).toEqual({ articles: 1, deliveries: 1 })
+    expect(await runScheduledRetention(db, due)).toEqual({ articles: 1, deliveries: 2 })
     const left = await db.selectFrom('jobs').select('id').where('id', 'in', ids).execute()
     expect(left.map(item => item.id).sort()).toEqual([sending, recent].sort())
     expect(await db.selectFrom('deliveries').select(['job_id', 'status']).execute()).toEqual([{ job_id: sending, status: 'pending' }])

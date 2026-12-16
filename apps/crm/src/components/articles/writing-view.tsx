@@ -12,7 +12,7 @@ import { Badge, Button, Notice, StatusBadge, type Status } from '@/components/ui
 import type { ProgressStep } from '@/server/progress'
 import type { LiveFinding, WritingLive } from '@/server/writing'
 import { ArticleAction } from './actions'
-import { credit, number } from './format'
+import { deliveryDescription, number, quotaText, sendState, stopRefund } from './format'
 import dialog from './progress-dialog.module.css'
 import styles from './writing-view.module.css'
 
@@ -41,30 +41,16 @@ function describe(data: WritingLive, step: ProgressStep) {
   }
 }
 
-function quotaText(data: WritingLive) {
-  const { quota } = data
-  if (data.ownKey) return 'Dùng API key riêng, không trừ hạn mức'
-  if (!quota) return 'Gói không giới hạn'
-  const credits = quota.unit === 'credits'
-  const held = credits ? credit(quota.held, 'up') + ' Credit' : number(quota.held) + ' bài'
-  if (quota.status === 'reserved') return credits ? `Đang giữ ${held}, chỉ trừ chi phí thật` : `Đang giữ ${held} trong hạn mức`
-  if (quota.status === 'released') return `Hoàn ${held}`
-  if (!credits) return `Đã trừ ${number(quota.used ?? 0)} bài`
-  const back = Math.max(0, quota.held - (quota.used ?? 0))
-  return `Trừ ${credit(quota.used ?? 0, 'up')} Credit` + (back ? `, hoàn ${credit(back, 'down')}` : '')
-}
-
 type Props = {
   initial: WritingLive
   /** Nhãn trạng thái giao bài và nguồn yêu cầu đã tính ở server. */
-  send: [Status, string]
   source: string
   languages: ReactNode
   canDelete: boolean
   canRewrite: boolean
 }
 
-export function WritingView({ initial, send, source, languages, canDelete, canRewrite }: Props) {
+export function WritingView({ initial, source, languages, canDelete, canRewrite }: Props) {
   const router = useRouter()
   const [data, setData] = useState(initial)
   const [offset, setOffset] = useState(() => initial.serverNow - Date.now())
@@ -76,9 +62,11 @@ export function WritingView({ initial, send, source, languages, canDelete, canRe
   const [pending, start] = useTransition()
   const visual = useRef<HTMLDivElement>(null)
   const live = active(data.status)
+  const follow = live || data.delivery === 'pending' || data.delivery === 'sending'
+  const send = sendState({ delivery: data.delivery, publication_canceled_at: data.publicationCanceled, delivery_history_removed_at: data.deliveryHistoryRemoved })
 
   useEffect(() => {
-    if (!live) return
+    if (!follow) return
     let alive = true
     let timer: number | undefined
     async function poll() {
@@ -89,13 +77,13 @@ export function WritingView({ initial, send, source, languages, canDelete, canRe
         setOffset(next.serverNow - Date.now())
         setLost(false)
         if (next.status === 'failed') { router.refresh(); return }
-        if (!active(next.status)) { setConfirming(false); return }
+        if (!active(next.status)) setConfirming(false)
       } catch { if (alive) setLost(true) }
       if (alive) timer = window.setTimeout(poll, document.hidden ? 8000 : 3000)
     }
     timer = window.setTimeout(poll, 3000)
     return () => { alive = false; window.clearTimeout(timer) }
-  }, [data.id, live, router])
+  }, [data.id, follow, router])
 
   useEffect(() => {
     if (!live) return
@@ -141,38 +129,36 @@ export function WritingView({ initial, send, source, languages, canDelete, canRe
     : data.status === 'scheduled' ? ['wait', 'Chờ đến lịch'] : queued ? ['wait', data.queuePosition ? `Chờ viết · vị trí ${data.queuePosition}` : 'Chờ viết']
     : ['running', `${data.stage ? headlines[data.stage] : 'Đang viết'} · ${stepLabel}`]
   const eyebrow = done ? 'Hoàn tất' : stopped ? 'Đã dừng' : data.status === 'scheduled' ? 'Đã lên lịch' : queued ? 'Trong hàng chờ'
-    : stopping ? 'Đang dừng' : `AI đang làm · bước ${stepLabel}`
+    : stopping ? 'Đang dừng' : `Bước ${stepLabel}`
   const headline = done ? 'Đã viết xong' : stopped ? data.stoppedStep ? `Đã dừng ở bước ${names[data.stoppedStep]}` : 'Đã dừng trước khi viết'
     : stopping ? 'Đang dừng viết' : data.status === 'scheduled' ? 'Đang chờ đến lịch' : queued ? 'Đang chờ tới lượt'
     : data.stage === 'images' ? `Đang tạo ảnh (${data.images.done}/${data.images.total})` : data.stage ? headlines[data.stage] : 'Đang bắt đầu viết'
   const ahead = data.queuePosition ? data.queuePosition - 1 : 0
   const description = done ? [data.wordCount && `${number(data.wordCount)} từ`, data.seoScore != null && `SEO ${data.seoScore}/100`,
-    data.images.total && `${data.images.done} ảnh`].filter(Boolean).join(' · ') + '. Bài giữ trong CRM, bấm Gửi bài khi muốn đăng.'
-    : stopped ? `Bạn đã dừng bài này.${data.quota?.status === 'released' && !data.ownKey ? ' Phần hạn mức chưa dùng đã được hoàn lại,' : ''} yêu cầu vẫn được giữ để viết lại.`.replace('. yêu', '. Yêu')
-    : stopping ? 'Đang hủy bước đang chạy và chốt chi phí. Bài sẽ dừng trong vài giây.'
+    data.images.total && `${data.images.done} ảnh`].filter(Boolean).join(' · ') + '. ' + deliveryDescription(data)
+    : stopped ? 'Bạn đã dừng bài này. Yêu cầu vẫn được giữ để viết lại.'
+    : stopping ? 'Đang dừng viết và chốt chi phí.'
     : data.status === 'scheduled' ? 'Bài sẽ tự bắt đầu viết khi đến giờ hẹn, bạn không cần mở trang này.'
-    : queued ? (ahead ? `Còn ${number(ahead)} bài trước bài này. ` : '') + 'Bài sẽ bắt đầu ngay khi có luồng viết trống.'
-    : data.stage ? describe(data, data.stage) : 'Worker vừa nhận bài và đang chuẩn bị bước đầu tiên.'
+    : queued ? (ahead ? `Còn ${number(ahead)} bài trước bài này. ` : '') + 'Hệ thống sẽ tự bắt đầu khi đến lượt.'
+    : data.stage ? describe(data, data.stage) : 'Đã nhận yêu cầu và đang chuẩn bị bước đầu tiên.'
   const writing = data.writingSince ? Math.max(0, Math.floor(((data.finishedAt ?? now + offset) - data.writingSince) / 1000)) : 0
   const remaining = data.typical && data.status === 'writing' ? data.typical - writing : null
   const estimate = done ? `Xong lúc ${vnTime(data.finishedAt ?? data.serverNow)}` : stopped ? 'Không còn chạy'
     : queued && data.typical ? `Viết khoảng ${Math.max(1, Math.round(data.typical / 60))} phút khi tới lượt`
-    : remaining == null ? 'Thường xong trong 3–5 phút' : remaining > 60 ? `Còn khoảng ${Math.ceil(remaining / 60)} phút` : remaining > 0 ? 'Còn chưa tới 1 phút' : 'Sắp xong'
+    : remaining == null || remaining <= 0 ? null : remaining > 60 ? `Còn khoảng ${Math.ceil(remaining / 60)} phút` : 'Còn khoảng 1 phút'
   const elapsed = done ? `Tổng ${duration(seconds)}` : queued ? `Đã chờ ${duration(seconds)}` : `Đã chạy ${duration(seconds)}`
 
   const title = data.title ?? data.keyword
-  const subtitle = data.title ? `Từ khóa chính: ${data.keyword}`
-    : data.stage === 'outline' ? 'Từ khóa chính · AI đang đặt tiêu đề cho bài' : 'Từ khóa chính · AI đặt tiêu đề khi lập dàn ý'
-  const refund = data.ownKey ? 'Phần đã viết dở sẽ bị bỏ.' : !data.quota ? ''
-    : queued ? 'Hạn mức đã giữ được hoàn lại ngay.'
-    : data.quota.unit === 'credits' ? 'Hoàn lại phần Credit chưa dùng, chỉ trừ phần AI đã chạy.' : 'Hạn mức đã giữ được hoàn lại.'
+  const subtitle = data.title ? `Từ khóa chính · ${data.keyword}`
+    : data.stage === 'outline' ? 'Đang đặt tiêu đề theo từ khóa' : 'Từ khóa chính · Tiêu đề được đặt khi lập dàn ý'
+  const refund = stopRefund(data)
 
   return <>
     <div className={styles.head}>
       <div>
         <div className={styles.badges}>
           <StatusBadge status={tone}>{badge}</StatusBadge><StatusBadge status={send[0]}>{send[1]}</StatusBadge>
-          <Badge>{data.domain}</Badge><Badge>{source}</Badge>
+          <span className={styles.context}>{data.domain} · {source}</span>
         </div>
         <h1>{title}</h1>
         <p className={styles.keyword}><Search15 />{subtitle}</p>
@@ -208,14 +194,14 @@ export function WritingView({ initial, send, source, languages, canDelete, canRe
       </div>
       <div className={styles.status}>
         <p className={styles.eyebrow}>{eyebrow}</p>
-        <h2 aria-live="polite"><span className={live && !queued && !stopping ? 'pulse-dot' : undefined} />{headline}</h2>
+        <h2 aria-live="polite"><span />{headline}</h2>
         <p className={styles.lead}>{description}</p>
         <div className={styles.meta}>
           <span><Clock15 />{elapsed}</span>
-          <span><Hourglass15 />{estimate}</span>
+          {estimate && <span><Hourglass15 />{estimate}</span>}
           <span><Coin15 />{quotaText(data)}</span>
         </div>
-        <ol className={styles.steps} style={{ gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))` }}>
+        <ol className={styles.steps}>
           {steps.map((step, i) => {
             const state = done || i < currentIndex ? 'done' : i === currentIndex ? stopped ? 'stopped' : 'running' : 'todo'
             const time = data.durations[step]
@@ -236,7 +222,7 @@ export function WritingView({ initial, send, source, languages, canDelete, canRe
     <nav className={styles.tabs} aria-label="Chi tiết bài">
       <span aria-current="page">Bài viết</span>
       {['Biên tập', 'Giao bài', 'Kỹ thuật'].map(label => <span key={label} aria-disabled="true">{label}</span>)}
-      <small><Lock14 />{done ? 'Bài đã xong · mở bài để biên tập và gửi về website' : 'Biên tập, Giao bài và Kỹ thuật mở khi bài viết xong'}</small>
+      <small><Lock14 />{done ? 'Bài đã xong · mở bài để xem chi tiết' : 'Biên tập, Giao bài và Kỹ thuật mở khi bài viết xong'}</small>
     </nav>
 
     <div className={styles.layout}>
@@ -274,26 +260,24 @@ type StageProps = { data: WritingLive, queued: boolean, stopping: boolean, canDe
 /** Khung kết quả của bước đang chạy. */
 function Stage({ data, queued, stopping, canDelete, canRewrite, onOpen }: StageProps) {
   if (data.status === 'ready') {
-    return <Panel title="Hoàn tất" description="Mở bài để đọc, biên tập và gửi về website"
+    return <Panel title="Hoàn tất" description="Mở bài để đọc, biên tập và xem trạng thái giao"
       badge={<StatusBadge status="success">Xong lúc {vnTime(data.finishedAt ?? data.serverNow)}</StatusBadge>}>
       <div className={styles.center}>
         <span className={styles.big} data-tone="success"><Check20 /></span>
         <h3>Bài viết đã sẵn sàng</h3>
         <p>{[data.wordCount && `${number(data.wordCount)} từ`, data.seoScore != null && `SEO ${data.seoScore}/100`, data.images.total && `${data.images.done} ảnh`]
-          .filter(Boolean).join(' · ')}. Bài đang giữ trong CRM, chưa gửi về website.</p>
+          .filter(Boolean).join(' · ')}. {deliveryDescription(data)}</p>
         <Button onClick={onOpen}>Mở bài viết<ArrowRight /></Button>
       </div>
     </Panel>
   }
   if (data.status === 'canceled') {
-    const refund = data.quota?.status === 'released' && !data.ownKey
-      ? `Đã hoàn lại ${data.quota.unit === 'credits' ? credit(data.quota.held, 'up') + ' Credit' : number(data.quota.held) + ' bài'} chưa dùng. ` : ''
     return <Panel title="Đã dừng viết" description="Yêu cầu vẫn được giữ để viết lại"
       badge={data.canceledAt ? <Badge>Dừng lúc {vnTime(data.canceledAt)}</Badge> : null}>
       <div className={styles.center}>
         <span className={styles.big}><Pause22 /></span>
         <h3>{data.stoppedStep ? `Đã dừng ở bước ${names[data.stoppedStep]}` : 'Đã dừng trước khi viết'}</h3>
-        <p>{refund}Yêu cầu vẫn được giữ, bạn có thể viết lại hoặc xóa bài.</p>
+        <p>{quotaText(data)}. Yêu cầu vẫn được giữ, bạn có thể viết lại hoặc xóa bài.</p>
         <div className={styles.actions}>
           {canDelete && <ArticleAction operation="delete" ids={[data.id]} keyword={data.keyword} detail variant="secondary">Xóa bài</ArticleAction>}
           {canRewrite && <ArticleAction operation="rewrite" ids={[data.id]} keyword={data.keyword} detail images={data.images.total > 0} own={data.ownKey} variant="primary" />}
@@ -327,7 +311,7 @@ const Shimmer = ({ width }: { width: number | string }) => <span className={styl
 function Queue({ data }: { data: WritingLive }) {
   const scheduled = data.status === 'scheduled'
   const items = [...data.queue, { id: data.id, keyword: data.keyword + ' · bài này', domain: data.domain, current: true }]
-  const held = data.ownKey ? 'Dùng API key riêng, không giữ hạn mức.' : data.quota?.unit === 'credits' ? 'Credit chỉ đang được giữ, chưa bị trừ.' : 'Hạn mức chỉ đang được giữ, chưa bị trừ.'
+  const held = quotaText(data)
   return <Panel title={scheduled ? 'Đã lên lịch' : 'Hàng chờ viết'} description={scheduled ? 'Bài tự bắt đầu viết khi đến giờ hẹn' : 'Các bài xếp trước bài này'}
     badge={!scheduled && data.queuePosition ? <StatusBadge status="wait">Vị trí {number(data.queuePosition)}</StatusBadge> : null}>
     <ol className={styles.queue}>

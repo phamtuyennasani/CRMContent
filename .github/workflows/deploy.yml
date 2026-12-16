@@ -24,6 +24,17 @@ jobs:
     name: Kiểm tra
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: crm_ci_local
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pcrm_ci_local"
+          --health-interval=5s --health-timeout=5s --health-retries=30
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -33,7 +44,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm test
+      - name: Kiểm thử đầy đủ với MySQL tạm và Chrome
+        run: pnpm test:db
+        env:
+          TEST_DATABASE_URL: mysql://root:crm_ci_local@127.0.0.1:${{ job.services.mysql.ports[3306] }}/crm_ci_test?allowPublicKeyRetrieval=true
+          CRM_BROWSER_TESTS: '1'
 
   deploy:
     name: Deploy lên VPS

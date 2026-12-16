@@ -23,7 +23,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
       .select(['s.id', 's.domain', 's.customer_id', 'c.name as customer']).orderBy('c.name').orderBy('s.domain').execute(),
     availableModels(db, 'text'),
     db.selectFrom('ai_providers').select(['code', 'display_name']).execute(),
-    db.selectFrom('model_prices').select('model_code').distinct().where('pricing_mode', '!=', 'image')
+    db.selectFrom('model_prices as p')
+      .innerJoin('ai_models as m', join => join.onRef('m.code', '=', 'p.model_code').onRef('m.provider_code', '=', 'p.provider_code'))
+      .select('p.model_code').distinct().where('pricing_mode', '!=', 'image')
       .where('effective_at', '<=', new Date()).execute(),
     readKeywordSettings(db),
     db.selectFrom('keyword_analyses as k').innerJoin('sites as s', 's.id', 'k.site_id')

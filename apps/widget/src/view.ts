@@ -7,9 +7,12 @@ export const view = `
   <button type="button" class="primary launch">${icons.launch}Viết bài AI</button>
   <dialog aria-labelledby="ai-title" aria-describedby="ai-subtitle">
     <header class="modal-header">
-      <span class="tile">${icons.spark}</span>
       <div class="heading-group">
-        <div class="eyebrow"></div>
+        <div class="byline">
+          <span class="tile">${icons.page}</span>
+          <span>Bàn biên tập</span>
+          <span class="eyebrow"></span>
+        </div>
         <h2 id="ai-title"></h2>
         <p id="ai-subtitle"></p>
       </div>
@@ -26,16 +29,19 @@ export const view = `
           <div class="quota">
             <div class="balance">
               <div><strong></strong><span></span></div>
-              <div class="meter" hidden><i></i></div>
+              <div class="meter" hidden>
+                <small>Tỷ lệ giữ dự kiến <b></b></small>
+                <div><i></i></div>
+              </div>
             </div>
             <div class="key-panel" hidden>
-              <strong>Nguồn key</strong>
-              <div class="private-source" role="group" aria-label="Nguồn key">
+              <strong>Nguồn viết</strong>
+              <div class="private-source" role="group" aria-label="Nguồn viết">
                 <button type="button" value="service">Key trong CRM</button>
                 <button type="button" value="web">Key trên website</button>
                 <button type="button" value="connection">Key đã lưu trong CRM</button>
               </div>
-              <small>Phí AI tính vào key của bạn, không trừ hạn mức.</small>
+              <small></small>
             </div>
             <label class="own-key-option" hidden>Dùng key riêng<input class="own-key-toggle switch" role="switch" type="checkbox"></label>
           </div>
@@ -46,16 +52,17 @@ export const view = `
             <span class="language-targets" hidden>${icons.arrow} Tự dịch sang</span>
           </div>
           <div class="model-label field">Model AI<input name="model" aria-label="Model AI" placeholder="gpt-4.1" maxlength="160" required></div>
-          <div class="fixed-model field" hidden>Model AI<div>${icons.search}<span></span><small class="hold">Key riêng</small></div></div>
-          <label class="field">Từ khóa
-            <input name="keyword" maxlength="500" placeholder="Nhập từ khóa chính" required aria-describedby="keyword-hint">
-            <span class="hint" id="keyword-hint">Viết như câu người đọc gõ tìm <span class="counter"></span></span>
+          <div class="fixed-model field" hidden>Model AI<div><span></span><small class="hold">Key riêng</small></div></div>
+          <label class="field keyword-field">
+            <span class="field-label">Từ khóa chính <span class="counter"></span></span>
+            <input name="keyword" maxlength="500" placeholder="Cách chọn bàn ăn cho căn hộ nhỏ" required aria-describedby="keyword-hint">
+            <span class="hint" id="keyword-hint">Dùng cụm từ người đọc sẽ tìm kiếm</span>
           </label>
           <div class="grid">
             <div class="field">Giọng văn<select name="tone" required></select></div>
             <div class="field">Phong cách<select name="style" required></select></div>
             <div class="field length-field">
-              <label for="ai-length">Độ dài</label>
+              <label for="ai-length">Độ dài <span class="optional">(từ)</span></label>
               <div class="stepper">
                 <button type="button" aria-label="Giảm độ dài">−</button>
                 <div><input name="length" id="ai-length" type="number" min="600" max="2500" step="1" required><span aria-hidden="true"></span></div>
@@ -63,17 +70,19 @@ export const view = `
               </div>
             </div>
           </div>
-          <label class="field"><span>Hướng dẫn thêm <span class="optional">· tùy chọn</span></span>
-            <textarea name="instructions" maxlength="4000" rows="2" placeholder="Nhấn mạnh độ bền với khí hậu nồm ẩm, có bảng so sánh giá"></textarea>
+          <label class="field"><span class="field-label">Hướng dẫn thêm <span class="optional">Tùy chọn</span></span>
+            <textarea name="instructions" maxlength="4000" rows="2" placeholder="Nêu đối tượng đọc, nội dung cần nhấn mạnh hoặc ví dụ muốn đưa vào bài"></textarea>
           </label>
           <div class="options">
             <label class="research-option">
-              <span>Dùng dữ liệu tìm kiếm web<small>AI đọc nguồn mới nhất</small></span>
+              ${icons.globe}
+              <span>Tra cứu trên web<small>Tham khảo kết quả tìm kiếm</small></span>
               <input name="use_research" type="checkbox" class="switch" role="switch" checked>
             </label>
             <label class="image-option" hidden>
-              <input class="image-toggle" type="checkbox" checked>
+              ${icons.image}
               <span>Tạo ảnh cho bài viết<small class="image-note">1 ảnh đại diện và 2 ảnh trong bài</small></span>
+              <input class="image-toggle switch" type="checkbox" role="switch" checked>
             </label>
           </div>
           <div class="image-source" hidden>
@@ -86,7 +95,7 @@ export const view = `
           </div>
         </div>
       </div>
-      <footer><small class="quote"></small><button type="submit" class="primary submit">Viết ngay${icons.next}</button></footer>
+      <footer><small class="quote" role="status" aria-atomic="true"></small><button type="submit" class="primary submit">Viết ngay${icons.next}</button></footer>
     </form>
     <section class="activity" aria-label="Tiến trình viết bài" tabindex="-1" hidden>
       <div class="scroll">
@@ -100,7 +109,7 @@ export const view = `
           </div>
         </div>
         <ol class="steps"></ol>
-        <p class="writing-hint">Thường xong trong 3–5 phút. Thời gian mỗi bước tùy model AI nên không hiện phần trăm.</p>
+        <p class="writing-hint">Bạn có thể thu nhỏ cửa sổ và mở lại để xem tiến độ</p>
       </div>
       <footer>
         <small>Dừng chờ thì bài vẫn được viết và lưu trong CRM.</small>
@@ -128,7 +137,7 @@ export const view = `
     <section class="preview" aria-label="Xem trước bài viết" hidden>
       <div class="scroll">
         <div class="preview-versions">
-          <div class="versions-header">Bản xem trước<span class="translation-summary" role="status"></span></div>
+          <div class="versions-header">Ngôn ngữ<span class="translation-summary" role="status"></span></div>
           <div class="preview-language" role="tablist" aria-label="Ngôn ngữ xem trước"></div>
         </div>
         <div class="preview-content" id="ai-preview-content" role="tabpanel" tabindex="0">
@@ -143,19 +152,19 @@ export const view = `
             <span class="words"></span><span class="image-count"></span><span class="criteria"></span>
           </div>
           <details class="metadata-details">
-            <summary>Thông tin SEO <span>Tiêu đề, mô tả, slug</span></summary>
+            <summary>Thông tin SEO <span>Tiêu đề, mô tả, slug</span>${icons.chevron}</summary>
             <dl class="metadata"></dl>
             <section class="seo-review" aria-label="Kết quả kiểm tra SEO từ CRM" hidden>
               <p class="seo-summary"></p>
               <p class="seo-repair"></p>
-              <p>Điểm là checklist biên tập nội bộ, không bảo đảm thứ hạng tìm kiếm. Người biên tập cần kiểm tra nội dung trước khi xuất bản. Tiêu chí chưa áp dụng không tính vào điểm.</p>
+              <p>Điểm chỉ tính các tiêu chí áp dụng cho bài này và không bảo đảm thứ hạng tìm kiếm.</p>
               <p class="seo-details-label"></p><ul class="seo-findings"></ul>
             </section>
           </details>
           <section class="image-files" aria-label="Ảnh của bài" hidden>
             <header>
-              <div><strong>Ảnh của bài</strong><small>Tải về, đăng lên website rồi chèn vào chỗ ghi chú [Chèn ảnh …] trong nội dung.</small></div>
-              <button type="button" class="secondary download-all">Tải tất cả</button>
+              <div><strong>Ảnh của bài</strong><small>Tải ảnh lên website rồi thay các ghi chú [Chèn ảnh …] trong bài.</small></div>
+              <button type="button" class="secondary download-all">${icons.download}Tải tất cả</button>
             </header>
             <ul class="image-list"></ul>
           </section>
@@ -167,14 +176,14 @@ export const view = `
         <button type="button" class="secondary translate" hidden>Dịch sang các ngôn ngữ khác</button>
       </div>
       <footer>
-        <small>Bài được tạo với hỗ trợ AI. Hãy đối chiếu dữ kiện trước khi đăng.</small>
+        <small>Kiểm tra dữ kiện trong bản nháp AI trước khi đăng</small>
         <button type="button" class="secondary rewrite">Viết lại</button>
-        <button type="button" class="primary accept" aria-describedby="translation-hint">Áp dụng vào form</button>
+        <button type="button" class="primary accept" aria-describedby="translation-hint">${icons.check}Điền bản nháp</button>
       </footer>
     </section>
     <dialog class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-hint">
       <span class="tile">${icons.warning}</span>
-      <h3 id="confirm-title">Form đang có nội dung</h3>
+      <h3 id="confirm-title">Bài viết đã có nội dung</h3>
       <p id="confirm-hint"></p>
       <div>
         <button type="button" class="secondary keep" autofocus>Giữ nội dung cũ</button>
@@ -185,7 +194,7 @@ export const view = `
   <div class="pill" hidden><strong></strong><span></span><button type="button" class="primary reopen">Mở</button></div>
   <div class="toast" hidden>
     <span class="tile">${icons.success}</span>
-    <div role="status"><strong>Đã điền bản nháp vào form</strong><p></p>
+    <div role="status"><strong>Đã điền bản nháp vào bài viết</strong><p></p>
       <button type="button" class="secondary download-images" hidden>Tải ảnh của bài</button></div>
     <button type="button" class="icon-button dismiss" aria-label="Đóng thông báo">${icons.close}</button>
   </div>

@@ -1,10 +1,8 @@
 import { sql, withTransaction, type Tx } from '@crm/db'
 import { z } from 'zod'
 import { consume } from '../rate-limit.ts'
-import { planActive, planOf } from '../customers/plan.ts'
-import { creditHold, imageBalance, imageCreditHold, reserveQuota } from '../customers/quota.ts'
-import { refundCanceled } from '../jobs/create.ts'
-import { availableModels } from '../ai/providers.ts'
+import { imageBalance, imageCreditHold } from '../customers/quota.ts'
+import { refundCanceled, repriceSchedule, validateScheduleTime } from '../jobs/create.ts'
 import { contentIdSchema } from '../sites/catalog.ts'
 import { normalizeInternalUrl, searchTerms } from '../sites/urls.ts'
 import { validateWritingLanguage, type LanguageConfig } from '../writing/languages.ts'
@@ -117,7 +115,7 @@ async function listModels(ctx: PublicContext, request: PublicRequest) {
   const { plan, data, imageModels } = await modelsFor(ctx.db, ctx.mode, site.customerId)
   return json(200, {
     key_mode: keyModeOf(plan), data, ...(imageModels.length ? { image_models: imageModels } : {}),
-    ...await widgetQuota(ctx.db, site.customerId, false),
+    ...await widgetQuota(ctx.db, site.customerId, false, ctx.mode),
   }, { 'Cache-Control': 'no-store' })
 }
 
@@ -125,7 +123,7 @@ async function usage(ctx: PublicContext, request: PublicRequest) {
   const site = await authenticateSite(ctx.db, request)
   const { date } = z.object({ date: periodSchema.optional() }).parse(queryOf(request))
   const { data } = await modelsFor(ctx.db, ctx.mode, site.customerId)
-  return json(200, await usageFor(ctx.db, site.customerId, date ? dayStart(date) : new Date(), data.map(model => model.model)))
+  return json(200, await usageFor(ctx.db, site.customerId, date ? dayStart(date) : new Date(), data.map(model => model.model), ctx.mode))
 }
 
 async function listArticles(ctx: PublicContext, request: PublicRequest) {
@@ -166,11 +164,12 @@ function scheduleView(row: JobView) {
 
 async function listSchedules(ctx: PublicContext, request: PublicRequest) {
   const site = await authenticateSite(ctx.db, request)
-  const { from, to, cursor, limit, status = 'scheduled' } = listFields.parse(queryOf(request))
+  const { from, to, q, cursor, limit, status = 'scheduled' } = listFields.parse(queryOf(request))
   const after = readCursor(cursor)
   let query = jobQuery(ctx.db).where('j.site_id', '=', site.id).where('j.customer_id', '=', site.customerId).where('j.mode', '=', 'scheduled').where('j.scheduled_at', 'is not', null)
   if (from) query = query.where('j.scheduled_at', '>=', dayStart(from))
   if (to) query = query.where('j.scheduled_at', '<', dayEnd(to))
+  if (q) query = query.where(sql<boolean>`locate(${q}, j.keyword) > 0`)
   if (status !== 'all') query = query.where('j.status', '=', status)
   if (after) query = query.where(eb => eb.or([eb('j.scheduled_at', '>', after[0]), eb.and([eb('j.scheduled_at', '=', after[0]), eb('j.id', '>', after[1])])]))
   const rows = await query.orderBy('j.scheduled_at').orderBy('j.id').limit(limit + 1).execute()
@@ -207,7 +206,7 @@ async function patchSchedule(ctx: PublicContext, request: PublicRequest, jobId: 
     }
     const inputs = await tx.selectFrom('job_inputs').selectAll().where('job_id', '=', job.id).executeTakeFirstOrThrow()
     const when = patch.scheduled_at ? new Date(patch.scheduled_at) : job.scheduled_at!
-    if (patch.scheduled_at && when <= new Date()) throw new ApiError(400, 'invalid_schedule_time', 'Giờ hẹn phải ở tương lai.')
+    if (patch.scheduled_at) validateScheduleTime(when)
     const languages = (patch.languages ?? inputs.languages ?? undefined) as LanguageConfig | undefined
     const writing = {
       model: patch.model ?? job.model_code, keyword: patch.keyword ?? job.keyword, tone: patch.tone ?? job.tone, style: patch.style ?? job.style,
@@ -222,37 +221,16 @@ async function patchSchedule(ctx: PublicContext, request: PublicRequest, jobId: 
     const group = await tx.selectFrom('article_groups').select('original_locale').where('id', '=', job.group_id).executeTakeFirstOrThrow()
     if (writing.languages && writing.languages.source !== group.original_locale) throw new ApiError(409, 'article_language_conflict', 'Không thể đổi ngôn ngữ gốc của nhóm bài đã tạo.')
 
-    const customer = await tx.selectFrom('customers').selectAll().where('id', '=', site.customerId).executeTakeFirstOrThrow()
-    const models = (await tx.selectFrom('customer_models').select('model_code').where('customer_id', '=', site.customerId).execute()).map(row => row.model_code)
-    const plan = planOf(customer, models)
-    let modelCode = job.model_code
-    let providerCode = job.provider_code
     let connection = job.connection_encrypted
-    let credit
     if (job.key_mode === 'service') {
-      if (plan.kind === 'own' || plan.kind !== job.quota_mode) throw new ApiError(409, 'quota_mode_changed', 'Gói viết bài đã thay đổi. Hãy tạo lịch mới để dùng gói hiện tại.')
       if (writing.provider || writing.base_url || writing.api_key || writing.keyAI) throw new ApiError(400, 'personal_key_not_allowed', 'Khách hàng dùng quota không được gửi key AI cá nhân.')
-      if (!planActive(plan, when)) throw new ApiError(403, 'package_inactive', 'Ngày viết nằm ngoài thời hạn gói.')
-      if (plan.maxLength !== null && writing.length > plan.maxLength) throw new ApiError(400, 'length_limit', 'Độ dài bài vượt giới hạn của gói.', { max_length: plan.maxLength })
-      const model = (await availableModels(ctx.db, 'text')).find(item => item.code === writing.model)
-      if (!model) throw new ApiError(400, 'model_unavailable', 'Model hiện không được cung cấp.', { model: writing.model })
-      if (plan.kind === 'articles' && !plan.models.includes(model.code)) throw new ApiError(403, 'model_not_allowed', 'Gói hiện tại chưa cấp quyền dùng model này.')
-      modelCode = model.code
-      providerCode = model.providerCode
-      if (plan.kind === 'credits') {
-        credit = await creditHold(tx, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, words: writing.length, textModel: model.code,
-          imageModel: job.generate_images && job.image_provider_code !== 'own' ? job.image_model_code : null, images: (job.image_cover ? 1 : 0) + job.inline_images, at: when })
-      }
-      // Giữ lại hạn mức theo giờ, model và độ dài mới. Lỗi thì transaction trả về như cũ.
-      await tx.deleteFrom('quota_reservations').where('job_id', '=', job.id).where('charge_key', '=', 'article').where('status', '=', 'reserved').execute()
-      await reserveQuota(tx, { customerId: site.customerId, jobId: job.id, when, keyMode: 'service', ...(credit ? { credit } : {}) })
     } else {
       const reuse = writing.model === job.model_code && !writing.provider && !writing.base_url && !writing.api_key && !writing.keyAI
       if (!reuse) connection = sealOwnConnection({ ...writing, use_research: writing.use_research } as Writing, ctx.encryptionKey, job.connection_encrypted)
-      modelCode = writing.model
     }
+    const pricing = await repriceSchedule(tx, ctx.mode, job, when, writing.model, writing.length, connection)
     await tx.updateTable('jobs').set({
-      scheduled_at: when, available_at: when, model_code: modelCode, provider_code: providerCode, connection_encrypted: connection,
+      scheduled_at: when, available_at: when, ...pricing, connection_encrypted: connection,
       keyword: writing.keyword, tone: writing.tone, style: writing.style, target_words: writing.length, use_research: writing.use_research ? 1 : 0,
       locale: writing.locale ?? job.locale, version: job.version + 1, ...(job.publish_at ? { publish_at: when } : {}),
     }).where('id', '=', job.id).execute()
@@ -465,7 +443,7 @@ async function widgetModels(ctx: PublicContext, request: PublicRequest, site: Wi
   }
   return json(200, {
     crm_mode: ctx.mode,
-    service: plan.kind === 'own' ? null : { ...await widgetQuota(ctx.db, site.customerId, true), quota_mode: plan.kind, data },
+    service: plan.kind === 'own' ? null : { ...await widgetQuota(ctx.db, site.customerId, true, ctx.mode), quota_mode: plan.kind, data },
     connections: saved.text.map(row => ({ id: row.id, name: row.name, model: row.model })),
     images: { service: serviceImages, connection: Boolean(saved.image) },
     research: (await researchAccess(ctx.db, ctx.mode, site.customerId)).available,

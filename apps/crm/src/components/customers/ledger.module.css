@@ -1,40 +1,37 @@
-.ledger { display: grid; align-items: start; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.ledger { display: grid; align-items: start; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .ledger[data-open=true] { grid-template-columns: minmax(0, 1fr) 340px; }
-.table td { padding-block: 13px; }
+.table td { padding-block: 12px; }
 .table th:first-child { width: 29%; }
 .table th:nth-child(2), .table td:nth-child(2) { white-space: nowrap; }
-.table tbody tr[data-current=true] { background: #fff8f1; }
-.state { display: flex; align-items: center; gap: 8px; }
-.state svg { width: 11px; }
+.table tbody tr[data-current=true] { background: var(--accent-tint); }
+.state { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@container records (width < 920px) { .state { justify-content: flex-end; } }
 .scrim { display: none; }
 .panel {
-  padding: 22px;
-  border: 0;
-  box-shadow: 0 24px 30px #18201c24;
+  padding: 20px;
   display: grid;
-  gap: 14px;
+  gap: 16px;
   overflow-wrap: anywhere;
 }
 .panel header { display: flex; align-items: center; justify-content: space-between; }
-.panel h2 { margin-top: 2px; font: 600 18px/23px var(--font-title); }
+.panel h2 { margin-top: 4px; font: var(--type-card); }
 .panel small { font: var(--type-caption-medium); color: var(--ink-3); display: block; }
-/* Lời nhắn "Lý do" trong thiết kế: chữ nâu #5e2e0b, bo 12, phần dẫn đậm. */
-.panel :global(.notice-warning) { color: #5e2e0b; border-radius: 12px; }
-.panel :global(.notice-warning) strong { font-weight: 700; }
-.panel dl { margin: 0; font: 400 14px/17px var(--font-ui); }
-.panel dl div { display: flex; gap: 12px; justify-content: space-between; padding: 9px 0; }
+.panel :global(.notice-warning) strong { font-weight: 600; }
+.panel dl { margin: 0; font: var(--type-secondary); }
+.panel dl div { display: flex; gap: 12px; justify-content: space-between; padding: 8px 0; }
 .panel dl div + div { border-top: 1px solid var(--line-subtle); }
 .panel dt { color: var(--ink-3); flex: none; }
 .panel dd { margin: 0; text-align: right; font-weight: 500; }
-.panel form { display: grid; gap: 14px; font: var(--type-small); }
+.panel form { display: grid; gap: 16px; font: var(--type-small); }
 .panel input { font-weight: 600; }
-.panel :global(.hint) { margin-top: -2px; color: var(--ink-2); }
+.panel :global(.hint) { color: var(--ink-2); }
 @media (width < 1370px) {
   .ledger[data-open=true] { grid-template-columns: minmax(0, 1fr); }
   /* Bảng đối soát nổi bên phải màn hình, có lớp mờ phía sau. Không tự mở khi vừa vào trang (data-auto). */
   .scrim { display: block; position: fixed; inset: 0; z-index: 20; background: #18201c33; }
   .panel {
     position: fixed;
+    box-shadow: var(--shadow-dialog);
     z-index: 21;
     top: 12px;
     right: 12px;

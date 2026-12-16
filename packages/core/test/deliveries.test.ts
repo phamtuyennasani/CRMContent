@@ -16,6 +16,8 @@ import {
 import { parseAcknowledgement, webhookSignature } from '../src/deliveries/webhook.ts'
 import { createJob, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
 import { getJob } from '../src/jobs/manage.ts'
+import { deleteOldData } from '../src/settings/retention.ts'
+import { retentionImpact } from '../src/settings/runtime.ts'
 import { claimJob, runJob, type WriterContext } from '../src/jobs/writer.ts'
 import { createSite, issueWebhookSecret, type SiteContext } from '../src/sites/sites.ts'
 import { applyMode } from '../src/system.ts'
@@ -121,6 +123,24 @@ describeDb('gửi bài về website', () => {
   }
   const delivery = (jobId: string) => db.selectFrom('deliveries').selectAll().where('job_id', '=', jobId).executeTakeFirstOrThrow()
   const later = (minutes: number) => new Date(Date.now() + minutes * 60_000)
+
+  it.each([[30, 90], [90, 30], [30, 0]])('lưu bài %i ngày, lưu giao %i ngày, dự báo khớp và không gửi trùng', async (articleRetentionDays, deliveryRetentionDays) => {
+    const jobId = await written({ autoDeliver: true })
+    expect(await deliverNext()).toBe('delivered')
+    const policy = { articleRetentionDays, deliveryRetentionDays }
+    await db.insertInto('settings').values({ section: 'runtime', settings: JSON.stringify(policy) }).execute()
+    const now = later(40 * 24 * 60)
+    const expected = { articles: articleRetentionDays === 30 ? 1 : 0, deliveries: 1 }
+    expect(await retentionImpact(db, policy, now)).toEqual(expected)
+    expect(await deleteOldData(db, policy, now)).toEqual(expected)
+    expect(await db.selectFrom('deliveries').select('id').execute()).toHaveLength(0)
+    if (!expected.articles) {
+      expect((await getJob(db, admin, jobId, 'https://crm.test')).sendAction).toBeNull()
+      await expect(sendArticle(db, admin, jobId)).rejects.toMatchObject({ code: 'conflict' })
+      expect(await deliverNext()).toBeNull()
+    }
+    expect(received).toHaveLength(1)
+  })
 
   it('tự gửi khi viết xong: header, chữ ký, nội dung, lưu id_post', async () => {
     const jobId = await written({ autoDeliver: true, generateImages: true, clientRequestId: 'laravel-req-1' })

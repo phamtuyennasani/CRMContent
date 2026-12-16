@@ -1,6 +1,6 @@
 # Thiết kế dữ liệu MySQL
 
-Bản mới dùng MySQL thay cho MongoDB. Schema nằm ở [packages/db/migrations/0001_schema.sql](../packages/db/migrations/0001_schema.sql), gồm 35 bảng.
+Bản mới dùng MySQL thay cho MongoDB. [Các migration](../packages/db/migrations) tạo 36 bảng, tính cả `schema_migrations`.
 
 Schema đã được nạp và chạy thử trên một MySQL 8.4.13 tạm, dữ liệu giả. **Chưa thử với dữ liệu thật** và chưa viết script chuyển dữ liệu.
 
@@ -24,7 +24,9 @@ Schema đã được nạp và chạy thử trên một MySQL 8.4.13 tạm, dữ
 | Gói `unlimited`, cột `jobs.auto_deliver`, nhiều key AI cho mỗi khách | Phục vụ các [chế độ bàn giao](05-che-do-ban-giao.md) |
 | `ai_providers` chỉ có tên, Base URL, key và giới hạn gọi | Chỉ còn một loại API tương thích OpenAI |
 | Giá model là cột riêng, có `pricing_mode` | Chỉ dùng ở chế độ `company`. Hai cách nhập: In/Out riêng hoặc một giá chung; model ảnh tính theo mỗi ảnh. Database từ chối giá nhập thiếu hoặc lẫn hai cách |
-| Ảnh có bảng `article_images` (tối đa 3 mỗi bài) và `media_files` | File nằm trên đĩa. Xóa bài không xóa file ảnh đã gửi cho website. Xem [tạo ảnh](06-tao-anh.md) |
+| Ảnh có bảng `article_images` và `media_files` | Vị trí 0 dành cho ảnh đại diện, vị trí 1–5 dành cho ảnh trong bài. File nằm trên đĩa. Xóa bài không xóa file ảnh đã gửi cho website. Xem [tạo ảnh](06-tao-anh.md) |
+| Mỗi cặp website và mã yêu cầu trong `keyword_requests` trỏ đến đúng một lượt phân tích | Gửi lại cùng mã vẫn tìm được lượt cũ, kể cả khi lượt đó được dùng lại từ bộ nhớ đệm |
+| `ai_calls.budget_tokens` và thời điểm gọi | Khóa dòng nhà cung cấp khi giữ lượt để các worker dùng chung giới hạn song song, yêu cầu và token trong 60 giây gần nhất |
 | Giữ JSON cho dữ liệu chỉ đọc nguyên khối | Báo cáo SEO, dàn ý, nguồn nghiên cứu, cài đặt |
 
 **Hai thay đổi so với bản cũ:**
@@ -37,11 +39,65 @@ Schema đã được nạp và chạy thử trên một MySQL 8.4.13 tạm, dữ
 | MongoDB | MySQL |
 |---|---|
 | `findOneAndUpdate` để nhận việc | `SELECT … FOR UPDATE SKIP LOCKED` rồi `UPDATE` trong cùng transaction |
-| Change stream báo thay đổi cho giao diện | Bảng `realtime_events`; API đọc mỗi 1–2 giây rồi đẩy qua SSE |
+| Change stream báo thay đổi cho giao diện | Worker dọn sự kiện trong `realtime_events` cũ hơn 24 giờ, mỗi lượt tối đa 10 lô, mặc định 1.000 dòng mỗi lô |
 | TTL index tự xóa bản ghi hết hạn | Cột `expires_at`; worker dọn định kỳ theo lô |
 | Unique index có điều kiện | Cột sinh tự động: `verified_email`, `active_cache_key`, `default_for` |
 | Tăng `relation_version` để khóa khách hàng | `SELECT … FROM customers … FOR UPDATE` |
 | Bảng `partner_sites` tra token sang database | Không cần, vì chỉ có một database |
+
+### Lưu bài và lịch sử giao
+
+Mặc định tắt cả hai thời hạn lưu. Khi bật, worker kiểm tra theo chu kỳ mặc định 60 phút. Xóa bài sẽ xóa cả lịch sử giao theo khóa ngoại, kể cả khi thời hạn lưu lượt giao dài hơn hoặc đang tắt. Màn hình xác nhận và kết quả dọn đều tính cả số lượt giao bị xóa theo bài. Bài có ảnh chờ xử lý, bản dịch, bản viết lại chưa xong, lượt giao đang chờ hoặc hạn mức đang giữ sẽ được bỏ qua.
+
+Nếu lịch sử giao hết hạn trước bài, worker đánh dấu `jobs.delivery_history_removed_at` trong cùng giao dịch xóa lượt giao. CRM chặn tạo sự kiện thay thế để tránh đăng trùng. Các dòng chi phí và hạn mức đã dùng vẫn còn sau khi xóa bài.
+
+### Đối soát dữ liệu trước nâng cấp
+
+Các truy vấn sau chỉ đọc dữ liệu. Dùng kết nối MySQL có múi giờ UTC như CRM. Migration không tự hoàn lượt hoặc Credit cũ. Truy vấn đầu tìm khoản giữ của bài đã mất hoặc đã kết thúc và loại các lần tạo lại ảnh còn đang chạy. Dòng có `pending_reason` có thể là khoản chờ đối soát hợp lệ.
+
+```sql
+SELECT q.id, q.customer_id, q.job_id, q.charge_key, q.quota_mode, q.amount,
+       q.quota_day, q.pending_reason, j.status AS job_status
+FROM quota_reservations q
+LEFT JOIN jobs j ON j.id = q.job_id AND j.customer_id = q.customer_id
+WHERE q.status = 'reserved'
+  AND (j.id IS NULL OR j.status IN ('ready', 'failed', 'canceled'))
+  AND NOT EXISTS (
+    SELECT 1 FROM article_images i
+    WHERE i.job_id = q.job_id AND i.status IN ('queued', 'generating')
+      AND q.charge_key = CONCAT('image:', i.id, ':', i.regenerate_count)
+  )
+ORDER BY q.created_at, q.id;
+```
+
+Gán biến phiên `@reservation_id` bằng mã khoản giữ cần kiểm tra. Đối chiếu từng lượt gọi với hóa đơn nhà cung cấp. Nếu bài đã xóa, `ai_calls.job_id` có thể đã thành `NULL`. Khi đó chỉ mã tạo lại ảnh có chứa ID ảnh và số lần tạo mới đủ để nối với dữ liệu còn lại. Không suy ra chi phí bằng 0 từ kết quả rỗng.
+
+```sql
+SELECT q.id, q.customer_id, q.job_id, q.charge_key, a.id AS call_id,
+       a.status, a.cost_source, a.requested_at, a.provider_response_id
+FROM quota_reservations q
+JOIN ai_calls a ON a.customer_id = q.customer_id AND a.key_mode = 'service'
+  AND (
+    (a.job_id = q.job_id AND (
+      a.charge_key = q.charge_key
+      OR (q.charge_key = 'images' AND a.charge_key = 'article' AND a.stage = 'image')
+    ))
+    OR (a.job_id IS NULL AND q.charge_key LIKE 'image:%' AND a.charge_key = q.charge_key)
+  )
+WHERE q.status = 'reserved' AND q.id = @reservation_id
+ORDER BY a.requested_at;
+```
+
+Kiểm tra thêm lịch còn chờ có ngày giữ hạn mức lệch ngày viết ở Việt Nam. Khi điều chỉnh, kiểm tra lại hạn mức của kỳ mới.
+
+```sql
+SELECT j.customer_id, j.id, j.scheduled_at, q.charge_key, q.quota_day,
+       DATE(j.scheduled_at + INTERVAL 7 HOUR) AS scheduled_day_vn
+FROM jobs j
+JOIN quota_reservations q ON q.job_id = j.id AND q.customer_id = j.customer_id
+WHERE j.status = 'scheduled' AND q.status = 'reserved'
+  AND q.quota_day <> DATE(j.scheduled_at + INTERVAL 7 HOUR);
+```
 
 ## 4. Quy tắc bắt buộc khi viết mã
 
@@ -60,7 +116,7 @@ Schema đã được nạp và chạy thử trên một MySQL 8.4.13 tạm, dữ
 
 | Kiểm tra | Kết quả |
 |---|---|
-| Nạp schema, kể cả vào database đang để `latin1` | Đủ 35 bảng, đều `utf8mb4` |
+| Nạp toàn bộ migration vào database trống rồi chạy lại | Đủ 36 bảng, lần chạy sau không tạo thêm bảng |
 | 8 tiến trình song song nhận 40 bài | 40 bài, không trùng |
 | 40 yêu cầu song song với hạn mức 5 bài | Giữ đúng 5 |
 | Bài của khách này trỏ sang website của khách khác | Bị chặn |

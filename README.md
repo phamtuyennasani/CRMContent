@@ -40,6 +40,14 @@ pnpm crm check       # kiểm tra cấu hình, migration và khóa mã hóa
 pnpm dev:all         # CRM ở http://127.0.0.1:3000, worker và widget
 ```
 
+### Nâng cấp bản đang dùng
+
+Sao lưu MySQL, thư mục ảnh và khóa mã hóa. Dừng CRM và worker, cài phụ thuộc bằng `pnpm install --frozen-lockfile` rồi chạy `pnpm crm migrate` và `pnpm crm check`. Build lại bằng `pnpm build` trước khi khởi động cả hai tiến trình trên cùng phiên bản.
+
+Hai migration `0009_job_integrity` và `0010_provider_limits` cập nhật giới hạn ảnh, đánh dấu bài tự gửi đã mất nhật ký giao, lưu mã yêu cầu từ khóa và bổ sung số token dự trù. Bài đã mất nhật ký giao sẽ bị chặn gửi lại để tránh đăng trùng. Trước khi điều chỉnh thủ công khoản giữ cũ, đối chiếu `quota_reservations` với `ai_calls` và lịch sử website. Migration giữ nguyên số dư.
+
+Xem [truy vấn đối soát dữ liệu trước nâng cấp](docs/04-thiet-ke-mysql.md#đối-soát-dữ-liệu-trước-nâng-cấp) để tìm khoản giữ cần kiểm tra và lịch bị lệch kỳ.
+
 ### Tự cập nhật khi sửa code
 
 Chạy `pnpm dev:all` trong một terminal. Khi lưu file, Next.js cập nhật trang CRM, Node.js khởi động lại worker nếu mã nguồn mà worker sử dụng thay đổi và esbuild đóng gói lại widget. Tải lại trang nhúng widget để xem bản mới. Nhấn `Ctrl+C` để dừng cả ba.
@@ -86,7 +94,9 @@ Các công cụ dùng chung `DB_HOST` và `DB_PORT` với CRM. Các biến cũ `
 - `db:types` tạo database có đuôi `_types`, chạy migration rồi xóa database vừa tạo. Nếu database đã tồn tại, lệnh sẽ dừng.
 
 ```bash
-pnpm test:db         # toàn bộ test, kể cả test cần MySQL
+pnpm test:db         # gồm kiểm thử MySQL và truy vấn CRM
 pnpm typecheck
 pnpm db:types        # sinh lại packages/db/src/schema.ts sau khi thêm migration
 ```
+
+Để chạy cả kiểm thử widget, cài Google Chrome và đặt `CRM_BROWSER_TESTS=1` khi chạy `pnpm test:db`. Trong PowerShell, dùng `$env:CRM_BROWSER_TESTS = '1'` trước lệnh test. Ca này mở Chrome không giao diện, dùng AI và website giả lập cục bộ, kiểm tra điền form, hạn mức và giao bài. Workflow triển khai chạy bộ test này trên MySQL 8.4 tạm. Nếu chạy riêng `pnpm test` khi thiếu `TEST_DATABASE_URL`, Vitest bỏ qua các ca cần MySQL.

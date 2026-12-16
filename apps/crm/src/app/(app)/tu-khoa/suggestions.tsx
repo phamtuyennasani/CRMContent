@@ -48,17 +48,17 @@ export function Suggestions({ candidates, write }: { candidates: Candidate[], wr
   }
   return <Card className={styles.results} title={number(candidates.length) + ' gợi ý từ khóa'}
     actions={<Button variant="secondary" size={32} aria-live="polite" onClick={copyAll}>{feedback || 'Sao chép tất cả'}</Button>}>
-    <Table aria-label="Gợi ý từ khóa">
-      <thead><tr>
-        <th>Từ khóa</th><th>Tìm kiếm/<br />tháng</th><th>Xu hướng</th><th>Giá thầu<br />(USD)</th><th>Cạnh<br />tranh</th><th>Thao tác</th>
+    <Table className="stack-table" role="table" aria-label="Gợi ý từ khóa">
+      <thead role="rowgroup"><tr role="row">
+        <th role="columnheader">Từ khóa</th><th role="columnheader">Tìm kiếm/<br />tháng</th><th role="columnheader">Xu hướng</th><th role="columnheader">Giá thầu<br />(USD)</th><th role="columnheader">Cạnh<br />tranh</th><th role="columnheader">Thao tác</th>
       </tr></thead>
-      <tbody>{candidates.slice(first, last).map(c => <tr key={c.keyword}>
-        <td><strong>{c.keyword}</strong></td>
-        <td>{c.volume === null ? unknown : number(c.volume)}</td>
-        <td>{c.trend === null ? unknown : (c.trend > 0 ? '+' : '') + number(c.trend) + '%'}</td>
-        <td>{bid(c)}</td>
-        <td>{c.competition === null ? unknown : c.competition < 0.34 ? 'Thấp' : c.competition < 0.67 ? 'Trung bình' : 'Cao'}</td>
-        <td><div className={styles.actions}>
+      <tbody role="rowgroup">{candidates.slice(first, last).map(c => <tr role="row" key={c.keyword}>
+        <td role="cell"><strong>{c.keyword}</strong></td>
+        <td role="cell"><span className="cell-label" aria-hidden>Tìm kiếm/tháng</span>{c.volume === null ? unknown : number(c.volume)}</td>
+        <td role="cell"><span className="cell-label" aria-hidden>Xu hướng</span>{c.trend === null ? unknown : (c.trend > 0 ? '+' : '') + number(c.trend) + '%'}</td>
+        <td role="cell"><span className="cell-label" aria-hidden>Giá thầu (USD)</span>{bid(c)}</td>
+        <td role="cell"><span className="cell-label" aria-hidden>Cạnh tranh</span>{c.competition === null ? unknown : c.competition < 0.34 ? 'Thấp' : c.competition < 0.67 ? 'Trung bình' : 'Cao'}</td>
+        <td role="cell" className="cell-action"><div className={styles.actions}>
           <CopyText text={c.keyword} label={c.keyword} />
           {write && <ButtonLink size={32} variant="secondary" prefetch={false}
             href={write + encodeURIComponent(c.keyword)}>Viết bài</ButtonLink>}

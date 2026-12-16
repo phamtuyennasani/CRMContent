@@ -1,4 +1,5 @@
 import { UserError } from '../errors.ts'
+import type { CrmMode } from '../mode.ts'
 
 /**
  * Gói của khách hàng (chế độ company). Bốn lựa chọn trên form:
@@ -87,7 +88,9 @@ export function planColumns(plan: Plan): { columns: PlanColumns, models: string[
   }
 }
 
-export function planOf(row: PlanColumns, models: string[]): Plan {
+export function planOf(row: PlanColumns, models: string[], mode: CrmMode = 'company'): Plan {
+  // Chủ website luôn dùng gói không giới hạn. Giữ nguyên cấu hình trong DB khi chuyển lại company.
+  if (mode === 'single') return { kind: 'unlimited', maxLength: null, startsAt: null, endsAt: null }
   const t = { maxLength: row.max_length, startsAt: row.starts_at, endsAt: row.ends_at }
   if (row.key_mode === 'own') return { kind: 'own' }
   if (row.quota_mode === 'unlimited') return { kind: 'unlimited', ...t }

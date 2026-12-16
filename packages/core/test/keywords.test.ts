@@ -93,7 +93,12 @@ describeDb('phân tích từ khóa', () => {
     const result = await get(a.id)
     expect(result?.status).toBe('ready')
     expect(result?.result?.candidates).toHaveLength(2)
-    expect(await enqueue({ seed: 'bàn   gỗ' })).toMatchObject({ id: a.id, reused: true })
+    const alias = input({ seed: 'bàn   gỗ' })
+    expect(await enqueue(alias)).toMatchObject({ id: a.id, reused: true })
+    await expect(enqueue({ ...alias, seed: 'Ghế' })).rejects.toMatchObject({ code: 'conflict' })
+    // Sau hạn dùng lại, cùng mã vẫn trả kết quả đầu tiên.
+    await db.updateTable('keyword_analyses').set({ completed_at: new Date(0) }).where('id', '=', a.id).execute()
+    expect(await enqueue(alias)).toEqual({ id: a.id, reused: true })
     expect(await keywordUsage(db, new Date())).toEqual({ today: 1, month: 1 })
   })
 

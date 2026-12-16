@@ -35,6 +35,14 @@ export async function deleteExpired(db: Database, now = new Date(), batch = 1000
     }
     counts[table] = total
   }
+  // Sự kiện chỉ phục vụ cập nhật tức thời, không phải lịch sử bài hay chi phí.
+  const cutoff = new Date(now.getTime() - 24 * 60 * 60_000)
+  counts.realtime_events = 0
+  for (let i = 0; i < 10; i++) {
+    const result = await db.deleteFrom('realtime_events').where('created_at', '<', cutoff).orderBy('created_at').limit(batch).executeTakeFirst()
+    counts.realtime_events += Number(result.numDeletedRows)
+    if (Number(result.numDeletedRows) < batch) break
+  }
   // Phiên bỏ không quá thời gian chờ cũng không còn dùng được.
   const idle = await db.deleteFrom('sessions')
     .where(sql<boolean>`last_active_at <= ${now} - INTERVAL idle_timeout_sec SECOND`).limit(batch).executeTakeFirst()

@@ -421,11 +421,11 @@ export interface Balance {
 }
 
 /** Số dư cho thẻ "Gói" và thanh hạn mức. */
-export async function customerBalance(db: Database, customerId: string, at = new Date()): Promise<Balance> {
+export async function customerBalance(db: Database, customerId: string, at = new Date(), mode: CrmMode = 'company'): Promise<Balance> {
   const row = await db.selectFrom('customers').select(planColumnNames).where('id', '=', customerId).executeTakeFirst()
   if (!row) throw notFound('khách hàng')
   const models = await db.selectFrom('customer_models').select('model_code').where('customer_id', '=', customerId).orderBy('model_code').execute()
-  const plan = planOf(row, models.map(model => model.model_code))
+  const plan = planOf(row, models.map(model => model.model_code), mode)
   const base = { plan, active: planActive(plan, at) }
   if (plan.kind !== 'articles' && plan.kind !== 'credits') return { ...base, unit: null, day: null, month: null }
   const sum = (await totals(db, [customerId], plan.kind, at)).get(customerId) ?? empty

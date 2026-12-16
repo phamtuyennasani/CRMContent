@@ -10,7 +10,9 @@ import { addPrice } from '../src/ai/pricing.ts'
 import { addModels, connectProvider, type AiContext } from '../src/ai/providers.ts'
 import { digest } from '../src/crypto.ts'
 import { createCustomer, updateCustomer } from '../src/customers/customers.ts'
+import { dateValue, periodsOf, vietnamDay } from '../src/customers/period.ts'
 import type { Plan } from '../src/customers/plan.ts'
+import { createJob } from '../src/jobs/create.ts'
 import { claimJob, runJob, type WriterContext } from '../src/jobs/writer.ts'
 import { siteProofMessage } from '../src/public/site-auth.ts'
 import { handlePublic, type PublicContext } from '../src/public/v1.ts'
@@ -116,6 +118,14 @@ describeDb('API /v1 tương thích bản cũ', () => {
     return claim ? (await runJob(writer, claim)).outcome : null
   }
 
+  const addImageModel = async () => {
+    const studio = await connectProvider(writer, { purpose: 'image', name: 'Studio', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
+    const [code] = await addModels(writer, studio.code, 'image', ['gpt-image-1'])
+    return code!
+  }
+  const holds = (jobId: string) => db.selectFrom('quota_reservations').select(['charge_key', 'quota_mode', 'status', 'amount', 'quota_day'])
+    .where('job_id', '=', jobId).orderBy('charge_key').execute()
+
   it('xác thực: token, chữ ký máy chủ, chống dùng lại chữ ký', async () => {
     expect(await call('GET', '/v1/models', { token: 'sai-token-1234567890' })).toMatchObject({ status: 401, body: { error: { code: 'invalid_site_token' } } })
     expect(await call('GET', '/v1/models', { sign: false })).toMatchObject({ status: 401, body: { error: { code: 'site_proof_invalid' } } })
@@ -139,8 +149,7 @@ describeDb('API /v1 tương thích bản cũ', () => {
   })
 
   it('kết quả API giữ chú thích ngay dưới ảnh trong Content và tách riêng ảnh đại diện', async () => {
-    const studio = await connectProvider(writer, { purpose: 'image', name: 'Studio', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
-    await addModels(writer, studio.code, 'image', ['gpt-image-1'])
+    await addImageModel()
     const created = await call('POST', '/v1/article-jobs', { body: writing({ generate_images: true }), idem: 'photo-1' })
     expect(created.status).toBe(202)
     const jobId = (created.body as { job_id: string }).job_id
@@ -151,6 +160,73 @@ describeDb('API /v1 tương thích bản cũ', () => {
     expect(article).not.toHaveProperty('Images')
     expect(article.Content.match(/<figure><img [^>]+><figcaption>[^<]+<\/figcaption><\/figure>/g)).toHaveLength(2)
     expect(article.Content).not.toContain(article.Image.Url)
+  })
+
+  it('4 POST cùng lúc cùng mã trả về cùng bài, chỉ tạo một nhóm và giữ một lượt', async () => {
+    const idem = 'parallel-1'
+    const post = () => call('POST', '/v1/article-jobs', { body: writing(), idem })
+    const results = await Promise.all(Array.from({ length: 4 }, post))
+    const jobs = await db.selectFrom('jobs').select('id').execute()
+    expect(jobs).toHaveLength(1)
+    for (const result of results) expect(result).toMatchObject({ status: 202, body: { job_id: jobs[0]!.id } })
+    expect(await db.selectFrom('article_groups').select('id').execute()).toHaveLength(1)
+    expect(await holds(jobs[0]!.id)).toMatchObject([{ quota_mode: 'articles', status: 'reserved' }])
+    await updateCustomer(db, 'company', customerId, { name: 'Khách', plan: { kind: 'own' } })
+    expect(await post()).toMatchObject({ status: 202, body: { job_id: jobs[0]!.id } })
+    expect(await call('POST', '/v1/article-jobs', { body: writing({ keyword: 'khác' }), idem }))
+      .toMatchObject({ status: 409, body: { error: { code: 'idempotency_conflict' } } })
+  })
+
+  it('gói đổi ngay trước khi khóa khách: cả hai chiều đều ghi đúng gói và chốt đúng số lượt', async () => {
+    const actor = { mode: 'company', role: 'admin', customerId: null } as const
+    const input = { siteId, keyword: 'đàn guitar', length: 800, autoDeliver: false, key: { source: 'service' as const, model } }
+    for (const kind of ['unlimited', 'articles'] as const) {
+      const { jobId } = await createJob(db, actor, input, new Date(), {
+        guard: async tx => {
+          await tx.updateTable('customers').set({ quota_mode: kind }).where('id', '=', customerId).execute()
+        },
+      })
+      expect(await db.selectFrom('jobs').select('quota_mode').where('id', '=', jobId).executeTakeFirst()).toEqual({ quota_mode: kind })
+      expect(await write()).toBe('ready')
+      expect(await holds(jobId)).toMatchObject(kind === 'unlimited' ? [] : [{ quota_mode: 'articles', status: 'used' }])
+    }
+  })
+
+  it('single dùng model CRM không giới hạn, company giữ nguyên gói và kỳ hiệu lực cũ', async () => {
+    const plans: Plan[] = [
+      { kind: 'own' },
+      { kind: 'articles', dailyLimit: 1, monthlyLimit: 1, models: [model], ...terms, endsAt: new Date('2020-01-01') },
+      { kind: 'credits', dailyLimit: 10, monthlyLimit: 10, creditValueVnd: 1000, ...terms, maxLength: 600 },
+    ]
+    for (const plan of plans) {
+      await updateCustomer(db, 'company', customerId, { name: 'Khách', plan })
+      const stored = () => db.selectFrom('customers').selectAll().where('id', '=', customerId).executeTakeFirstOrThrow()
+      const original = await stored()
+      await applyMode(db, 'single')
+      ctx.mode = 'single'
+      expect(await call('GET', '/v1/models')).toMatchObject({ status: 200, body: { key_mode: 'service', data: [{ model }] } })
+      expect(await call('GET', '/v1/usage')).toMatchObject({
+        status: 200, body: { key_mode: 'service', active: true, max_length: null, day: null, month: null },
+      })
+      expect(await call('GET', '/v1/widget/models', { sign: false, headers: { origin } }))
+        .toMatchObject({ status: 200, body: { service: { quota_mode: 'unlimited', data: [{ model }] } } })
+      const created = await call('POST', '/v1/article-jobs', {
+        body: writing({ scheduled_at: new Date(Date.now() + 3600_000).toISOString() }), idem: plan.kind,
+      })
+      expect(created.status).toBe(202)
+      const jobId = (created.body as { job_id: string }).job_id
+      expect(await call('PATCH', `/v1/schedules/${jobId}`, { body: { length: 1000 }, ifMatch: '"1"' })).toMatchObject({ status: 200 })
+      expect(await call('POST', '/v1/widget/previews', { sign: false, headers: { origin }, body: writing(), idem: 'widget-' + plan.kind }))
+        .toMatchObject({ status: 202 })
+      const crm = await createJob(db, { mode: 'single', role: 'admin', customerId: null },
+        { siteId, keyword: 'đàn', length: 900, key: { source: 'service', model }, autoDeliver: false })
+      expect(crm.status).toBe('queued')
+      expect(await db.selectFrom('jobs').select('id').where('quota_mode', '<>', 'unlimited').execute()).toEqual([])
+      expect(await db.selectFrom('quota_reservations').select('id').execute()).toEqual([])
+      await applyMode(db, 'company')
+      ctx.mode = 'company'
+      expect(await stored()).toEqual(original)
+    }
   })
 
   it('viết bài ngay: 202, trạng thái, kết quả, Idempotency-Key', async () => {
@@ -192,6 +268,61 @@ describeDb('API /v1 tương thích bản cũ', () => {
     expect(await call('POST', '/v1/article-jobs', { body: writing({ length: 700, mode: 'scheduled' }), idem: 'q11' })).toMatchObject({ status: 400, body: { error: { code: 'invalid_schedule_time' } } })
   })
 
+  it('đổi tháng phải đủ cả lượt viết và ảnh, nếu thiếu thì giữ nguyên lịch và cả hai khoản cũ', async () => {
+    await addImageModel()
+    await db.updateTable('customers').set({ image_monthly_limit: 3 }).where('id', '=', customerId).execute()
+    const first = dateValue(periodsOf(new Date()).nextMonthStart)
+    const later = dateValue(periodsOf(first).nextMonthStart)
+    const create = async (when: Date, idem: string) => {
+      const response = await call('POST', '/v1/article-jobs', {
+        body: writing({ scheduled_at: when.toISOString(), generate_images: true }), idem,
+      })
+      expect(response.status).toBe(202)
+      return (response.body as { job_id: string }).job_id
+    }
+    const jobId = await create(first, 'early')
+    const second = await create(later, 'late')
+    const old = await holds(jobId)
+    expect(old).toMatchObject([
+      { charge_key: 'article', quota_mode: 'articles', quota_day: first },
+      { charge_key: 'images', quota_mode: 'images', quota_day: first, amount: '3.00' },
+    ])
+    const change = () => call('PATCH', `/v1/schedules/${jobId}`, { ifMatch: '"1"', body: { scheduled_at: later.toISOString() } })
+    expect(await change()).toMatchObject({ status: 429, body: { error: { code: 'images_exhausted' } } })
+    expect(await holds(jobId)).toEqual(old)
+    expect(await db.selectFrom('jobs').select(['scheduled_at', 'version']).where('id', '=', jobId).executeTakeFirst())
+      .toEqual({ scheduled_at: first, version: 1 })
+    expect(await call('DELETE', `/v1/schedules/${second}`)).toMatchObject({ status: 204 })
+    expect(await change()).toMatchObject({ status: 200, body: { version: 2 } })
+    expect(await holds(jobId)).toEqual(old.map(row => ({ ...row, quota_day: later })))
+    const nextDay = new Date(later.getTime() + 86_400_000)
+    expect(await call('PATCH', `/v1/schedules/${jobId}`, { ifMatch: '"2"', body: { scheduled_at: nextDay.toISOString() } }))
+      .toMatchObject({ status: 200 })
+    expect(await holds(jobId)).toEqual(old.map(row => ({ ...row, quota_day: nextDay })))
+  })
+
+  it('chữ dùng key riêng, ảnh dùng Credit: đổi lịch áp đúng giá ảnh và kỳ của giờ mới', async () => {
+    const imageModel = await addImageModel()
+    await updateCustomer(db, 'company', customerId, {
+      name: 'Khách', plan: { kind: 'credits', dailyLimit: 100, monthlyLimit: 100, creditValueVnd: 1000, ...terms },
+    })
+    const at = new Date(Date.now() + 86_400_000)
+    const later = new Date(at.getTime() + 2 * 86_400_000)
+    const price = { modelCode: imageModel, mode: 'image', currency: 'VND', usdToVnd: '26000' } as const
+    await addPrice(db, 'company', { ...price, effectiveAt: new Date(), imagePrice: '500' })
+    await addPrice(db, 'company', { ...price, effectiveAt: later, imagePrice: '2000' })
+    const response = await call('POST', '/v1/article-jobs', { idem: 'mixed', body: writing({
+      key_mode: 'own', provider: 'openai', api_key: 'sk-website', model: 'my-model',
+      scheduled_at: at.toISOString(), generate_images: true, image_model: imageModel,
+    }) })
+    expect(response.status).toBe(202)
+    const jobId = (response.body as { job_id: string }).job_id
+    expect(await holds(jobId)).toMatchObject([{ quota_mode: 'credits', amount: '2.00', quota_day: dateValue(vietnamDay(at)) }])
+    expect(await call('PATCH', `/v1/schedules/${jobId}`, { ifMatch: '"1"', body: { scheduled_at: later.toISOString() } }))
+      .toMatchObject({ status: 200 })
+    expect(await holds(jobId)).toMatchObject([{ quota_mode: 'credits', amount: '6.00', quota_day: dateValue(vietnamDay(later)) }])
+  })
+
   it('lịch viết: tạo, xem, sửa với If-Match, hủy; đến giờ thì viết và gửi webhook', async () => {
     const at = new Date(Date.now() + 2 * 3600_000).toISOString()
     const created = await call('POST', '/v1/article-jobs', { body: writing({ mode: 'scheduled', scheduled_at: at }), idem: 's1' })
@@ -199,6 +330,11 @@ describeDb('API /v1 tương thích bản cũ', () => {
     const jobId = (created.body as { job_id: string }).job_id
     const list = await call('GET', '/v1/schedules')
     expect(list).toMatchObject({ status: 200, body: { data: [{ job_id: jobId, status: 'scheduled', version: 1, keyword: 'đàn guitar', exclude_content_ids: [] }] } })
+    expect(await call('GET', '/v1/schedules?q=guitar')).toMatchObject({ status: 200, body: { data: [{ job_id: jobId }] } })
+    expect(await call('GET', '/v1/schedules?q=ukulele')).toMatchObject({ status: 200, body: { data: [], next_cursor: null } })
+    const tooFar = new Date(Date.now() + 400 * 86_400_000).toISOString()
+    expect(await call('PATCH', `/v1/schedules/${jobId}`, { body: { scheduled_at: tooFar }, ifMatch: '"1"' }))
+      .toMatchObject({ status: 400, body: { error: { code: 'invalid_schedule_time' } } })
 
     expect(await call('PATCH', `/v1/schedules/${jobId}`, { body: { keyword: 'đàn ukulele' } })).toMatchObject({ status: 428, body: { error: { code: 'version_required' } } })
     expect(await call('PATCH', `/v1/schedules/${jobId}`, { body: { keyword: 'đàn ukulele' }, ifMatch: '"7"' })).toMatchObject({ status: 412, body: { error: { code: 'version_conflict', details: { version: 1 } } } })
@@ -214,9 +350,11 @@ describeDb('API /v1 tương thích bản cũ', () => {
     expect(await db.selectFrom('quota_reservations').select('status').where('job_id', '=', jobId).execute()).toEqual([{ status: 'released' }])
     expect(await call('PATCH', `/v1/schedules/${jobId}`, { body: { keyword: 'x' }, ifMatch: '"3"' })).toMatchObject({ status: 409, body: { error: { code: 'schedule_not_editable', details: { status: 'canceled' } } } })
 
-    const soon = await call('POST', '/v1/article-jobs', { body: writing({ mode: 'scheduled', scheduled_at: new Date(Date.now() + 1000).toISOString() }), idem: 's2' })
+    const request = { body: writing({ mode: 'scheduled', scheduled_at: new Date(Date.now() + 1000).toISOString() }), idem: 's2' }
+    const soon = await call('POST', '/v1/article-jobs', request)
     const soonId = (soon.body as { job_id: string }).job_id
     await new Promise(done => setTimeout(done, 1100))
+    expect(await call('POST', '/v1/article-jobs', request)).toMatchObject({ status: 202, body: { job_id: soonId } })
     expect(await write()).toBe('ready')
     expect(await db.selectFrom('deliveries').select('event').where('job_id', '=', soonId).execute()).toEqual([{ event: 'article.ready' }])
     expect((await db.selectFrom('jobs').select('publish_at').where('id', '=', soonId).executeTakeFirstOrThrow()).publish_at).toBeNull()

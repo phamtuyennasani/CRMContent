@@ -1,8 +1,20 @@
 # Tạo ảnh cho bài viết
 
-Khi viết bài, người dùng chọn ảnh ở mục **"Tạo ảnh cho bài viết"**: tích **Ảnh đại diện** (1 ảnh) và/hoặc **Ảnh trong nội dung** kèm số ảnh (1–5). Phải chọn ít nhất 1 ảnh; đã tích ảnh trong nội dung thì tối thiểu 1 ảnh. Bài tạo qua API không gửi `image_cover`, `inline_images` thì giữ mặc định 1 ảnh đại diện và 2 ảnh trong bài. Credit giữ trước tính theo đúng số ảnh. Phần dưới mô tả trường hợp mặc định.
+Khi viết trong CRM, chọn **Ảnh đại diện** nếu cần một ảnh bìa. Chọn **Ảnh trong nội dung** để thêm từ 1 đến 5 ảnh. Bỏ cả hai mục để chỉ viết phần chữ. Nguồn ảnh có thể khác nguồn viết, ví dụ viết bằng key riêng và tạo ảnh bằng hạn mức công ty. Xem [cách tính phí](#7-key-hạn-mức-và-giá).
 
-**Tính năng chỉ xuất hiện khi đã cài API tạo ảnh** (mục 8).
+Khi gọi `POST /v1/article-jobs` hoặc `POST /v1/widget/previews`, thêm các trường sau vào [yêu cầu viết bài](02-api-va-hop-dong-tuong-thich.md#ví-dụ-tạo-bài-có-ảnh).
+
+| Kết quả mong muốn | `generate_images` | `image_cover` | `inline_images` |
+|---|---|---|---|
+| Không tạo ảnh | `false` hoặc bỏ qua | Bỏ qua | Bỏ qua |
+| Mặc định 1 ảnh đại diện và 2 ảnh trong bài | `true` | Bỏ qua | Bỏ qua |
+| Chỉ ảnh đại diện | `true` | `true` | `0` |
+| Chỉ ảnh trong bài | `true` | `false` | 1–5 |
+| Tối đa 6 ảnh | `true` | `true` | `5` |
+
+Khi bật tạo ảnh, `image_cover` mặc định `true`, `inline_images` mặc định 2 và chỉ nhận số nguyên từ 0 đến 5. Tổng phải có ít nhất 1 ảnh. Mỗi trường được áp dụng độc lập. Ví dụ, chỉ gửi `"image_cover": false` cùng `"generate_images": true` sẽ tạo 2 ảnh trong bài.
+
+Giao diện widget có nút bật, tắt tạo ảnh. Khi bật, widget dùng số lượng mặc định. Nếu hạn mức ảnh CRM chỉ còn 1 hoặc 2 lượt, widget ưu tiên ảnh đại diện và dùng lượt còn lại cho ảnh trong bài.
 
 ## 1. Nhà cung cấp tạo ảnh
 
@@ -26,19 +38,17 @@ CRM gửi `model`, `prompt`, `n: 1` và `size`. Khi nhà cung cấp từ chối 
 
 | Bước | Việc làm khi có tạo ảnh |
 |---|---|
-| Dàn ý | Cùng lần gọi AI đó, tạo mô tả và văn bản thay thế cho 3 ảnh, chọn vị trí và viết chú thích cho 2 ảnh trong bài |
-| Viết bài, sửa SEO | Bước viết nhận số phần, mô tả và chú thích của hai ảnh trong bài. CRM tự chèn ảnh và chú thích khi xuất bài |
-| **Tạo ảnh** (`images`, mới) | Gọi API ảnh 3 lần, lưu file |
-| Hoàn tất | Lưu bài. Mỗi lần xuất bài (webhook, API, xem trước), hệ thống chèn 2 ảnh trong bài và gắn ảnh đại diện từ các ảnh đang có, nên sửa alt, bỏ hay tạo lại ảnh không phải sửa nội dung bài |
+| Dàn ý | Trong cùng lần gọi AI, soạn mô tả và văn bản thay thế cho từng ảnh đã chọn. Đề xuất vị trí và chú thích cho ảnh trong bài |
+| Viết bài, sửa SEO | Cung cấp số thứ tự phần, mô tả và chú thích của các ảnh trong bài cho bước viết |
+| Tạo ảnh (`images`) | Sau khi viết và kiểm tra SEO, gọi API ảnh riêng cho từng vị trí và lưu tệp |
+| Hoàn tất | Lưu bài. Khi xem trước, đọc qua API hoặc gửi webhook, CRM ghép các ảnh hiện có vào bài. Việc sửa ảnh không làm thay đổi HTML gốc |
 
-**Tạo ảnh sau khi bài đã viết xong**, để bài lỗi không tốn tiền ảnh.
-
-**CRM chọn vị trí từ nội dung bài đã viết và sửa SEO** mỗi khi xem trước hoặc xuất bài qua API hay webhook.
+Vị trí 0 dành cho ảnh đại diện. Các vị trí 1–5 dành cho ảnh trong bài, kể cả khi không có ảnh đại diện. **CRM chọn vị trí chèn lại theo nội dung hiện tại** mỗi lần xem trước hoặc xuất bài.
 
 1. Chỉ xét đoạn văn `p` có nội dung ở cấp ngoài cùng. Bỏ qua đoạn trước H2 đầu tiên, mục hỏi đáp, kết luận, lời kêu gọi hành động và lời dẫn kết thúc bằng dấu hai chấm ngay trước bảng hoặc danh sách. Không đặt ảnh bên trong bảng, danh sách hay trích dẫn.
 2. Đối chiếu mô tả ảnh, tiêu đề và mục tiêu của phần trong dàn ý với H2, tiêu đề phụ và nội dung từng đoạn. Ưu tiên cụm từ khớp trực tiếp và đoạn mô tả rõ cảnh trong ảnh. Chèn ngay sau đoạn đã chọn.
-3. Khi thiếu căn cứ, ưu tiên phần cùng thứ tự trong dàn ý. Nếu bài không có H2 và thiếu dấu hiệu về nội dung, phân bố ảnh gần một phần ba và hai phần ba số đoạn hợp lệ.
-4. Ưu tiên hai phần riêng. Khi hai ảnh cùng phù hợp với một phần, dành phần đó cho ảnh khó chuyển sang vị trí khác hơn. Mỗi đoạn chỉ nhận tối đa một ảnh. Ảnh đại diện vẫn nằm riêng trong trường `Image`.
+3. Khi thiếu căn cứ, ưu tiên phần cùng thứ tự trong dàn ý. Nếu bài không có H2 và thiếu dấu hiệu về nội dung, phân bố ảnh đều theo số đoạn hợp lệ.
+4. Ưu tiên các phần riêng. Khi nhiều ảnh cùng phù hợp với một phần, dành phần đó cho ảnh khó chuyển sang vị trí khác hơn. Mỗi đoạn nhận tối đa một ảnh. Nếu thiếu đoạn phù hợp, một số ảnh có thể không được chèn. Ảnh đại diện nằm riêng trong trường `Image`.
 5. Tab **Biên tập** hiển thị số phần theo bài hiện tại. CRM giữ nguyên chỉ mục dàn ý và HTML gốc trong cơ sở dữ liệu.
 
 Mỗi ảnh chèn trong nội dung có một chú thích ngay dưới ảnh.
@@ -50,16 +60,16 @@ Mỗi ảnh chèn trong nội dung có một chú thích ngay dưới ảnh.
 </figure>
 ```
 
-CRM và widget giữ thẻ `figcaption` khi hiển thị bài, chỉ giữ ảnh có địa chỉ thuộc `/media/` của CRM. CRM bỏ cả ảnh lẫn chú thích do AI tự chèn vào HTML của bản nháp. Website nhận bài cần cho phép các thẻ `figure`, `img` và `figcaption` khi lọc HTML.
+CRM giữ thẻ `figcaption` khi xuất bài và bỏ ảnh, chú thích do AI tự chèn vào HTML bản nháp. Website nhận bài qua API hoặc webhook cần cho phép các thẻ `figure`, `img` và `figcaption` khi lọc HTML. Widget dùng ghi chú để biên tập viên tự đăng và chèn ảnh.
 
 ## 3. Prompt
 
 ### 3.1 Chọn cảnh từ nội dung bài
 
-Khi bật tạo ảnh, CRM thêm `outlineImagePrompt` trong [prompts.ts](../packages/core/src/writing/prompts.ts) vào yêu cầu lập dàn ý. AI chọn ba cảnh có thể chụp trong đời thực, bám chủ đề, ý định tìm kiếm và độc giả của bài.
+Khi bật tạo ảnh, CRM thêm `outlineImagePrompt` trong [prompts.ts](../packages/core/src/writing/prompts.ts) vào yêu cầu lập dàn ý. AI chọn đúng số cảnh theo yêu cầu, mỗi cảnh có thể chụp trong đời thực, bám chủ đề, ý định tìm kiếm và độc giả của bài.
 
 - Ảnh đại diện giúp người đọc nhận ra chủ đề ngay cả khi thu nhỏ.
-- Hai ảnh trong bài minh họa chi tiết, thao tác hoặc tình huống ở đúng phần đã chọn. AI đối chiếu tiêu đề và mục đích của từng phần, chọn hai phần cách xa nhau và thay đổi góc máy để tránh lặp cảnh.
+- Ảnh trong bài minh họa chi tiết, thao tác hoặc tình huống ở đúng phần đã chọn. AI đối chiếu tiêu đề và mục đích của từng phần, ưu tiên các phần cách xa nhau và thay đổi góc máy để tránh lặp cảnh.
 - Mỗi prompt là một đoạn tiếng Anh 40–90 từ, đủ nghĩa khi gửi riêng cho API ảnh, lần lượt nêu việc đang diễn ra, địa điểm, vị trí người chụp và nguồn sáng. Yêu cầu kèm một ví dụ mẫu để AI học cách tả.
 - Ảnh phải giống ảnh người có mặt ở đó tiện tay chụp bằng điện thoại. Chọn lúc việc đang làm dở, vừa xong hoặc vừa gặp vướng mắc để người đọc thấy tình huống của mình.
 - Đặt cảnh ở đúng nơi nội dung nói tới và ghi rõ quốc gia hoặc thành phố. Bài du lịch, du học hay ẩm thực nước ngoài dùng cảnh tại nước đó, ảnh trong bài theo địa điểm của từng phần. Khi nội dung không gắn với nơi nào, dùng thị trường từ phân tích từ khóa, không có thì theo ngôn ngữ của bài (tiếng Việt là Việt Nam). Thiếu địa điểm, model thường vẽ người và nhà cửa không hợp với bài.
@@ -73,7 +83,7 @@ Khi bật tạo ảnh, CRM thêm `outlineImagePrompt` trong [prompts.ts](../pack
 - Với mỗi ảnh trong bài, `subject` là cụm 3–7 từ mô tả cảnh để CRM đặt tên tệp. AI trả trường này ngay trong lần lập dàn ý.
 - Mỗi ảnh trong bài có thêm `caption`. AI viết một câu ngắn bằng ngôn ngữ của bài, tối đa 160 ký tự, giải thích chi tiết đáng chú ý trong ảnh và liên hệ với phần đang đọc. Tránh lặp lại tiêu đề hay văn bản thay thế.
 
-AI trả về trường `images` trong dàn ý.
+Ví dụ trường `images` trong dàn ý khi chọn ảnh đại diện và 2 ảnh trong bài.
 
 ```json
 {
@@ -89,7 +99,7 @@ AI trả về trường `images` trong dàn ý.
 
 ### 3.2 Giữ ảnh khớp với phần được minh họa
 
-Khi viết bài, `articleImagePrompt` dùng dữ liệu `ảnh_trong_bài` gồm `sectionIndex`, `alt` và `caption` của hai ảnh trong bài. AI giải thích tự nhiên thao tác, chi tiết hoặc tình huống liên quan trong một đoạn văn. Nội dung phải có nghĩa ngay cả khi ảnh không tải được. Tránh chép nguyên chú thích vào đoạn văn.
+Khi viết bài, `articleImagePrompt` dùng dữ liệu `ảnh_trong_bài` gồm `sectionIndex`, `alt` và `caption` của từng ảnh trong bài. AI giải thích tự nhiên thao tác, chi tiết hoặc tình huống liên quan trong một đoạn văn. Nội dung phải có nghĩa ngay cả khi ảnh không tải được. Tránh chép nguyên chú thích vào đoạn văn.
 
 CRM lưu chú thích dạng văn bản trong `article_images.caption`. Khi bài thay đổi thứ tự các phần, chú thích luôn đi cùng ảnh. Bài cũ chưa có chú thích hoặc ảnh có chú thích rỗng dùng `alt` khi hiển thị và xuất bài. Ảnh đại diện nằm riêng trong `Image`.
 
@@ -104,33 +114,41 @@ Thay đổi prompt chỉ áp dụng cho bài lập dàn ý sau khi cập nhật.
 ### 3.4 Khi AI trả thiếu hoặc sai
 
 - Nếu `sectionIndex` sai hoặc trùng và có phần khác để chọn, CRM chọn lại phần, thay mô tả, `alt` và chú thích theo phần mới.
-- Với prompt thiếu, ngắn hơn 8 từ hoặc trùng cảnh trước, CRM dùng tiêu đề bài và ý định tìm kiếm cho ảnh đại diện, tiêu đề và mục tiêu của phần cho hai ảnh trong bài. Ba góc chụp dự phòng lần lượt là toàn cảnh, cận cảnh và trung cảnh.
-- Khi bật tạo ảnh, giới hạn đầu ra của bước dàn ý tăng từ 2.048 lên 3.072 token. CRM dùng chính lần lập dàn ý để soạn prompt ảnh.
+- Với prompt thiếu, ngắn hơn 8 từ hoặc trùng prompt trước, CRM dùng chủ đề và ý định tìm kiếm cho ảnh đại diện. Với ảnh trong bài, CRM dựa vào tiêu đề và mục tiêu của phần, luân phiên góc cận cảnh và góc ngang tầm mắt.
+- Dàn ý không có ảnh dùng tối đa 2.048 token đầu ra. Khi tạo `N` ảnh, kể cả ảnh đại diện, trần tăng thêm `ceil(N × 1024 / 3)` token. Ví dụ 3 ảnh dùng trần 3.072 token, 6 ảnh dùng trần 4.096 token.
 
-## 4. Lỗi tạo ảnh
+## 4. Lỗi và thử lại
 
-- Mỗi ảnh thử tối đa 3 lần khi lỗi mạng, quá tải hoặc hết giờ. Thời gian chờ mỗi lần 180 giây.
-- Nhà cung cấp từ chối vì chính sách nội dung: không thử lại, ghi rõ lý do.
-- **Ảnh lỗi không làm hỏng bài.** Bài vẫn thành "Đã viết", kèm nhãn "Thiếu 1 ảnh" và nút "Tạo lại ảnh".
-- Bài có bật tự gửi vẫn được gửi đúng giờ, không kèm ảnh lỗi.
+| Trường hợp | CRM xử lý |
+|---|---|
+| Lỗi mạng, quá tải, hết giờ hoặc không xử lý được tệp ảnh | Tối đa **3 lần thử cho từng ảnh** trong mỗi lượt tạo hoặc tạo lại, mặc định chờ 5 giây giữa hai lần |
+| Lỗi cố định như model không tồn tại hoặc yêu cầu bị từ chối do nội dung | Dừng thử ảnh đó, ghi lý do và tiếp tục xử lý các ảnh khác |
+| API từ chối kích thước mặc định | Có thể gửi thêm một yêu cầu bỏ `size` trong cùng lần thử theo [mục 1](#1-nhà-cung-cấp-tạo-ảnh). Mỗi lần gửi đều tính vào giới hạn của nhà cung cấp CRM |
+| Bài đã viết xong nhưng còn ảnh lỗi | Bài vẫn có trạng thái `ready`. CRM báo số ảnh thiếu. Kết quả và webhook chỉ kèm ảnh có thể sử dụng |
+
+Mỗi POST tạo ảnh chờ tối đa 180 giây. Nếu nhà cung cấp trả URL, bước tải ảnh chờ tối đa 120 giây. Thời gian chờ lượt gọi nhà cung cấp và thời gian tải ảnh có thể kéo dài quá trình viết.
+
+Số lần thử **viết bài** là cài đặt riêng `writerMaxAttempts` (1–5, mặc định 3). Khi lỗi có thể thử lại, worker chờ 30 giây, 2 phút, rồi 5 phút cho các lần tiếp theo. Worker tiếp tục từ phần đã lưu. Thời gian chờ hạn mức tạm thời của nhà cung cấp không làm mất thêm lượt thử.
 
 ## 5. Sau khi có ảnh
 
-Trong chi tiết bài, với từng ảnh: xem prompt, sửa prompt rồi tạo lại, sửa alt, bỏ khỏi bài. Ảnh cũ được giữ cho tới khi ảnh mới tạo xong. Bài đã gửi thì phải bấm "Gửi lại" để website nhận ảnh mới.
+Chỉ sửa ảnh khi bài ở trạng thái `ready` và không có lượt giao đang chờ hoặc đang gửi. Trong chi tiết bài, bạn có thể sửa `alt` (tối đa 300 ký tự), gỡ hoặc đưa ảnh trở lại, sửa mô tả và tạo lại. Khôi phục ảnh chưa có tệp sẽ đưa ảnh về trạng thái lỗi để bạn tạo lại.
 
-- **Viết lại bài:** chọn "Dùng lại ảnh cũ" (mặc định) hoặc "Tạo ảnh mới".
-- **Bản dịch:** dùng lại ảnh của bản gốc, chỉ dịch alt. Không tốn thêm tiền ảnh.
+- **Tạo lại ảnh** nhận mô tả 10–2.000 ký tự. Mỗi ảnh được yêu cầu tạo lại tối đa **5 lần**, tính cả lần đã xếp hàng rồi hủy. Chỉ hủy được khi đang chờ. Ảnh cũ được giữ đến khi có ảnh mới và vẫn dùng được nếu tạo lại thất bại.
+- **Bài đã giao thành công** cần được cập nhật trực tiếp trên website nếu đổi ảnh trong CRM. Nút **Gửi lại** chỉ dành cho lượt giao đã lỗi. Xem [quy tắc giao bài](02-api-va-hop-dong-tuong-thich.md#a6-webhook-gửi-về-website).
+- **Viết lại trong CRM** có tùy chọn **Tạo ảnh mới** nếu bài gốc yêu cầu ảnh. Bỏ chọn để viết bài mới không kèm ảnh. API `POST /v1/articles/:article_id/rewrites` tạo bản xem trước mới và không nhận tùy chọn ảnh.
+- **Dịch bằng widget** dùng danh sách ảnh từ bản gốc. Bước dịch không gọi API tạo ảnh mới. Khi đăng, kiểm tra lại chú thích và văn bản thay thế cho từng ngôn ngữ.
 
 ## 6. Lưu và gửi ảnh
 
 - Ảnh mới được xoay theo EXIF rồi cắt theo vùng nổi bật để vừa khung 16:9, tối đa 1024 × 576 px. CRM giữ đúng tỷ lệ vật thể và không phóng to ảnh nhỏ. Ví dụ, ảnh 800 × 800 px cho ra ảnh 800 × 450 px.
 - CRM lưu WebP ở `MEDIA_DIR` với chất lượng 80, loại bỏ thông tin ẩn và ghi kích thước thực tế vào cơ sở dữ liệu. Các ảnh đã lưu vẫn giữ nguyên tệp và đường dẫn.
 - CRM và worker phải cùng đọc được thư mục này, tức là chạy cùng máy hoặc dùng chung ổ đĩa. Sao lưu phải gồm cả thư mục này.
-- Ảnh đại diện lấy tên theo `Slug` của bài. Hai ảnh trong bài lấy tên theo `subject` của từng cảnh, dùng `alt` khi thiếu mô tả. CRM chuyển thành chữ thường không dấu, nối các từ bằng dấu gạch ngang, giới hạn phần mô tả ở 60 ký tự và thêm 12 ký tự từ mã ảnh để tránh trùng.
+- Ảnh đại diện lấy tên theo `Slug` của bài. Các ảnh trong bài lấy tên theo `subject` của từng cảnh, dùng `alt` khi thiếu mô tả. CRM chuyển thành chữ thường không dấu, nối các từ bằng dấu gạch ngang, giới hạn phần mô tả ở 60 ký tự và thêm 12 ký tự từ mã ảnh để tránh trùng.
 - Tên mới được cố định khi lưu tệp. CRM phát ảnh tại `{PUBLIC_URL}/media/<tên-ảnh>.webp` và dùng hai ký tự đầu của mã 12 ký tự để chia thư mục trong `MEDIA_DIR`. Ảnh cũ giữ nguyên URL và vị trí trên đĩa. Nút **Tải ảnh** và webhook vẫn đề xuất tên mô tả cho các ảnh cũ.
-- Ảnh tải về từ `url` của nhà cung cấp: chỉ nhận HTTPS công khai, tối đa 20 MB, phải mở được như ảnh thật trước khi lưu.
+- CRM chỉ tải ảnh từ `url` HTTPS công khai. Ảnh tải về và dữ liệu giải mã từ `b64_json` đều phải là ảnh hợp lệ, tối đa 20 MiB.
 
-Ảnh đại diện nằm trong `Image`. Các ảnh trong `Content` nằm ở thẻ `figure`, kèm chú thích. API `/v1` và widget chỉ nhận URL. Riêng webhook `article.ready` còn có mảng `Images` chứa dữ liệu tệp để website lưu tại chỗ.
+API máy chủ trả ảnh đại diện trong `Image` và chèn ảnh trong bài vào `Content` dưới dạng `figure`. Kết quả API widget có thêm `Images[]` gồm thông tin tệp và URL để tải ảnh, kể cả mảng rỗng khi không có ảnh. Chỉ webhook `article.ready` gửi kèm dữ liệu tệp trong `Images[].Base64`.
 
 ### 6.1 Lưu ảnh từ webhook trên website
 
@@ -165,47 +183,54 @@ $article = crmStoreArticleImages($payload[0], public_path('uploads/crm'), asset(
 
 - Đặt quyền ghi cho thư mục ảnh và kiểm tra giới hạn kích thước yêu cầu của máy chủ. Base64 làm dữ liệu ảnh tăng khoảng một phần ba. Chỉ xác nhận bằng HTTP 2xx kèm `{"success":true,"id_post":123}` sau khi lưu ảnh và bài thành công. Khi nhận lại cùng sự kiện đã lưu, trả cùng ID bài.
 - CRM **không tự xóa file ảnh đã gửi đi**, kể cả khi xóa bài.
-- `/v1` và widget nhận thêm hai trường tùy chọn: `generate_images` và `image_model`. Không gửi thì không tạo ảnh.
 
 ## 7. Key, hạn mức và giá
 
-| Trường hợp | Dùng model ảnh của | Tính phí |
-|---|---|---|
-| Chế độ `single` | Nhà cung cấp admin đã thêm | Không tính |
-| Công ty, gói theo số bài | Công ty | Vẫn trừ 1 bài, không trừ thêm cho ảnh |
-| Công ty, gói Credit | Công ty | Giữ trước thêm 3 × giá mỗi ảnh, chỉ trừ số ảnh tạo được |
-| Công ty, gói Không giới hạn | Công ty | Không trừ, vẫn ghi chi phí |
-| Khách viết bằng key riêng | Khách, phải thêm model ảnh riêng | Không tính |
+### Chọn nguồn ảnh
 
-- Bài viết bằng key riêng thì ảnh cũng dùng key riêng. Không trộn key của khách với key của công ty.
-- **Mỗi khách hàng có công tắc "Cho phép tạo ảnh"**, mặc định bật. Công ty tắt được với khách mà họ không muốn cho dùng, vì gói theo số bài không trừ thêm cho ảnh. Công tắc chỉ áp dụng cho model ảnh của công ty.
-- **Giá model ảnh nhập theo mỗi ảnh**, ₫ hoặc USD. Gói Credit bắt buộc model ảnh có giá.
-- **Tạo lại ảnh:** gói Credit trừ thêm theo giá mỗi ảnh. Gói theo số bài không trừ thêm nhưng tối đa 3 lần cho mỗi ảnh.
-
-## 8. Chỉ có khi đã cài API tạo ảnh
-
-Tính năng này **tùy chọn**. Chưa có model ảnh nào đang bật thì CRM chạy như không có tính năng tạo ảnh:
-
-- Ẩn ô "Tạo ảnh cho bài viết" ở form viết bài và widget. Không hiện ô bị khóa hay lời nhắc mua thêm.
-- Ẩn công tắc "Cho phép tạo ảnh" ở khách hàng và phần giá mỗi ảnh.
-- Dàn ý không sinh prompt ảnh, prompt viết bài giữ như cũ, không tốn thêm token.
-- Chỉ còn nhóm "Model tạo ảnh" trống ở màn Nhà cung cấp API, là nơi để cài.
-
-Cài xong và bật ít nhất một model ảnh thì ô tích tự hiện ra, không phải sửa env.
-
-**Xét theo nguồn key của bài đang viết:**
-
-| Bài viết bằng | Ô "Tạo ảnh" hiện khi |
+| Nơi gửi yêu cầu | Cách chọn |
 |---|---|
-| Key của hệ thống (`single`, hoặc hạn mức công ty cấp) | Admin đã cài model ảnh, và khách được cho phép (chế độ `company`) |
-| Key riêng của khách | Chính khách đó đã cài model ảnh riêng |
+| CRM | Chọn **API tạo ảnh của CRM** hoặc **Key ảnh đã lưu** nếu có quyền sử dụng. Chọn nguồn viết và nguồn ảnh riêng |
+| `POST /v1/article-jobs` | Dùng nguồn ảnh CRM kể cả khi viết bằng key riêng. `image_model` là mã model ảnh đang bật trong `GET /v1/models`. Nếu bỏ qua, CRM chọn model mặc định hoặc model khả dụng đầu tiên |
+| `POST /v1/widget/previews` | Chọn `image_source` là `service` (CRM), `connection` (key ảnh mặc định đã lưu của khách trong chế độ công ty) hoặc `web` (key ảnh của website). Xem [các trường gửi kèm](02-api-va-hop-dong-tuong-thich.md#a3-api-widget-gọi-từ-trình-duyệt) |
 
-**Đã cài nhưng chưa dùng được:** gói Credit mà model ảnh chưa có giá thì hiện ô bị khóa, ghi "Model ảnh chưa có giá". Không đủ Credit cho cả bài và ảnh thì gợi ý bỏ tạo ảnh hoặc đổi model.
+Ví dụ, trang quản trị đã khai báo `apiImageLocal` trong `AIConfig` có thể chọn viết bằng gói CRM và tạo ảnh bằng key website. Ở chiều ngược lại, khách có thể viết bằng key riêng nhưng vẫn dùng lượt ảnh hoặc Credit của công ty. Các trường `image_source`, `image_api_key`, `image_base_url` và `connection_id` dành riêng cho widget.
 
-**Gỡ API ảnh sau khi đã dùng:**
+### Khoản tạm giữ và quyết toán
 
-- Bài cũ vẫn giữ ảnh, chỉ ẩn nút tạo lại.
-- Bài đã lên lịch có tạo ảnh vẫn được viết, không có ảnh, kèm ghi chú lý do.
-- API `/v1` gửi `generate_images: true` khi chưa cài thì trả lỗi 422 `image_not_configured`, không âm thầm bỏ qua.
+| Nguồn ảnh | Khoản tính cho phần ảnh |
+|---|---|
+| CRM ở chế độ `single` | Không trừ hạn mức khách hàng. Nhà cung cấp vẫn có thể tính phí API |
+| Công ty, gói Credit | Cần có giá model theo mỗi ảnh. Tạm giữ theo số ảnh yêu cầu và quyết toán theo chi phí thực tế |
+| Công ty, gói theo số bài, không giới hạn bài hoặc chỉ dùng key viết riêng | Nếu được cấp hạn mức ảnh tháng, tạm giữ số ảnh yêu cầu tại kỳ viết và chỉ trừ số ảnh tạo thành công. Hạn mức `null` nghĩa là không giới hạn số ảnh |
+| Key ảnh của khách hoặc website | Nhà cung cấp tính trực tiếp cho chủ key. CRM không trừ Credit hay lượt ảnh cho phần này |
 
-Với bài hẹn "Đăng đúng giờ", hệ thống bắt đầu viết sớm 20 phút thay vì 15 phút để kịp tạo ảnh.
+Quyền **Cho phép tạo ảnh** áp dụng cho ảnh dùng API công ty. Các gói có thời hạn cần còn hiệu lực vào ngày viết. Hạn mức bài và ảnh tính riêng. Ví dụ, viết bằng gói số bài kèm 3 ảnh của công ty giữ 1 bài và 3 lượt ảnh nếu có hạn mức tháng. Nếu chỉ tạo được 2 ảnh, CRM trả lại 1 lượt ảnh.
+
+Với gói Credit, khi cả chữ và ảnh dùng nguồn CRM, hệ thống cộng chi phí dự trù phần chữ và chi phí theo số ảnh rồi làm tròn lên Credit nguyên. Nếu chỉ một phần dùng CRM, CRM chỉ giữ cho phần đó. Khi quyết toán, chi phí có thể gồm các lượt gọi được tính phí dù tệp ảnh cuối cùng không lưu được. Chi phí chưa xác định hoặc vượt khoản giữ sẽ chờ đối soát.
+
+Mỗi yêu cầu **tạo lại** bằng nguồn CRM kiểm tra lại quyền, model và giá hiện tại. CRM giữ riêng chi phí một ảnh hoặc một lượt ảnh theo gói. Với ảnh dùng key riêng, CRM cần kết nối ảnh mặc định hiện tại của khách. Key gửi kèm từ website lúc viết bài đã được xóa khi bài hoàn tất.
+
+### Giới hạn của nhà cung cấp
+
+Các tác vụ dùng chung một nhà cung cấp CRM cùng chịu giới hạn số yêu cầu đồng thời, số yêu cầu mỗi phút và số token mỗi phút. Phạm vi gồm viết, dịch, sửa SEO, tạo ảnh, tạo lại ảnh và nhóm từ khóa. Các yêu cầu bằng key riêng không dùng hạn mức chung này.
+
+CRM tính trên 60 giây gần nhất. Trước khi gửi, CRM dự trù số byte UTF-8 của prompt cộng 64 và trần token đầu ra nếu có. Khi nhận đủ dữ liệu sử dụng, CRM tính lại theo số token thực tế. Khi tạm hết lượt, worker chờ. Nếu riêng một yêu cầu đã vượt trần token mỗi phút, hãy rút ngắn nội dung hoặc tăng giới hạn. Xem [cách tính](../packages/core/src/ai/limits.ts).
+
+## 8. Khi không tạo được ảnh
+
+Nếu không có nguồn ảnh khả dụng, vẫn có thể viết phần chữ. Kiểm tra nguồn ảnh độc lập với model viết. Khi dùng widget, kiểm tra `images.service` và `images.connection` trong `GET /v1/widget/models` cùng cấu hình `apiImageLocal` của website.
+
+| Lỗi khi tạo bài | Cách xử lý |
+|---|---|
+| 400 `invalid_image_count` | Nếu muốn bỏ toàn bộ ảnh, tắt `generate_images`. Nếu bật, chọn ít nhất một ảnh |
+| 400 `invalid_request` | Kiểm tra `inline_images` có phải số nguyên 0–5 và các trường có được API đang dùng hỗ trợ |
+| 403 `images_not_allowed` | Kiểm tra quyền tạo ảnh công ty và thời hạn gói |
+| 422 `images_not_available` | Kiểm tra đã bật model ảnh hoặc có kết nối ảnh cần dùng |
+| 400 `model_unavailable` | Cập nhật mã model ảnh đã chọn theo danh sách đang bật |
+| 422 `credit_price_unavailable` | Nhập giá cho model tính Credit hoặc chọn model đã có giá |
+| 429 `images_exhausted` | Giảm số ảnh cho phù hợp với số dư tháng, đổi nguồn ảnh hoặc bỏ tạo ảnh |
+
+Nếu model ảnh bị tắt sau khi đã hẹn, worker có thể hoàn thành phần chữ và ghi lỗi các ảnh thiếu. Tệp ảnh đã lưu vẫn còn. Muốn tạo lại bằng nguồn CRM, cần bật lại model và nhà cung cấp tương ứng.
+
+Với lịch của khách trong CRM, tùy chọn **Viết trước 15 phút, đăng đúng giờ hẹn** dùng cùng khoảng chuẩn bị cho bài có ảnh và bài chỉ có chữ. Tùy chọn **Đến giờ mới viết, xong thì gửi** và lịch qua API máy chủ bắt đầu viết vào giờ hẹn. Nếu tạo ảnh hoặc chờ hạn mức kéo dài, CRM có thể giao bài sau giờ dự kiến.

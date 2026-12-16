@@ -1,11 +1,14 @@
-.layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 20px; align-items: start; padding-top: 2px; }
-.layout :global(.card) { padding: 21px 22px; }
+.layout { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 20px; align-items: start; }
+.layout :global(.card) { padding: 20px; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.pair select { text-overflow: ellipsis; }
+.pair:first-child { grid-template-columns: minmax(0, 1fr); }
+.layout > :global(.empty-state) { align-content: center; padding: 40px 24px; background: var(--bg-card); border: 1px solid var(--line); }
+.layout > :global(.empty-state) h2 { font: var(--type-card); }
+.layout > :global(.empty-state) p { max-width: 42ch; font: var(--type-secondary); }
 .suggestions { display: grid; gap: 10px; padding: 0; border: none; margin: 0; }
 .suggestions legend { font: var(--type-caption-bold); color: var(--ink-body); padding: 0 0 8px; }
 .layout textarea { min-height: 80px; }
-.ai { display: grid; gap: 12px; padding: 14px; border-radius: var(--radius-14); border: 1px solid var(--line-strong); }
+.ai { display: grid; gap: 12px; padding: 16px; border-radius: var(--radius-12); border: 1px solid var(--line-strong); }
 .ai label { flex-direction: row-reverse; justify-content: space-between; font-weight: 600; }
 .muted { font: var(--type-small); color: var(--ink-3); }
 .heading { display: flex; align-items: center; gap: 8px; }
@@ -51,7 +54,7 @@
 .pages { padding: 12px 16px; gap: 8px; border-top: 1px solid var(--line-subtle); flex-wrap: wrap; }
 .pages span { margin-right: auto; }
 @media (width < 1200px) {
-  .layout { grid-template-columns: 310px minmax(0, 1fr); gap: 14px; }
+  .layout { grid-template-columns: 320px minmax(0, 1fr); gap: 16px; }
 }
 @media (width < 800px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
@@ -59,4 +62,8 @@
   .fees { width: 100%; }
   .layout :global(.card):not(.results) { padding: 16px; }
   .results :global(.card-header) { flex-wrap: wrap; }
+}
+
+@media (width < 360px) {
+  .pair { grid-template-columns: minmax(0, 1fr); }
 }

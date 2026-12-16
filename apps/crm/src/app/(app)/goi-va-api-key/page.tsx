@@ -17,11 +17,11 @@ export const generateMetadata = featureMetadata('plan')
 type History = Awaited<ReturnType<typeof ownPlan>>['history']
 
 function Usage({ item }: { item: History[number] }) {
-  if (item.key_mode === 'own') return <span className={styles.own}>Key riêng</span>
+  if (item.key_mode === 'own' && !item.quota_mode) return <span className={styles.own}>Key riêng</span>
   if (!item.quota_mode || item.amount == null) return 'Không trừ'
   if (item.status === 'released') return <span className="muted">Đã hoàn</span>
   if (item.status === 'reserved') return <span className={styles.held}>
-    {item.pending_reason ? 'Chờ đối soát' : 'Đang giữ'}<br />{number(item.amount)}
+    {item.pending_reason ? 'Chờ đối soát' : 'Đang giữ'}<br />{number(item.amount)} {unit(item.quota_mode)}
   </span>
   return <>{number(item.amount)} {unit(item.quota_mode)}</>
 }
@@ -37,7 +37,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
     <div className={styles.columns}>
       <section className={styles.keys}>
         <header>
-          <div><h2>API key riêng</h2><p>Dùng key riêng không trừ hạn mức.</p></div>
+          <div><h2>API key riêng</h2><p>Chỉ phần dùng key hệ thống mới tính vào hạn mức, kể cả ảnh của bài viết bằng key riêng.</p></div>
           <KeyEditor />
         </header>
         {connections.map(connection => <Card key={connection.id} className={styles.key}>
@@ -49,9 +49,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
             <StatusBadge status="success">Đã lưu</StatusBadge>
           </header>
           <div className={styles.chips}>
-            {connection.isDefault && <Badge className={styles.star ?? ''}>★ Mặc định {connection.purpose === 'text' ? 'viết bài' : 'tạo ảnh'}</Badge>}
-            <Badge>{connection.model}</Badge>
-            {connection.purpose === 'image' && <Badge>{(connection.imageSize ?? defaultImageSize).replace('x', '×')}</Badge>}
+            {connection.isDefault && <Badge className={styles.defaultKey}>Mặc định {connection.purpose === 'text' ? 'viết bài' : 'tạo ảnh'}</Badge>}
+            <code>{connection.model}</code>
+            {connection.purpose === 'image' && <span>{(connection.imageSize ?? defaultImageSize).replace('x', '×')}</span>}
           </div>
           <KeyActions connection={connection} />
         </Card>)}
@@ -68,15 +68,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
         <ResearchKeys keys={research.keys} companyAllowed={research.companyAllowed} enabled={research.enabled} />
       </section>
       <Card className={styles.history} title="Lịch sử sử dụng">
-        {history.length ? <Table>
-          <thead><tr><th>Bài</th><th>Ngày</th><th>Đã trừ</th></tr></thead>
-          <tbody>{history.slice(0, 10).map(item => {
+        {history.length ? <Table role="table" aria-label="Lịch sử sử dụng">
+          <thead role="rowgroup"><tr role="row">
+            <th scope="col" role="columnheader">Bài</th>
+            <th scope="col" role="columnheader">Ngày</th>
+            <th scope="col" role="columnheader">Đã trừ</th>
+          </tr></thead>
+          <tbody role="rowgroup">{history.slice(0, 10).map(item => {
             const iso = item.quota_day ? dayOf(item.quota_day) : vietnamDay(item.scheduled_at ?? item.created_at)
-            return <tr key={`${item.id}-${item.charge_key}`}>
-              <td>{item.keyword ? <Link href={`${routes.articles}/${item.id}`}>{item.keyword}</Link> : 'Bài đã xóa'}
-                {item.charge_key === 'images' ? ' · Ảnh của bài' : item.charge_key?.startsWith('image:') && ' · Tạo lại ảnh'}</td>
-              <td><time dateTime={iso} title={day(iso)}>{day(iso).slice(0, 5)}</time></td>
-              <td><Usage item={item} /></td>
+            return <tr role="row" key={`${item.id}-${item.charge_key}`}>
+              <td role="cell">{item.keyword ? <Link href={`${routes.articles}/${item.id}`}>{item.keyword}</Link> : 'Bài đã xóa'}
+                {item.charge_key?.startsWith('image:') ? ' · Tạo lại ảnh'
+                  : (item.charge_key === 'images' || (item.key_mode === 'own' && item.quota_mode === 'credits')) && ' · Ảnh của bài'}</td>
+              <td role="cell"><span aria-hidden className={styles.mobile}>Ngày</span><time dateTime={iso} title={day(iso)}>{day(iso).slice(0, 5)}</time></td>
+              <td role="cell"><span aria-hidden className={styles.mobile}>Đã trừ</span><Usage item={item} /></td>
             </tr>
           })}</tbody>
         </Table> : <p className={styles.empty}>Chưa có lịch sử sử dụng.</p>}

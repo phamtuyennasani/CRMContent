@@ -97,12 +97,17 @@ export async function submitArticle(form: FormData): Promise<{ id?: string, erro
       const parsed = writingFields.safeParse({ ...content, model, base_url: field('baseUrl'), api_key: field('apiKey') })
       if (!parsed.success) throw new UserError('invalid_input', 'Kiểm tra lại nội dung và thông tin API key riêng.')
       options.ownConnection = { sealed: sealOwnConnection(parsed.data, env.encryptionKey), model }
-    } else if (source === 'service') {
-      if (field('plan') === 'credits') options.expectedQuota = {
-        mode: 'credits', creditValueVnd: Number(field('rate')), creditHold: Number(field('hold')),
+    } else if (source !== 'service' && source !== 'saved') throw new UserError('invalid_input', 'Chọn nguồn thanh toán.')
+    if (env.mode === 'company') {
+      // Key viết riêng vẫn có thể giữ Credit hoặc lượt ảnh của công ty.
+      options.expectedBilling = {
+        articles: source === 'service' && field('plan') === 'articles',
+        creditHold: form.has('hold') ? Number(field('hold')) : null,
+        creditValueVnd: form.has('rate') ? Number(field('rate')) : null,
+        imageQuota: Number(field('heldImages')),
       }
-      if (field('plan') === 'articles') options.expectedQuota = { mode: 'articles' }
-    } else if (source !== 'saved') throw new UserError('invalid_input', 'Chọn nguồn thanh toán.')
+      if (imageSource === 'own') options.expectedModels = { image: field('ownImageModel') }
+    }
     const input = {
       ...content, siteId, clientRequestId: field('request'), autoDeliver: form.has('auto'), scheduleAt: schedule(field('when')),
       key: source === 'service' ? { source: 'service' as const, model } : { source: 'own' as const, connectionId: model },

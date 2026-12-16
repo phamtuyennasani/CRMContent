@@ -1,5 +1,6 @@
 import type { DeliveryStatus, JobStatus } from '@crm/core'
 import type { Status } from '@/components/ui'
+import type { Progress, ProgressQuota } from '@/server/progress'
 
 export type Params = Record<string, string | string[] | undefined>
 export const value = (input: Params[string]) => (Array.isArray(input) ? input[0] : input)?.trim() ?? ''
@@ -44,8 +45,8 @@ const names: Record<string, string> = {
 }
 export const language = (code: string) => names[code] ?? code
 export function source(job: { mode: string, is_translation: number, retry_of_job_id: string | null }) {
-  if (job.retry_of_job_id || job.mode === 'rewrite') return 'Viết lại'
   if (job.is_translation) return 'Bản dịch'
+  if (job.retry_of_job_id || job.mode === 'rewrite') return 'Viết lại'
   return job.mode === 'scheduled' ? 'Lên lịch' : 'Viết ngay'
 }
 
@@ -73,7 +74,44 @@ export function writeState(job: { status: JobStatus, writing_stage: string | nul
   const stage = stages[job.writing_stage ?? '']
   return job.status === 'writing' && stage ? ['running', stage[1]] : writing[job.status]
 }
-export function sendState(job: { delivery: DeliveryStatus | null, publication_canceled_at: Date | null }): State {
+export function sendState(job: { delivery: DeliveryStatus | null, publication_canceled_at: Date | boolean | null, delivery_history_removed_at?: Date | boolean | null }): State {
   if (job.publication_canceled_at) return ['neutral', 'Đã hủy đăng']
+  if (job.delivery_history_removed_at) return ['neutral', 'Đã xóa lịch sử giao']
   return job.delivery ? delivery[job.delivery] : ['neutral', 'Chưa gửi']
+}
+
+export function deliveryDescription(data: Pick<Progress, 'delivery' | 'autoDeliver' | 'publicationCanceled' | 'deliveryHistoryRemoved'>) {
+  if (data.publicationCanceled) return 'Đã hủy lịch đăng bài.'
+  if (data.deliveryHistoryRemoved) return 'Lịch sử giao bài đã được xóa.'
+  switch (data.delivery) {
+    case 'pending': return 'Bài đang chờ gửi về website.'
+    case 'sending': return 'Đang gửi bài về website.'
+    case 'delivered': return 'Đã giao bài cho website.'
+    case 'failed': return 'Giao bài thất bại. Mở chi tiết để kiểm tra trước khi gửi lại.'
+    default: return data.autoDeliver ? 'Đã bật tự gửi nhưng chưa có lượt giao. Mở chi tiết để kiểm tra.' : 'Bài giữ trong CRM. Bấm Gửi bài khi muốn đăng.'
+  }
+}
+
+function chargeText(quota: ProgressQuota) {
+  const amount = (n: number) => quota.unit === 'credits' ? credit(n, 'up') + ' Credit' : number(n) + (quota.unit === 'images' ? ' ảnh' : ' bài')
+  if (quota.status === 'reserved') return (quota.pending ? 'Chờ đối soát ' : 'Đang giữ ') + amount(quota.held)
+  if (quota.status === 'released') return 'Đã hoàn ' + amount(quota.held)
+  return 'Đã trừ ' + amount(quota.used ?? 0)
+}
+
+export function quotaText(data: Pick<Progress, 'ownKey' | 'ownImages' | 'quota' | 'imageQuota'>) {
+  const parts = [
+    data.ownKey && 'Viết bằng key riêng',
+    data.ownImages && 'Ảnh bằng key riêng',
+    data.quota && chargeText(data.quota) + (data.ownKey ? ' cho ảnh' : ''),
+    data.imageQuota && chargeText(data.imageQuota),
+    !data.quota && !data.imageQuota && 'Không giữ hạn mức',
+  ]
+  return parts.filter(Boolean).join(' · ')
+}
+
+export function stopRefund(data: Pick<Progress, 'quota' | 'imageQuota' | 'status'>) {
+  if (!data.quota && !data.imageQuota) return ''
+  if (data.status === 'writing' && data.quota?.unit === 'credits') return 'Chỉ trừ Credit cho phần AI đã chạy. Phần chưa dùng sẽ được hoàn lại.'
+  return 'Hạn mức chưa dùng sẽ được hoàn lại.'
 }

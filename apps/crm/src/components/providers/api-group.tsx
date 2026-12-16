@@ -30,10 +30,10 @@ function Connection({ provider: p, active }: { provider: ProviderConnection, act
       <dt>API key</dt><dd><code>••••••••{p.suffix}</code></dd>
     </dl>
     <div className={styles.controls}>
-      <Button size={32} icon={<Edit />} disabled={pending} onClick={() => { clear(); setSaved(false); setEditing(true) }}>
+      <Button size={32} variant="secondary" icon={<Edit />} aria-label={title + ' của ' + p.name} disabled={pending} onClick={() => { clear(); setSaved(false); setEditing(true) }}>
         {title}
       </Button>
-      <ButtonLink size={32} variant="secondary" aria-current={active ? 'location' : undefined}
+      <ButtonLink size={32} variant="secondary" aria-label={'Quản lý model của ' + p.name} aria-current={active ? 'location' : undefined}
         href={routes.providers + '?ncc=' + encodeURIComponent(p.code) + '#model'}>
         Quản lý model
       </ButtonLink>

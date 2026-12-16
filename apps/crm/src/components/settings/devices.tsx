@@ -83,27 +83,25 @@ export function Devices(props: Props) {
       )}
       {removed && <Notice>Đã xóa thiết bị khỏi danh sách tin cậy.</Notice>}
       {rows.length ? (
-        <Table aria-label="Danh sách thiết bị tin cậy">
-          <thead>
-            <tr>
-              <th>Thiết bị</th>{props.admin && <th>Tài khoản</th>}<th>Lần dùng gần nhất</th><th>Tin cậy đến</th>
-              <th><span className="visually-hidden">Thao tác</span></th>
+        <Table className="stack-table" role="table" aria-label="Danh sách thiết bị tin cậy">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader">Thiết bị</th>{props.admin && <th role="columnheader">Tài khoản</th>}<th role="columnheader">Lần dùng gần nhất</th><th role="columnheader">Tin cậy đến</th>
+              <th role="columnheader"><span className="visually-hidden">Thao tác</span></th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {rows.map(row => {
               const account = 'owner' in row ? row as AdminRow : null
               const disabled = account && !account.mine
               return (
-                <tr key={row.id}>
-                  <td><DeviceLabel row={row} admin={Boolean(props.admin)} /></td>
-                  {account && <td><span className={styles.name}>{account.name}</span><small>{account.detail}</small></td>}
-                  <td>{dateTime(row.lastUsedAt)}</td>
-                  <td>
-                    {date(row.expiresAt)}
-                    {account?.expiring && <div className={styles.expiring}><Badge icon={<Clock12 />} status="wait">Sắp hết hạn</Badge></div>}
-                  </td>
-                  <td>
+                <tr role="row" key={row.id}>
+                  <td role="cell"><DeviceLabel row={row} admin={Boolean(props.admin)} /></td>
+                  {account && <td role="cell"><span className="cell-label" aria-hidden>Tài khoản</span><div><span className={styles.name}>{account.name}</span><small>{account.detail}</small></div></td>}
+                  <td role="cell"><span className="cell-label" aria-hidden>Lần dùng gần nhất</span>{dateTime(row.lastUsedAt)}</td>
+                  <td role="cell"><span className="cell-label" aria-hidden>Tin cậy đến</span><div>{date(row.expiresAt)}
+                    {account?.expiring && <div className={styles.expiring}><Badge icon={<Clock12 />} status="wait">Sắp hết hạn</Badge></div>}</div></td>
+                  <td role="cell" className="cell-action">
                     <Button size={32} variant="secondary" aria-label={`${verb} ${row.label}`}
                       disabled={Boolean(disabled)} title={disabled ? unavailable : undefined} onClick={() => setTarget(row)}>
                       {verb}

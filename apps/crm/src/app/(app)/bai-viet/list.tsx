@@ -47,17 +47,19 @@ export function Filters({ scope, params, counts, now }: {
     <div className={styles.line}>
       <form onSubmit={e => { e.preventDefault(); router.push(link({ q: search.trim() })) }}>
         <TextInput type="search" aria-label="Tìm từ khóa hoặc mã yêu cầu" icon={<button aria-label="Tìm bài viết" type="submit"><Search17 /></button>} value={search} maxLength={500}
-          placeholder="Tìm từ khóa hoặc mã yêu cầu" onChange={e => {
+          placeholder="Từ khóa hoặc mã bài" onChange={e => {
             setSearch(e.target.value)
             if (!e.target.value && params.q) router.replace(link({ q: '' }))
           }} />
       </form>
-      <Link className="chip" aria-current={!status ? 'page' : undefined} href={link({ status: '' })}>Tất cả</Link>
-      {(Object.keys(quick) as (keyof typeof quick)[]).map(key =>
-        <Link className="chip" key={key} href={link({ status: key })} aria-current={key === status ? 'page' : undefined}>
-          {quick[key]} <b>{number(Number(counts[key]))}</b>
-        </Link>)}
-      <Button variant="secondary" icon={<Filter />} onClick={() => { setCustomer(value(params.customer)); setOpen(true) }}>Bộ lọc thêm{used.length > 0 && <span>{used.length}</span>}</Button>
+      <nav className={styles.quick} aria-label="Lọc theo trạng thái bài">
+        <Link className="chip" aria-current={!status ? 'page' : undefined} href={link({ status: '' })}>Tất cả</Link>
+        {(Object.keys(quick) as (keyof typeof quick)[]).map(key =>
+          <Link className="chip" key={key} href={link({ status: key })} aria-current={key === status ? 'page' : undefined}>
+            {quick[key]} <b>{number(Number(counts[key]))}</b>
+          </Link>)}
+      </nav>
+      <Button variant="secondary" icon={<Filter />} onClick={() => { setCustomer(value(params.customer)); setOpen(true) }}>Bộ lọc{used.length > 0 && <span>{used.length}</span>}</Button>
     </div>
     {(used.length > 0 || params.q) && <div className={styles.chips}>
       {used.map(([label, update], i) => <Link key={i} href={link(update)} aria-label={'Bỏ lọc ' + label}>{label}<X13 /></Link>)}
@@ -98,10 +100,20 @@ export function Filters({ scope, params, counts, now }: {
 }
 
 function Cost({ row, admin }: { row: ArticleRow, admin: boolean }) {
-  if (row.key_mode === 'own') return <>Key riêng</>
-  if (row.unsettled) return <>Chờ đối soát</>
-  if (row.quotaStatus === 'reserved') return <span className={styles.wait}>Đang giữ</span>
-  if (!admin) return row.quotaStatus === 'used' ? <>{row.quota_mode === 'credits' ? credit(Number(row.amount), 'up') + ' Credit' : number(Number(row.amount)) + ' bài'}</> : <>Không trừ</>
+  const own = row.key_mode === 'own'
+  if (!admin) {
+    const textCharge = row.quota_mode === 'credits' ? credit(Number(row.amount), 'up') + ' Credit' + (own ? ' cho ảnh' : '') : number(Number(row.amount)) + ' bài'
+    const imageCharge = number(Number(row.imageAmount)) + ' ảnh'
+    const charges = [
+      row.quotaStatus === 'used' && textCharge,
+      row.imageQuotaStatus === 'used' && imageCharge,
+    ].filter(Boolean)
+    const held = [row.quotaStatus === 'reserved' && textCharge, row.imageQuotaStatus === 'reserved' && imageCharge].filter(Boolean)
+    if (!charges.length && !held.length && !row.unsettled) return own && !row.imageQuotaStatus && !row.quotaStatus ? 'Key riêng' : 'Không trừ'
+    return <>{charges.join(' · ')}
+      {(row.unsettled || !!held.length) && <small className={styles.wait}>{row.unsettled ? 'Chờ đối soát' : 'Đang giữ'} {held.join(' · ')}</small>}</>
+  }
+  if (own && row.cost === undefined && (!row.generate_images || row.image_provider_code === 'own')) return <>Key riêng</>
   if (row.cost == null) return <>{row.cost === null ? 'Chưa có giá' : 'Chưa phát sinh'}</>
   return <>{number(row.cost)} ₫</>
 }
@@ -155,40 +167,42 @@ export function Rows({ rows, groups, now, company, admin, user }: {
       <Button variant="ghost" size={32} onClick={() => remember([])}>Bỏ chọn</Button>
     </div>}
     <Dialog title="Đã đạt giới hạn chọn bài" open={warning} onClose={() => setWarning(false)}>Mỗi lần chỉ chọn tối đa 100 bài.</Dialog>
-    {!!rows.length && <Table className={styles.table}>
-      <thead><tr>
-        <th><Checkbox aria-label="Chọn tất cả bài trên trang" checked={checked === rows.length} indeterminate={checked > 0 && checked < rows.length}
-          onChange={e => update(rows.map(r => r.id), e.target.checked)} /></th>
-        <th>Từ khóa / tiêu đề</th><th>Trạng thái viết</th><th>Trạng thái giao</th>
-        {admin && <th className={styles.customer}>Khách hàng</th>}<th className={styles.model}>Model</th>
-        <th>Nguồn · thời gian</th>{company && <th className={styles.cost}>Chi phí</th>}<th>Thao tác</th>
+    {!!rows.length && <Table className={styles.table} role="table" aria-label="Các lần viết bài">
+      <thead role="rowgroup"><tr role="row">
+        <th scope="col" role="columnheader" className={styles.select}><Checkbox aria-label="Chọn tất cả bài trên trang" checked={checked === rows.length} indeterminate={checked > 0 && checked < rows.length}
+          onChange={e => update(rows.map(r => r.id), e.target.checked)}><span className={styles.mobile}>Chọn tất cả trên trang</span></Checkbox></th>
+        <th scope="col" role="columnheader">Bài viết</th><th scope="col" role="columnheader" className={styles.state}>Viết</th><th scope="col" role="columnheader" className={styles.state}>Giao</th>
+        <th scope="col" role="columnheader" className={styles.account}>{admin ? 'Khách hàng · Model' : 'Model'}</th>
+        <th scope="col" role="columnheader" className={styles.when}>Thời gian</th>
+        {company && <th scope="col" role="columnheader" className={styles.cost}>Chi phí</th>}
+        <th scope="col" role="columnheader" className={styles.action}>Thao tác</th>
       </tr></thead>
-      <tbody>{rows.map(row => {
+      <tbody role="rowgroup">{rows.map(row => {
         const [writeTone, writeLabel] = writeState(row, now)
         const [sendTone, sendLabel] = sendState(row)
         const step = stages[row.writing_stage ?? '']?.[0]
-        return <tr key={row.id} aria-selected={selected.includes(row.id)}>
-          <td><Checkbox checked={selected.includes(row.id)} aria-label={'Chọn bài ' + row.keyword} onChange={e => update([row.id], e.target.checked)} /></td>
-          <td><Link href={'/bai-viet/' + row.id}>{row.keyword}</Link>
-            <small>{row.domain} · {shortId(row.id)} {row.languages.length > 0 && <span>+ {row.languages.map(language).join(', ')}</span>}</small>
+        return <tr role="row" key={row.id} aria-selected={selected.includes(row.id)}>
+          <td role="cell" className={styles.select}><Checkbox checked={selected.includes(row.id)} aria-label={'Chọn bài ' + row.keyword} onChange={e => update([row.id], e.target.checked)} /></td>
+          <td role="cell" className={styles.title}><Link href={'/bai-viet/' + row.id}>{row.keyword}</Link>
+            <small>{row.domain} · <code>{shortId(row.id)}</code> {row.languages.length > 0 && <span>+ {row.languages.map(language).join(', ')}</span>}</small>
             <small className={styles.compact}>{[row.customer, row.model_code].filter(Boolean).join(' · ')}</small>
           </td>
-          <td><StatusBadge status={writeTone}>{writeLabel}</StatusBadge>
+          <td role="cell" className={styles.state}><span aria-hidden className={styles.mobile}>Viết</span><StatusBadge status={writeTone}>{writeLabel}</StatusBadge>
             {row.status === 'writing' && (stalled(row, now) ? <small>Worker dừng giữa chừng</small>
               : <small>{step && `Bước ${step}/5 · `}{elapsed(row.started_at, now)}</small>)}
             {row.status === 'failed' && <small className={styles.error}>{row.error_message}</small>}
           </td>
-          <td><StatusBadge status={sendTone}>{sendLabel}</StatusBadge>
-            {row.delivery === 'failed' ? <small className={styles.error}>{row.http_status ? 'HTTP ' + row.http_status : row.deliveryError} · đã gửi {row.attempts} lần</small>
+          <td role="cell" className={styles.state}><span aria-hidden className={styles.mobile}>Giao</span><StatusBadge status={sendTone}>{sendLabel}</StatusBadge>
+            {row.delivery === 'failed' ? <small className={styles.error}>{[row.http_status ? 'HTTP ' + row.http_status : row.deliveryError, 'Đã gửi ' + row.attempts + ' lần'].filter(Boolean).join(' · ')}</small>
               : row.id_post != null ? <small>ID bài {String(row.id_post)}</small>
-              : row.auto_deliver && !row.publication_canceled_at && row.scheduled_at ? <small>Tự gửi lúc {time(row.scheduled_at)}</small>
-              : !row.webhook && row.status === 'ready' && <small className={styles.wait}>Website chưa có webhook</small>}
+              : row.delivery_history_removed_at || row.publication_canceled_at ? null
+              : row.auto_deliver && row.scheduled_at && !row.delivery ? <small>Tự gửi lúc {time(row.scheduled_at)}</small>
+              : !row.webhook && !row.delivery && row.status === 'ready' && <small className={styles.wait}>Website chưa có webhook</small>}
           </td>
-          {admin && <td className={styles.customer}>{row.customer}</td>}
-          <td className={styles.model}>{row.model_code}</td>
-          <td><b>{source(row)}</b>{row.scheduled_at && 'Hẹn '}{stamp(row.scheduled_at ?? row.created_at)}</td>
-          {company && <td className={styles.cost}><Cost row={row} admin={admin} /></td>}
-          <td><MainAction row={row} admin={admin} /></td>
+          <td role="cell" className={styles.account}>{admin ? <>{row.customer}<small>{row.model_code}</small></> : row.model_code}</td>
+          <td role="cell" className={styles.when}>{source(row)}<small>{row.scheduled_at && 'Hẹn '}{stamp(row.scheduled_at ?? row.created_at)}</small></td>
+          {company && <td role="cell" className={styles.cost}><span aria-hidden className={styles.mobile}>Chi phí</span><Cost row={row} admin={admin} /></td>}
+          <td role="cell" className={styles.action}><MainAction row={row} admin={admin} /></td>
         </tr>
       })}</tbody>
     </Table>}

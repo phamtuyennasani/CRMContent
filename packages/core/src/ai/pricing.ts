@@ -105,6 +105,7 @@ export async function addPrice(db: Database, mode: CrmMode, input: PriceInput): 
     if (input.mode !== 'split' && input.mode !== 'total' && input.mode !== 'image') throw new UserError('invalid_input', 'Chọn cách tính giá.')
 
     const duplicate = await tx.selectFrom('model_prices').select('id')
+      .where('provider_code', '=', model.provider_code)
       .where('model_code', '=', input.modelCode).where('effective_at', '=', input.effectiveAt).executeTakeFirst()
     if (duplicate) throw new UserError('conflict', 'Model này đã có phiên bản giá cùng thời điểm hiệu lực. Chọn thời điểm khác.')
 
@@ -138,6 +139,7 @@ const priceColumns = ['id', 'provider_code', 'model_code', 'effective_at', 'pric
 /** Giá đang áp dụng cho model tại thời điểm at, hoặc null ("Chưa có giá"). */
 export async function currentPrice(db: Database, modelCode: string, at = new Date()): Promise<PriceVersion | null> {
   const row = await db.selectFrom('model_prices').select(priceColumns)
+    .where('provider_code', '=', db.selectFrom('ai_models').select('provider_code').where('code', '=', modelCode))
     .where('model_code', '=', modelCode).where('effective_at', '<=', at)
     .orderBy('effective_at', 'desc').orderBy('created_at', 'desc').limit(1).executeTakeFirst()
   return row ? toVersion(row) : null
@@ -154,7 +156,7 @@ export interface PriceListItem extends PriceVersion {
 export async function listPrices(db: Database, mode: CrmMode, filter: { modelCode?: string, providerCode?: string } = {}, now = new Date()): Promise<PriceListItem[]> {
   assertCompany(mode)
   let query = db.selectFrom('model_prices as mp')
-    .leftJoin('ai_models as m', 'm.code', 'mp.model_code')
+    .leftJoin('ai_models as m', join => join.onRef('m.code', '=', 'mp.model_code').onRef('m.provider_code', '=', 'mp.provider_code'))
     .leftJoin('ai_providers as p', 'p.code', 'mp.provider_code')
     .select(priceColumns.map(column => `mp.${column}` as const))
     .select(['m.display_name as model_name', 'p.display_name as provider_name'])
@@ -165,7 +167,8 @@ export async function listPrices(db: Database, mode: CrmMode, filter: { modelCod
   const currentSeen = new Set<string>()
   return rows.map(row => {
     let state: PriceState = 'old'
-    if (row.effective_at > now) state = 'upcoming'
+    if (!row.model_name) state = 'old'
+    else if (row.effective_at > now) state = 'upcoming'
     else if (!currentSeen.has(row.model_code)) { state = 'current'; currentSeen.add(row.model_code) }
     return { ...toVersion(row), state, modelName: row.model_name, providerName: row.provider_name }
   })

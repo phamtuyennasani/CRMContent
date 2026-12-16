@@ -24,12 +24,15 @@ export async function createKeywordAnalysis(db: Database, actor: Actor, data: Ke
     const site = await tx.selectFrom('sites as s').innerJoin('customers as c', 'c.id', 's.customer_id')
       .select(['s.id', 'c.id as customerId']).where('s.id', '=', fields.siteId).forUpdate().executeTakeFirst()
     if (!site) throw notFound('website')
-    const prior = await tx.selectFrom('keyword_analyses').select(['id', 'request_hash'])
+    const prior = await tx.selectFrom('keyword_requests').select(['analysis_id', 'request_hash'])
       .where('site_id', '=', site.id).where('client_request_id', '=', requestId).executeTakeFirst()
     if (prior) {
       if (prior.request_hash !== requestHash) throw new UserError('conflict', 'Mã yêu cầu đã được dùng cho nội dung khác.')
-      return { id: prior.id, reused: true }
+      return { id: prior.analysis_id, reused: true }
     }
+    const remember = (id: string) => tx.insertInto('keyword_requests').values({
+      site_id: site.id, client_request_id: requestId, request_hash: requestHash, analysis_id: id,
+    }).execute()
     const { values, keySet } = await readKeywordSettings(tx)
     if (!values.enabled) throw new UserError('not_available', 'Phân tích từ khóa đang tắt trong Cài đặt.')
     if (values.source === 'subscription' && !keySet) throw new UserError('not_available', 'Chưa có API key Keyword Tool Pro.')
@@ -40,7 +43,10 @@ export async function createKeywordAnalysis(db: Database, actor: Actor, data: Ke
       .where(eb => eb.or([eb('status', 'in', ['queued', 'running']),
         eb.and([eb('status', '=', 'ready'), eb('completed_at', '>', after)])]))
       .orderBy('created_at', 'desc').executeTakeFirst()
-    if (cached) return { id: cached.id, reused: true }
+    if (cached) {
+      await remember(cached.id)
+      return { id: cached.id, reused: true }
+    }
     if (fields.model) {
       const model = await tx.selectFrom('ai_models as m').innerJoin('ai_providers as p', 'p.code', 'm.provider_code')
         .select('m.code').where('m.code', '=', fields.model).where('m.enabled', '=', 1).where('p.enabled', '=', 1)
@@ -59,6 +65,7 @@ export async function createKeywordAnalysis(db: Database, actor: Actor, data: Ke
       input: JSON.stringify(input), request_hash: requestHash, cache_key: cacheKey, source_cost: values.source,
       available_at: now, created_at: now,
     }).execute()
+    await remember(id)
     await tx.insertInto('keyword_quota').values({ analysis_id: id, customer_id: site.customerId, quota_day: dateValue(vietnamDay(now)) }).execute()
     return { id, reused: false }
   })

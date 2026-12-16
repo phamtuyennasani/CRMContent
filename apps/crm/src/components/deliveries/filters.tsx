@@ -40,7 +40,7 @@ export function DeliveryFilters({ filters, sites, customers, counts }: Pick<Deli
   return (
     <Form action={routes.deliveries} scroll={false} className={styles.filters}>
       <TextInput name="q" type="search" maxLength={500} defaultValue={filters.q} icon={<Search17 />}
-        aria-label="Tìm bài, ID bài hoặc mã yêu cầu" placeholder="Tìm bài, ID bài hoặc mã yêu cầu" />
+        aria-label="Tìm bài, ID bài hoặc mã yêu cầu" placeholder="Tìm bài, ID hoặc mã…" />
       <button type="submit" name="status" value={filters.status} className="visually-hidden" tabIndex={-1}>Tìm kiếm</button>
       <div className={styles.chips}>
         <Chip name="status" type="submit" value="" selected={!filters.status} aria-current={!filters.status ? 'true' : undefined}>Tất cả</Chip>

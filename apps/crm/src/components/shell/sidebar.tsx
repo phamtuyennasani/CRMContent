@@ -7,7 +7,7 @@ import { routes, type NavGroup } from '@crm/core/mode'
 import { readShell, type ShellData } from '@/server/shell'
 import { logoutAction } from '@/app/login/actions'
 import { Nav } from '@/app/(app)/nav'
-import { ChevronDown16, ChevronsUpDown, Logo } from '@/components/icons'
+import { ChevronDown16, Logo } from '@/components/icons'
 import { Avatar } from '@/components/ui'
 import styles from './shell.module.css'
 
@@ -95,7 +95,6 @@ function Brand({ children }: { children: ReactNode }) {
     <>
       <span className={styles.mark}><Logo /></span>
       <span className={styles.identity}><strong>Bàn biên tập</strong><small>{children}</small></span>
-      <ChevronsUpDown />
     </>
   )
 }
@@ -130,6 +129,9 @@ export function Sidebar({ initial, groups, home, name, role }: SidebarProps) {
       <button className={styles.toggle} type="button" ref={toggle} aria-expanded={expanded} aria-controls="sidebar-links"
         aria-label={expanded ? 'Đóng menu chính' : 'Mở menu chính'} onClick={() => setExpanded(!expanded)}>
         <Brand>{data.workspace}</Brand>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+          <path d={expanded ? 'M5 5l14 14M5 19L19 5' : 'M3 6h18M3 12h18M3 18h18'} />
+        </svg>
       </button>
       <div id="sidebar-links" className={styles.links} data-expanded={expanded} onClick={event => {
         if ((event.target as Element).closest('a')) setExpanded(false)
@@ -139,7 +141,6 @@ export function Sidebar({ initial, groups, home, name, role }: SidebarProps) {
           {data.status && (
             <div className={styles.status}>
               <strong>
-                {/* Chấm xanh: nhấp nháy khi worker đang chạy, đứng yên với thẻ hạn mức của khách. */}
                 {!stale && <span className={data.status.live ? 'pulse-dot' : undefined} aria-hidden="true" />}
                 {stale ? 'Chưa cập nhật được' : data.status.title}
               </strong>

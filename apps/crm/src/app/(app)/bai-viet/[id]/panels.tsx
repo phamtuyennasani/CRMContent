@@ -272,6 +272,7 @@ function explain(code: number | null) {
 export function DeliveryLog({ data, selected, admin }: Props & { selected?: string, admin: boolean }) {
   const { job, row, deliveries, extra } = data
   if (!deliveries.length) {
+    if (job.deliveryHistoryRemoved) return <EmptyState title="Đã xóa lịch sử giao" description="CRM không gửi lại bài khi lịch sử giao đã bị xóa. Hãy kiểm tra trên website." />
     const waiting = ['scheduled', 'queued', 'writing'].includes(job.status)
     return <EmptyState title="Chưa có lượt giao" description={job.publicationCanceled ? 'Đã hủy lịch đăng.'
       : waiting ? (job.autoDeliver ? 'Bài sẽ tự gửi về website khi viết xong.' : 'Bài viết xong sẽ chờ bạn bấm Gửi bài.') : 'Bài chưa được gửi về website.'} />
@@ -380,11 +381,11 @@ export function Technical({ data, pricing, errorsOnly, companyAdmin }: Props & {
         {row.customer && kv('Khách hàng', companyAdmin ? <Link href={'/khach-hang/' + extra.customerId}>{row.customer}</Link> : row.customer)}
         {kv('Website', row.domain)}
         {kv('Model', job.modelCode)}
-        {kv('Nguồn key', job.keyMode === 'own' ? 'Key riêng của khách' : 'Key hệ thống')}
+        {kv('Key viết bài', job.keyMode === 'own' ? 'Key riêng của khách' : 'Key hệ thống')}
         {kv('Giọng văn · phong cách', `${tones[job.tone] ?? job.tone} · ${job.style}`)}
         {kv('Độ dài', number(job.targetWords) + ' từ')}
         {kv('Từ khóa', job.keyword)}
-        {kv('Tạo ảnh', job.generateImages ? [`${number(images)} ảnh`, extra.imageModel].filter(Boolean).join(' · ') : 'Không tạo')}
+        {kv('Tạo ảnh', job.generateImages ? [`${number(images)} ảnh`, extra.imageModel, extra.ownImages ? 'Key riêng' : 'Key hệ thống'].filter(Boolean).join(' · ') : 'Không tạo')}
         {kv('Tự gửi', job.autoDeliver ? `Bật${job.publishAt ? ' · hẹn ' + brief(job.publishAt) : ''}` : 'Tắt')}
         {kv('Bài nguồn', row.translation_of_job_id ? <Link href={'/bai-viet/' + row.translation_of_job_id}>Bản gốc {shortId(row.translation_of_job_id)}</Link>
           : row.retry_of_job_id ? <Link href={'/bai-viet/' + row.retry_of_job_id}>Viết lại từ {shortId(row.retry_of_job_id)}</Link> : <span className={styles.muted}>Không có · đây là bản gốc</span>)}
@@ -410,13 +411,13 @@ export function Technical({ data, pricing, errorsOnly, companyAdmin }: Props & {
             <td>{c.index}</td><td>{c.name}{c.error_message && <small>{c.error_message}</small>}</td><td>{c.model_code}</td>
             <td><Badge status={tone}>{label}</Badge></td><td>{clock(c.requested_at)}</td><td>{clock(c.finished_at)}</td>
             <td>{c.input_tokens == null && c.output_tokens == null ? '–' : `${number(c.input_tokens ?? 0)} / ${number(c.output_tokens ?? 0)}`}</td>
-            {pricing && <><td>{c.amount != null ? number(Math.round(Number(c.amount))) + ' ₫' : '–'}</td><td>{costSources[c.cost_source ?? ''] ?? 'Chưa có giá'}</td></>}
+            {pricing && <><td>{c.key_mode === 'service' && c.amount != null ? number(Math.round(Number(c.amount))) + ' ₫' : '–'}</td><td>{c.key_mode === 'own' ? 'Key riêng' : costSources[c.cost_source ?? ''] ?? 'Chưa có giá'}</td></>}
           </tr>
         })}</tbody>
         {!errorsOnly && <tfoot><tr><td colSpan={6}>Tổng</td><td>{number(tokens)} token</td>
           {pricing && <><td>{data.cost != null ? number(Math.round(Number(data.cost))) + ' ₫' : 'Chưa đủ giá'}</td><td /></>}</tr></tfoot>}
       </table></div>}
-      {pricing && <p className={styles.footnote}>Chi phí tính theo bảng giá model của chế độ Công ty. Bài viết bằng key riêng của khách không tính chi phí.</p>}
+      {pricing && <p className={styles.footnote}>Tổng gồm mọi lần gọi bằng key hệ thống để viết bài, tạo ảnh và tạo lại ảnh. Lượt dùng key riêng không tính vào tổng.</p>}
     </Section>
     <JsonData sets={{ 'Yêu cầu': request, 'Kết quả': job.article, 'Lượt giao': deliveries }} />
   </div>

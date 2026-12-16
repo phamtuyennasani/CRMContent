@@ -20,7 +20,7 @@ function Device({ name }: { name: string }) {
     return `${date} ${now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone })}`
   })
   return (
-    <div className={`${styles.glass} ${styles.device}`}>
+    <div className={`${styles.preview} ${styles.device}`}>
       <span className={styles.tile}><Monitor /></span>
       <div><strong>{name}</strong><small>Thiết bị mới · {time}</small></div>
     </div>
@@ -29,14 +29,15 @@ function Device({ name }: { name: string }) {
 
 function Illustration() {
   return (
-    <div className={styles.glass} aria-hidden="true">
+    <div className={styles.preview} aria-hidden="true">
+      <div className={styles.legend}><span>Bài viết mẫu</span><span>Trạng thái</span></div>
       <div className={styles.sample}>
-        <div><strong>cách chọn bàn ăn gỗ sồi</strong><small>mocan.example · SEO 86/100</small></div>
+        <div><strong>Cách chọn bàn ăn gỗ sồi</strong><small>mocan.example · SEO 86/100</small></div>
         <StatusBadge status="success">Đã giao</StatusBadge>
       </div>
       <div className={styles.sample}>
-        <div><strong>tủ bếp gỗ óc chó có bền không</strong><small>mocan.example · bước 3/5</small></div>
-        <StatusBadge status="running">Đang viết nội dung</StatusBadge>
+        <div><strong>Tủ bếp gỗ óc chó có bền không?</strong><small>mocan.example · Bước 3/5</small><progress value="3" max="5" /></div>
+        <StatusBadge status="running">Đang viết</StatusBadge>
       </div>
     </div>
   )
@@ -48,7 +49,7 @@ function PasswordStep({ state, action, pending, otpEnabled }: StepProps & { otpE
   return (
     <div className={styles.password}>
       <h1>Đăng nhập</h1>
-      <p>Chào mừng trở lại bàn biên tập.</p>
+      <p>Dùng tài khoản được cấp để vào bàn biên tập</p>
       <form action={action} noValidate>
         {state.error && <Notice tone="error">{state.error}</Notice>}
         <input type="hidden" name="intent" value="password" />
@@ -65,9 +66,9 @@ function PasswordStep({ state, action, pending, otpEnabled }: StepProps & { otpE
           Ghi nhớ đăng nhập<span className={styles.duration}>· tối đa 30 ngày</span>
         </Checkbox>
         <Button type="submit" size={48} loading={pending}>{pending ? 'Đang đăng nhập…' : 'Đăng nhập'}</Button>
-        {otpEnabled && <p>Đăng nhập trên thiết bị mới sẽ cần thêm mã OTP gửi qua email.</p>}
+        {otpEnabled && <p>Trên thiết bị mới, bạn có thể cần nhập mã xác minh gửi qua email.</p>}
       </form>
-      <footer>{otpEnabled ? 'Giờ Việt Nam · Phiên đăng nhập được bảo vệ bằng OTP' : 'Bản phát triển · Đăng nhập bằng mật khẩu'}</footer>
+      {!otpEnabled && <footer>Bản phát triển · Đăng nhập bằng mật khẩu</footer>}
     </div>
   )
 }
@@ -191,9 +192,9 @@ export function LoginForm({ device, otpEnabled }: { device: string, otpEnabled: 
       <section className={styles.marketing}>
         <div className={styles.brand}><span className={styles.tile}><Logo22 /></span>Bàn biên tập</div>
         <div className={styles.pitch}>
-          <p>{state.otp ? 'Một bước nữa để giữ tài khoản an toàn' : 'Bài chuẩn SEO cho mọi website, gọn trên một bàn làm việc'}</p>
+          <p>{state.otp ? 'Xác nhận lần đăng nhập này' : <>Từ bản thảo<br />đến giờ xuất bản</>}</p>
           <p>{state.otp ? 'Đây là lần đầu bạn đăng nhập trên thiết bị này. Mã OTP giúp chắc chắn đúng là bạn.'
-            : 'Nhập từ khóa. AI tìm tư liệu, lập dàn ý, viết, chấm SEO và gửi bài về website của bạn đúng giờ hẹn.'}</p>
+            : 'Theo dõi bài AI đang viết, kiểm tra điểm SEO và hẹn giờ giao bài cho từng website.'}</p>
         </div>
         {state.otp ? <Device name={device} /> : <Illustration />}
       </section>

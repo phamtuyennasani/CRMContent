@@ -306,8 +306,12 @@ export async function addModels(ctx: AiContext, providerCode: string, purpose: P
     if (!fresh.length) return []
 
     const bases = fresh.map(slug)
+    const patterns = bases.map(base => `${base.replace(/[\\%_]/g, '\\$&')}%`)
     const taken = new Set((await tx.selectFrom('ai_models').select('code')
-      .where(eb => eb.or(bases.map(base => eb('code', 'like', `${base.replace(/[\\%_]/g, '\\$&')}%`)))).execute()).map(model => model.code))
+      .where(eb => eb.or(patterns.map(pattern => eb('code', 'like', pattern))))
+      .union(tx.selectFrom('model_prices').select('model_code as code')
+        .where(eb => eb.or(patterns.map(pattern => eb('model_code', 'like', pattern)))))
+      .execute()).map(model => model.code))
     const now = new Date()
     const created: string[] = []
     for (const [index, upstream] of fresh.entries()) {

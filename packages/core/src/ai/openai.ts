@@ -23,6 +23,8 @@ export interface ClientOptions {
   policy: FetchPolicy
   resolve?: Resolver
   signal?: AbortSignal
+  /** Yêu cầu thứ hai cũng phải lấy lượt của nhà cung cấp trước khi gửi. */
+  beforeCompatibilityRetry?: () => Promise<void>
 }
 
 /** Bỏ dấu / ở cuối. Không nhận query, vì đường dẫn API được nối thẳng vào sau. */
@@ -157,7 +159,8 @@ export async function generateImage(connection: Connection, model: string, promp
   }, options)
   // Một số model chỉ chấp nhận vài kích thước cố định. Giữ nguyên cấu hình người dùng đã nhập.
   if (size === null && (status === 400 || status === 422) && rejectsImageSize(body)) {
-    ({ status, body } = await call(connection, '/images/generations', { ...init, body: base }, options))
+    await options.beforeCompatibilityRetry?.()
+    ;({ status, body } = await call(connection, '/images/generations', { ...init, body: base }, options))
   }
   if (status < 200 || status >= 300) {
     throw failure(status, body, connection.apiKey, () => new ProviderError('model_not_found', `Nhà cung cấp không nhận model "${model}" hoặc không hỗ trợ /images/generations.`))
@@ -204,7 +207,8 @@ export async function chatJson(connection: Connection, model: string, request: C
   const init = { method: 'POST' as const, timeoutMs: request.timeoutMs ?? 600_000, maxBytes: 4 * 1024 * 1024 }
   let { status, body } = await call(connection, '/chat/completions', { ...init, body: { ...base, response_format: { type: 'json_object' } } }, options)
   if (status === 400 && rejectsJsonMode(body)) {
-    ({ status, body } = await call(connection, '/chat/completions', { ...init, body: base }, options))
+    await options.beforeCompatibilityRetry?.()
+    ;({ status, body } = await call(connection, '/chat/completions', { ...init, body: base }, options))
   }
   if (status < 200 || status >= 300) throw failure(status, body, connection.apiKey, modelMissing(model))
   const choices = object(body).choices

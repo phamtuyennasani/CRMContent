@@ -5,7 +5,9 @@ import { mediaUrl } from '../media/media.ts'
 import { composeInlineImages } from '../writing/compose.ts'
 import type { Outline } from '../writing/prompts.ts'
 import type { ImageOptions } from '../customers/quota.ts'
-import { createJob, type Actor, type CreatedJob, type CreateJobInput } from './create.ts'
+import type { LanguageConfig, TranslationSource } from '../writing/languages.ts'
+import { createJob, ownProviderCode, quoteJob, type Actor, type CreatedJob, type CreateJobInput, type CreateOptions } from './create.ts'
+import { jobDeletionBlock } from './deletion.ts'
 
 /** Xem, liệt kê, viết lại và xóa bài. */
 
@@ -86,6 +88,7 @@ export interface JobDetail extends JobSummary {
   missingImages: number
   publishAt: Date | null
   publicationCanceled: boolean
+  deliveryHistoryRemoved: boolean
   deliveries: JobDelivery[]
   sendAction: SendAction
 }
@@ -154,7 +157,7 @@ export async function composeArticle(db: Database, jobId: string, publicUrl: str
 }
 
 export async function getJob(db: Database, actor: Actor, jobId: string, publicUrl: string): Promise<JobDetail> {
-  let query = db.selectFrom('jobs').select([...summaryColumns, 'tone', 'style', 'locale', 'publish_at', 'publication_canceled_at']).where('id', '=', jobId)
+  let query = db.selectFrom('jobs').select([...summaryColumns, 'tone', 'style', 'locale', 'publish_at', 'publication_canceled_at', 'delivery_history_removed_at']).where('id', '=', jobId)
   if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
   const row = await query.executeTakeFirst()
   if (!row) throw notFound('bài viết')
@@ -166,10 +169,11 @@ export async function getJob(db: Database, actor: Actor, jobId: string, publicUr
     .where('job_id', '=', jobId).orderBy('created_at').execute()
   const ready = deliveries.find(item => item.event === 'article.ready')
   const site = await db.selectFrom('sites').select(['webhook_url', 'webhook_secret_encrypted']).where('id', '=', row.site_id).executeTakeFirst()
-  const sendable = row.status === 'ready' && !row.publication_canceled_at && (ready ? ready.status === 'failed' : !row.publish_at)
+  const sendable = row.status === 'ready' && !row.publication_canceled_at && !row.delivery_history_removed_at && (ready ? ready.status === 'failed' : !row.publish_at)
   const sendAction: SendAction = !sendable ? null : !site?.webhook_url || !site.webhook_secret_encrypted ? 'configure' : ready ? 'retry' : 'send'
   return {
     ...toSummary(row), publishAt: row.publish_at, publicationCanceled: Boolean(row.publication_canceled_at), sendAction,
+    deliveryHistoryRemoved: Boolean(row.delivery_history_removed_at),
     deliveries: deliveries.map(item => ({
       id: item.id, event: item.event, status: item.status, attemptCount: item.attempt_count, idPost: item.id_post as string | number | null,
       errorMessage: item.error_message, nextAttemptAt: item.next_attempt_at, deliveredAt: item.delivered_at,
@@ -213,6 +217,7 @@ export interface RewriteInput {
   images?: ImageOptions
   imageModel?: string
   imageSource?: CreateJobInput['imageSource']
+  expectedBilling?: CreateOptions['expectedBilling']
   instructions?: string | null
   scheduleAt?: Date | null
 }
@@ -221,24 +226,62 @@ export interface RewriteInput {
  * Bài đã viết xong: viết lại với văn phong và cấu trúc mới, dùng bài cũ làm tư liệu.
  * Bài lỗi hoặc đã hủy: viết lại từ đầu với cùng yêu cầu. Bài mới nằm chung nhóm với bài gốc và giữ hạn mức riêng.
  */
-export async function rewriteJob(db: Database, actor: Actor, jobId: string, input: RewriteInput, now = new Date()): Promise<CreatedJob> {
+async function prepareRewrite(db: Database, actor: Actor, jobId: string, input: RewriteInput) {
   let query = db.selectFrom('jobs').select(['id', 'site_id', 'group_id', 'status', 'keyword', 'tone', 'style', 'target_words', 'locale', 'key_mode', 'model_code', 'generate_images',
-    'image_cover', 'inline_images', 'image_provider_code']).where('id', '=', jobId)
+    'image_cover', 'inline_images', 'image_provider_code', 'image_model_code', 'source_job_id', 'mode', 'is_translation', 'translation_of_job_id',
+    'customer_id', 'use_research', 'auto_deliver', 'publication_canceled_at']).where('id', '=', jobId)
   if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
   const job = await query.executeTakeFirst()
   if (!job) throw notFound('bài viết')
   if (!['ready', 'failed', 'canceled'].includes(job.status)) throw new UserError('conflict', 'Chỉ viết lại được bài đã xong, bị lỗi hoặc đã hủy.')
-  const inputs = await db.selectFrom('job_inputs').select('instructions').where('job_id', '=', jobId).executeTakeFirst()
-  return createJob(db, actor, {
+  const retry = job.status !== 'ready'
+  const inputs = await db.selectFrom('job_inputs').select(['instructions', 'languages', 'translation_source', 'exclude_content_ids']).where('job_id', '=', jobId).executeTakeFirst()
+  if (!inputs || (retry && ((job.mode === 'rewrite' && !job.source_job_id) || (job.is_translation && !inputs.translation_source)))) {
+    throw new UserError('conflict', 'Thiếu dữ liệu nguồn để thử lại. Hãy tạo yêu cầu mới.')
+  }
+  const key = input.key ?? (job.key_mode === 'own' ? { source: 'own' as const } : { source: 'service' as const, model: job.model_code })
+  const generateImages = input.generateImages ?? Boolean(job.generate_images)
+  const imageSource = input.imageSource ?? (job.image_provider_code === ownProviderCode ? 'own' : job.image_provider_code ? 'service' : key.source)
+  if ((key.source === 'own' || (generateImages && imageSource === 'own')) && (actor.role !== 'customer' || actor.customerId !== job.customer_id)) {
+    throw new UserError('not_allowed', 'Chỉ khách hàng được dùng lại key riêng đã lưu. Hãy bỏ chọn ảnh dùng key riêng hoặc tạo bài mới.')
+  }
+  const request: CreateJobInput = {
     siteId: job.site_id, keyword: job.keyword, tone: job.tone, style: job.style, length: job.target_words, locale: job.locale,
-    instructions: input.instructions === undefined ? inputs?.instructions ?? null : input.instructions,
+    instructions: input.instructions === undefined ? inputs.instructions : input.instructions,
     scheduleAt: input.scheduleAt ?? null, autoDeliver: input.autoDeliver,
-    key: input.key ?? (job.key_mode === 'own' ? { source: 'own' } : { source: 'service', model: job.model_code }),
-    generateImages: input.generateImages ?? Boolean(job.generate_images), ...(input.imageModel ? { imageModel: input.imageModel } : {}),
-    // Giữ nguồn ảnh của bài gốc khi ảnh tạo bằng API của công ty.
-    ...(input.imageSource ? { imageSource: input.imageSource } : job.image_provider_code && job.image_provider_code !== 'own' ? { imageSource: 'service' as const } : {}),
+    key, generateImages, imageSource, imageModel: input.imageModel ?? job.image_model_code ?? undefined,
     ...(input.images ? { images: input.images } : job.generate_images ? { images: { cover: Boolean(job.image_cover), inline: job.inline_images } } : {}),
-  }, now, { link: job.status === 'ready' ? { groupId: job.group_id, sourceJobId: job.id } : { groupId: job.group_id, retryOfJobId: job.id } })
+  }
+  const options: CreateOptions = {
+    link: retry ? { groupId: job.group_id, retryOfJobId: job.id, sourceJobId: job.source_job_id ?? undefined } : { groupId: job.group_id, sourceJobId: job.id },
+    expectedModels: { text: !input.key ? job.model_code : undefined, image: generateImages ? request.imageModel : undefined },
+    expectedBilling: input.expectedBilling,
+    useResearch: Boolean(job.use_research),
+    excludeContentIds: inputs.exclude_content_ids as string[] | undefined,
+    language: {
+      languages: inputs.languages as LanguageConfig | null, articleRef: null,
+      translationSource: retry ? inputs.translation_source as TranslationSource | null : null,
+      translationOfJobId: retry ? job.translation_of_job_id : null,
+    },
+  }
+  return { job, request, options }
+}
+
+export async function quoteRewrite(db: Database, actor: Actor, jobId: string, generateImages: boolean, now = new Date()) {
+  const { job, request, options } = await prepareRewrite(db, actor, jobId, { autoDeliver: false, generateImages })
+  if (generateImages && !job.generate_images) throw new UserError('invalid_input', 'Bài gốc không có yêu cầu tạo ảnh.')
+  return {
+    billing: await quoteJob(db, actor, job.customer_id, request, now, options),
+    textModel: job.model_code, ownText: request.key.source === 'own',
+    imageModel: generateImages ? job.image_model_code : null, ownImage: generateImages && request.imageSource === 'own',
+    images: generateImages ? Number(job.image_cover) + job.inline_images : 0,
+    canAutoDeliver: job.status === 'failed' && Boolean(job.auto_deliver) && !job.publication_canceled_at,
+  }
+}
+
+export async function rewriteJob(db: Database, actor: Actor, jobId: string, input: RewriteInput, now = new Date()): Promise<CreatedJob> {
+  const { request, options } = await prepareRewrite(db, actor, jobId, input)
+  return createJob(db, actor, request, now, options)
 }
 
 /** Xóa bài đã kết thúc. Lượt hoặc Credit đã trừ không được hoàn. File ảnh đã gửi đi không bị xóa. */
@@ -249,10 +292,12 @@ export async function deleteJob(db: Database, actor: Actor, jobId: string): Prom
     const job = await query.forUpdate().executeTakeFirst()
     if (!job) throw notFound('bài viết')
     if (!['ready', 'failed', 'canceled'].includes(job.status)) throw new UserError('conflict', 'Bài đang chờ hoặc đang viết. Hủy bài trước khi xóa.')
-    const drawing = await tx.selectFrom('article_images').select('id').where('job_id', '=', jobId).where('status', 'in', ['queued', 'generating']).executeTakeFirst()
-    if (drawing) throw new UserError('conflict', 'Bài còn ảnh đang tạo lại. Hủy tạo lại hoặc đợi tạo xong rồi xóa.')
-    const translations = await tx.selectFrom('jobs').select('id').where('translation_of_job_id', '=', jobId).executeTakeFirst()
-    if (translations) throw new UserError('in_use', 'Bài này còn bản dịch. Xóa các bản dịch trước.')
+    const blocked = await jobDeletionBlock(tx, jobId)
+    if (blocked === 'images') throw new UserError('conflict', 'Bài còn ảnh đang tạo lại. Hủy tạo lại hoặc đợi tạo xong rồi xóa.')
+    if (blocked === 'translations') throw new UserError('in_use', 'Bài này còn bản dịch. Xóa các bản dịch trước.')
+    if (blocked === 'rewrite') throw new UserError('in_use', 'Bài này đang được dùng để viết lại. Chờ viết xong hoặc hủy yêu cầu trước khi xóa.')
+    if (blocked === 'delivery') throw new UserError('conflict', 'Hãy đợi giao xong hoặc hủy đăng trước khi xóa.')
+    if (blocked === 'quota') throw new UserError('conflict', 'Bài còn hạn mức đang giữ hoặc chờ đối soát.')
     await tx.deleteFrom('jobs').where('id', '=', jobId).execute()
     const left = await tx.selectFrom('jobs').select('id').where('group_id', '=', job.group_id).executeTakeFirst()
     if (!left) await tx.deleteFrom('article_groups').where('id', '=', job.group_id).execute()

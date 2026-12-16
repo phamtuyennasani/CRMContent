@@ -4,6 +4,7 @@ import { withTransaction } from '@crm/db'
 import { unseal } from '../crypto.ts'
 import { UserError } from '../errors.ts'
 import { chatJson, ProviderError, type ChatResult } from '../ai/openai.ts'
+import { registerCall, tokenBudget, waitForCall } from '../ai/limits.ts'
 import { costColumns, currentPrice, priceCost } from '../ai/pricing.ts'
 import { providerBusy, type AiContext } from '../ai/providers.ts'
 import { readKeywordSettings } from '../settings/keywords.ts'
@@ -72,20 +73,23 @@ export async function groupTopics(ctx: AiContext, job: TopicJob, signal: AbortSi
   }
   const connection = { baseUrl: model.base_url, apiKey: unseal(model.api_key_encrypted, ctx.encryptionKey) }
   const callId = randomUUID()
-  const reserved = await withTransaction(db, async tx => {
+  const call = {
+    id: callId, customer_id: customerId, site_id: input.siteId, analysis_id: id, stage: 'keyword', charge_key: 'keyword',
+    key_mode: 'service', model_code: modelCode, provider_code: model.provider_code, lease_token: token,
+    output_limit: outputLimit, budget_tokens: tokenBudget(system + prompt, outputLimit), price_id: price.id,
+    credit_ceiling_usd: ceiling.usd, cost_source: 'pending',
+  } as const
+  const reserve = (retry: boolean) => withTransaction(db, async tx => {
     const owned = await tx.selectFrom('keyword_analyses').select('id').where('id', '=', id)
-      .where('lease_token', '=', token).where('status', '=', 'running').where('ai_called', '=', 0).forUpdate().executeTakeFirst()
+      .where('lease_token', '=', token).where('lease_expires_at', '>', new Date())
+      .where('status', '=', 'running').where('ai_called', '=', retry ? 1 : 0).forUpdate().executeTakeFirst()
     if (!owned) throw new Error('Lượt phân tích đã dừng.')
-    if (await providerBusy(tx, model.provider_code)) return false
-    await tx.updateTable('keyword_analyses').set({ ai_called: 1 }).where('id', '=', id).execute()
-    await tx.insertInto('ai_calls').values({
-      id: callId, customer_id: customerId, site_id: input.siteId, analysis_id: id, stage: 'keyword', charge_key: 'keyword',
-      key_mode: 'service', model_code: modelCode, provider_code: model.provider_code, lease_token: token,
-      output_limit: outputLimit, requested_at: new Date(), price_id: price.id, credit_ceiling_usd: ceiling.usd, cost_source: 'pending',
-    }).execute()
-    return true
+    if (!retry && await providerBusy(tx, model.provider_code)) return null
+    const at = await registerCall(tx, call, retry)
+    if (at && !retry) await tx.updateTable('keyword_analyses').set({ ai_called: 1 }).where('id', '=', id).execute()
+    return at
   })
-  if (!reserved) return 'busy'
+  if (!await reserve(false)) return 'busy'
 
   let reply: ChatResult | undefined
   let topics: KeywordTopic[] | undefined
@@ -93,7 +97,8 @@ export async function groupTopics(ctx: AiContext, job: TopicJob, signal: AbortSi
   try {
     signal.throwIfAborted()
     reply = await chatJson(connection, model.upstream_model, { system, prompt, maxTokens: outputLimit, timeoutMs: 60_000 },
-      { policy: ctx.policy, resolve: ctx.resolve, signal })
+      { policy: ctx.policy, resolve: ctx.resolve, signal,
+        beforeCompatibilityRetry: async () => { await waitForCall(() => reserve(true), signal) } })
     topics = parseTopics(reply.text, words)
   } catch (cause) {
     error = cause instanceof ProviderError ? 'AI chưa phân nhóm được (' + cause.code + ').' : 'AI không trả về nhóm từ khóa hợp lệ.'

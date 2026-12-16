@@ -101,7 +101,7 @@ export async function regenerateImage(db: Database, actor: Actor, jobId: string,
       const model = await tx.selectFrom('ai_models as m').innerJoin('ai_providers as p', 'p.code', 'm.provider_code')
         .select(['m.enabled', 'p.enabled as provider_enabled']).where('m.code', '=', job.image_model_code).executeTakeFirst()
       if (!model?.enabled || !model.provider_enabled) throw new UserError('not_available', `Model ảnh "${job.image_model_code}" đã tắt. Bật lại model để tạo lại ảnh.`, 'model_unavailable')
-      const plan = planOf(customer, [])
+      const plan = planOf(customer, [], actor.mode)
       if (plan.kind !== 'own' && !planActive(plan, now)) throw new UserError('not_allowed', 'Gói của khách đã hết hạn.')
       const grant = imageGrantOf(actor.mode, customer, now)
       if (grant.kind === 'none') throw new UserError('not_allowed', 'Khách hàng chưa được cấp quyền tạo ảnh bằng API của công ty.', 'images_not_allowed')

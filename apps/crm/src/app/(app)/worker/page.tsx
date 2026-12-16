@@ -69,16 +69,16 @@ export default async function Page() {
         <Processes title="Worker viết" data={writing} now={now} />
         <Processes title="Worker giao" data={sending} now={now} />
         <Card className={styles.queue} title="Hàng đợi theo nhà cung cấp AI">
-          <Table aria-label="Hàng đợi theo nhà cung cấp AI">
-            <thead><tr><th>Nhà cung cấp</th><th>Đang chạy</th><th>Đang chờ</th><th>Đồng thời tối đa</th><th>Tình trạng</th></tr></thead>
-            <tbody>
+          <Table className="stack-table" role="table" aria-label="Hàng đợi theo nhà cung cấp AI">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Nhà cung cấp</th><th role="columnheader">Đang chạy</th><th role="columnheader">Đang chờ</th><th role="columnheader">Đồng thời tối đa</th><th role="columnheader">Tình trạng</th></tr></thead>
+            <tbody role="rowgroup">
               {queue.map(row => (
-                <tr key={row.code}>
-                  <td><strong>{row.name}</strong></td><td>{number(row.running)}</td><td>{number(row.waiting)}</td>
-                  <td>{number(row.limit)}</td><td><ProviderBadge status={row.status} /></td>
+                <tr role="row" key={row.code}>
+                  <td role="cell"><strong>{row.name}</strong></td><td role="cell"><span className="cell-label" aria-hidden>Đang chạy</span>{number(row.running)}</td><td role="cell"><span className="cell-label" aria-hidden>Đang chờ</span>{number(row.waiting)}</td>
+                  <td role="cell"><span className="cell-label" aria-hidden>Tối đa cùng lúc</span>{number(row.limit)}</td><td role="cell" className="cell-action"><ProviderBadge status={row.status} /></td>
                 </tr>
               ))}
-              {!queue.length && <tr><td colSpan={5}>Chưa có nhà cung cấp AI.</td></tr>}
+              {!queue.length && <tr role="row"><td role="cell" colSpan={5}>Chưa có nhà cung cấp AI.</td></tr>}
             </tbody>
           </Table>
         </Card>

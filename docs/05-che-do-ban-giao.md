@@ -92,6 +92,8 @@ Chỉ dùng **một loại: API tương thích OpenAI**, thêm được **nhiề
 | `single` → `company` | Dữ liệu giữ nguyên. Khách hàng ẩn hiện ra thành khách đầu tiên, đổi tên và gói được. Phải nhập giá model trước khi cấp Credit; bài viết trước đó không có chi phí |
 | `company` → `single` | Chỉ được khi có tối đa một khách hàng và khách đó không có tài khoản đăng nhập. Nếu không, hệ thống từ chối khởi động để không giấu dữ liệu |
 
+Ở chế độ `single`, yêu cầu mới từ CRM, API và widget dùng gói không giới hạn của chủ website. Gói cũ của khách, thời hạn, số dư Credit và các giới hạn trong `company` được lưu lại để dùng khi chuyển về `company`. Việc chuyển chế độ không tự hoàn hay thu thêm các khoản đã ghi.
+
 ## 7. Tùy chọn gửi webhook
 
 Mỗi bài có công tắc **"Tự gửi về website khi viết xong"**, lưu ở `jobs.auto_deliver`.

@@ -5,11 +5,12 @@ import { writingVisual } from '../../../../widget/src/writing-visual.ts'
 import { getProgress } from '@/app/(app)/bai-viet/moi/actions'
 import { manageArticles } from '@/app/(app)/bai-viet/actions'
 import {
-  AlertCircle20, ArrowRight, Check11, Check20, Clock13, Coin18, Minimize16, Minimize18, Refresh16, Sparkles20, Spinner22, Warning30, X,
+  AlertCircle20, ArrowRight, Check11, Check20, Clock13, Coin18, Edit, Minimize16, Minimize18, Refresh16, Spinner22, Warning30, X,
 } from '@/components/icons'
 import { Button, Notice } from '@/components/ui'
 import type { Progress, ProgressStep } from '@/server/progress'
-import { credit, number } from './format'
+import { deliveryDescription, number, quotaText, stopRefund } from './format'
+import { ArticleAction } from './actions'
 import styles from './progress-dialog.module.css'
 import { useAppRouter } from '@/components/shell/navigation'
 
@@ -36,17 +37,6 @@ const clock = (seconds: number) => String(Math.floor(seconds / 60)).padStart(2, 
 const duration = (seconds: number) => (seconds >= 60 ? number(Math.floor(seconds / 60)) + ' phút ' : '') + (seconds % 60) + ' giây'
 const code = (id: string) => '#JOB-' + id.replace(/-/g, '').slice(0, 4).toUpperCase()
 
-function quotaText(data: Progress) {
-  const { quota } = data
-  if (data.ownKey) return 'Dùng API key riêng, không trừ hạn mức của gói.'
-  if (!quota) return 'Gói không giới hạn, không giữ hạn mức.'
-  const unit = quota.unit === 'credits' ? 'Credit' : 'bài'
-  const held = quota.unit === 'credits' ? credit(quota.held, 'up') : number(quota.held)
-  if (quota.status === 'reserved') return quota.unit === 'credits' ? `Đang giữ ${held} Credit, chỉ trừ chi phí thật.` : `Đang giữ ${held} bài trong hạn mức.`
-  if (quota.status === 'released') return `Đã hoàn lại ${held} ${unit} đã giữ.`
-  return quota.unit === 'credits' ? `Chi phí thật ${credit(quota.used ?? 0, 'up')} Credit, phần dư đã hoàn lại.` : `Đã trừ ${number(quota.used ?? 0)} bài trong hạn mức.`
-}
-
 type Props = {
   id: string
   onBackground: () => void
@@ -72,6 +62,7 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
   const [pending, start] = useTransition()
 
   const active = !data || ['scheduled', 'queued', 'writing'].includes(data.status)
+  const follow = active || data?.delivery === 'pending' || data?.delivery === 'sending'
   const done = data?.status === 'ready'
   const error = data?.status === 'failed'
 
@@ -82,7 +73,7 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
   }, [])
 
   useEffect(() => {
-    if (!active) return
+    if (!follow) return
     let alive = true
     let timer: number | undefined
     async function poll() {
@@ -99,7 +90,7 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
     }
     poll()
     return () => { alive = false; window.clearTimeout(timer) }
-  }, [id, active, onEdit])
+  }, [id, follow, onEdit])
 
   useEffect(() => {
     if (!active) return
@@ -127,17 +118,6 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
     })
   }
 
-  function rewrite() {
-    setProblem('')
-    start(async () => {
-      try {
-        const result = await manageArticles('rewrite', [id], new FormData())
-        if (result.newId) onRewrite(result.newId)
-        else setProblem(result.errors[0] ?? 'Chưa viết lại được. Thử lại sau ít phút.')
-      } catch { setProblem('Chưa nhận được xác nhận. Kiểm tra lại trạng thái bài ở mục Bài viết.') }
-    })
-  }
-
   const steps = data?.steps ?? (['research', 'outline', 'draft', 'seo_check', 'seo_repair'] as ProgressStep[])
   const failedIndex = data?.failedStep ? steps.indexOf(data.failedStep) : -1
   const currentIndex = done ? steps.length : error ? failedIndex : data?.stage ? steps.indexOf(data.stage) : -1
@@ -155,25 +135,22 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
   const ahead = data?.queuePosition ? data.queuePosition - 1 : 0
   const description = !data ? 'Đang ghi nhận yêu cầu viết bài.'
     : done ? [data.wordCount && `${number(data.wordCount)} từ`, data.seoScore != null && `SEO ${data.seoScore}/100`,
-      data.images.total && `${data.images.done} ảnh`].filter(Boolean).join(' · ') + '. Bài giữ trong CRM, bấm Gửi bài khi muốn đăng.'
-    : error ? `${data.error ?? 'AI không hoàn tất yêu cầu'}${/[.!?]$/.test(data.error ?? '') ? '' : '.'} Nội dung yêu cầu vẫn còn trong form.`
-    : stopping ? 'Đang hủy bước đang chạy và chốt chi phí. Xong sẽ quay về form, nội dung yêu cầu vẫn còn.'
-    : queued ? (ahead ? `Bài đã vào hàng chờ, còn ${number(ahead)} bài trước bài của bạn. ` : 'Bài đã vào hàng chờ. ') + 'Sẽ bắt đầu ngay khi có luồng viết trống.'
+      data.images.total && `${data.images.done} ảnh`].filter(Boolean).join(' · ') + '. ' + deliveryDescription(data)
+    : error ? `${data.error ?? 'Chưa hoàn tất yêu cầu'}${/[.!?]$/.test(data.error ?? '') ? '' : '.'} Bạn có thể sửa yêu cầu rồi thử lại.`
+    : stopping ? 'Đang dừng viết và chốt chi phí. Nội dung yêu cầu sẽ được giữ lại.'
+    : queued ? (ahead ? `Còn ${number(ahead)} bài trước bài của bạn. ` : '') + 'Hệ thống sẽ tự bắt đầu khi đến lượt.'
     : describe(data.stage!, data)
   const meta = done ? `Xong ${total}/${total} bước · tổng ${duration(seconds)}`
     : error ? `Dừng ở bước ${failedIndex + 1}/${total} · sau ${duration(seconds)}`
     : queued ? `Trong hàng chờ · đã chạy ${duration(seconds)}` : `Bước ${currentIndex + 1}/${total} · đã chạy ${duration(seconds)}`
   const tone = done ? 'success' : error ? 'error' : queued || stopping ? 'wait' : 'running'
-  const held = data?.quota?.status === 'reserved'
-    ? data.quota.unit === 'credits' ? credit(data.quota.held, 'up') + ' Credit' : number(data.quota.held) + ' bài' : ''
-  const refund = !held ? '' : queued ? `Hoàn lại ${held} đã giữ. `
-    : data?.quota?.unit === 'credits' ? `Hoàn lại ${held} đã giữ, chỉ trừ phần AI đã chạy. ` : `Hoàn lại ${held} đã giữ. `
+  const refund = data && stopRefund(data)
 
   return (
     <dialog ref={ref} aria-labelledby={heading} className={`overlay ${styles.dialog}`} data-tone={tone}
-      onCancel={event => { event.preventDefault(); if (active) onBackground(); else onClose() }}>
+      onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (active) onBackground(); else onClose() }}>
       <header className={styles.header}>
-        <span className={styles.mark}>{done ? <Check20 /> : error ? <AlertCircle20 /> : <Sparkles20 />}</span>
+        <span className={styles.mark}>{done ? <Check20 /> : error ? <AlertCircle20 /> : <Edit />}</span>
         <div>
           <h2 id={heading}>{title}</h2>
           <p>{data ? [data.domain, data.model, number(data.words) + ' từ'].join(' · ') : 'Đang gửi yêu cầu…'}</p>
@@ -183,17 +160,15 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
       </header>
 
       <div className={styles.visual}>
-        {error ? <div className={styles.failure}>
-          <span><Warning30 /></span>
-          <span aria-hidden="true">{[0, 1, 2, 3].map(i => <i key={i} data-state={i < 1 ? 'done' : i === 1 ? 'error' : 'todo'} />)}</span>
-        </div> : <div ref={visual} className={styles.scene} dangerouslySetInnerHTML={{ __html: writingVisual }} />}
+        {error ? <div className={styles.failure}><Warning30 /></div>
+          : <div ref={visual} className={styles.scene} dangerouslySetInnerHTML={{ __html: writingVisual }} />}
         <span className={styles.chip}>{chip}</span>
         <span className={`${styles.chip} ${styles.clock}`}><Clock13 />{clock(seconds)}</span>
       </div>
 
       {data && <p className={styles.keyword}>Từ khóa <span>{data.keyword}</span></p>}
       <div className={styles.headline} aria-live="polite">
-        <h3><span className={active && !queued && !stopping ? 'pulse-dot' : undefined} />{headline}</h3>
+        <h3><span />{headline}</h3>
         <p>{description}</p>
       </div>
 
@@ -202,7 +177,7 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
         {steps.map((step, i) => <span key={step}
           data-state={i < currentIndex || done ? 'done' : i === currentIndex ? error ? 'error' : 'running' : 'todo'} />)}
       </div>
-      <div className={styles.meta}><span>{meta}</span>{active && !stopping && <span>Thường xong trong 3–5 phút</span>}</div>
+      <div className={styles.meta}>{meta}</div>
 
       <ol className={styles.steps}>
         {steps.map((step, i) => {
@@ -220,19 +195,19 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
       </ol>
 
       {data && <div className={styles.quota}><Coin18 /><span>{quotaText(data)}</span><code>{code(data.id)}</code></div>}
-      {failed && <Notice tone="error">Mất kết nối, đang thử lại. Bài vẫn được viết trên máy chủ.</Notice>}
+      {failed && <Notice tone="error">Mất kết nối. Đang thử lại để cập nhật trạng thái bài.</Notice>}
       {problem && <Notice tone="error">{problem}</Notice>}
 
       {confirming && active && !stopping ? <div className={styles.confirm}>
         <strong>Dừng viết bài này?</strong>
-        <p>{refund}Nội dung yêu cầu vẫn còn trong form.</p>
+        <p>{refund && refund + ' '}Nội dung yêu cầu sẽ được giữ lại.</p>
         <div>
           <Button variant="secondary" disabled={pending} onClick={() => setConfirming(false)}>Tiếp tục viết</Button>
           <Button variant="danger" loading={pending} onClick={stop}>Dừng viết</Button>
         </div>
       </div> : <footer className={styles.footer}>
         <p>{done ? 'Bài được tạo với hỗ trợ AI. Hãy đối chiếu dữ kiện trước khi đăng.'
-          : error ? 'Viết lại dùng đúng nội dung yêu cầu, không tạo bài trùng.'
+          : error ? 'Thử lại sẽ tạo một lần viết mới. Bạn có thể kiểm tra tùy chọn trước khi xác nhận.'
           : stopping ? 'Đóng cửa sổ thì bài vẫn dừng. Xem lại ở mục Bài viết.'
           : 'Đóng cửa sổ thì bài vẫn viết tiếp. Xem lại ở mục Bài viết.'}</p>
         {done ? <>
@@ -240,7 +215,8 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
           <Button onClick={() => router.push('/bai-viet/' + id)}>Xem bài viết<ArrowRight /></Button>
         </> : error ? <>
           <Button variant="secondary" disabled={pending} onClick={onEdit}>Sửa yêu cầu</Button>
-          <Button icon={<Refresh16 />} loading={pending} onClick={rewrite}>Viết lại</Button>
+          <ArticleAction operation="rewrite" label="Thử lại" variant="primary" icon={<Refresh16 />} ids={[id]}
+            keyword={data.keyword} images={data.images.total > 0} own={data.ownKey} onRewrite={onRewrite} />
         </> : <>
           {!stopping && <Button variant="ghost" disabled={!data} onClick={() => setConfirming(true)}>Dừng viết</Button>}
           <Button variant="secondary" icon={<Minimize16 />} onClick={onBackground}>Chạy nền</Button>

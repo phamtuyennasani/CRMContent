@@ -27,7 +27,7 @@ type Panel = { kind: 'deleteProvider' }
 
 function ModelPrice({ model }: { model: Model }) {
   const p = model.price
-  if (!p) return <div className={styles.missing}><strong>! Chưa có giá</strong><br />Không dùng được với gói Credit</div>
+  if (!p) return <div className={styles.missing}><strong>Chưa có giá</strong><br />Không dùng được với gói Credit</div>
   if (p.mode === 'image') return money(p, p.imagePrice)
   if (p.mode === 'total') return 'Một giá ' + money(p, p.totalPrice)
   return <>In {money(p, p.inputPrice)} · Out {money(p, p.outputPrice)}</>
@@ -117,26 +117,29 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
         </>}>
         {!panel && error && !p.models.some(item => item.code === checking) && <Notice tone="error">{error}</Notice>}
         {message && <Notice>{message}</Notice>}
-        <Table aria-label={title} className={styles.table} data-purpose={p.purpose}>
-          <thead><tr>
-            <th>Tên hiển thị</th><th>Mã model</th>{!text && <th>Kích thước yêu cầu</th>}
-            {company && <th>{text ? 'Giá hiện tại / 1M token' : 'Giá mỗi ảnh'}</th>}
-            <th>Bật</th><th>Thao tác</th>
+        <Table role="table" aria-label={title} className={styles.table} data-purpose={p.purpose}>
+          <thead role="rowgroup"><tr role="row">
+            <th scope="col" role="columnheader">Tên hiển thị</th>
+            <th scope="col" role="columnheader">Mã model</th>
+            {!text && <th scope="col" role="columnheader">Kích thước yêu cầu</th>}
+            {company && <th scope="col" role="columnheader">{text ? 'Giá / 1 triệu token' : 'Giá mỗi ảnh'}</th>}
+            <th scope="col" role="columnheader">Bật</th>
+            <th scope="col" role="columnheader">Thao tác</th>
           </tr></thead>
-          <tbody>
+          <tbody role="rowgroup">
             {p.models.map(item => {
               const missingPrice = company && !item.price
               return (
-                <tr key={item.code} data-warning={missingPrice}>
-                  <td><strong>{item.name}</strong>
-                    {item.isDefault && <Badge className={styles.default}>★ Mặc định</Badge>}
+                <tr role="row" key={item.code} data-warning={missingPrice}>
+                  <td role="cell"><strong>{item.name}</strong>
+                    {item.isDefault && <Badge className={styles.default}>Mặc định</Badge>}
                     {item.missing && <Badge>Không còn trong danh sách</Badge>}
                   </td>
-                  <td><code>{item.upstreamModel}</code></td>
-                  {!text && <td>{(item.imageSize ?? defaultImageSize).replace('x', '×')}</td>}
-                  {company && <td><ModelPrice model={item} /></td>}
-                  <td><Switch checked={item.enabled} aria-label={'Bật model ' + item.name} disabled={pending} onChange={() => toggle(item)} /></td>
-                  <td><div className={styles.tools}>
+                  <td role="cell"><code>{item.upstreamModel}</code></td>
+                  {!text && <td role="cell"><span className={styles.mobile} aria-hidden>Kích thước</span>{(item.imageSize ?? defaultImageSize).replace('x', '×')}</td>}
+                  {company && <td role="cell"><span className={styles.mobile} aria-hidden>{text ? 'Giá / 1 triệu token' : 'Giá mỗi ảnh'}</span><ModelPrice model={item} /></td>}
+                  <td role="cell"><Switch checked={item.enabled} aria-label={'Bật model ' + item.name} disabled={pending} onChange={() => toggle(item)} /></td>
+                  <td role="cell"><div className={styles.tools}>
                     {missingPrice ? <ButtonLink size={32} href={priceHref(item)}>Nhập giá</ButtonLink>
                       : <Button variant="secondary" size={32} loading={pending && !changing && checking === item.code} disabled={pending} onClick={() => test(item)}>
                         {text ? 'Kiểm tra' : 'Thử tạo ảnh'}
@@ -149,7 +152,7 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
                 </tr>
               )
             })}
-            {!p.models.length && <tr><td className={styles.empty} colSpan={4 + Number(company) + Number(!text)}>Chưa chọn model {text ? 'viết bài' : 'tạo ảnh'}.</td></tr>}
+            {!p.models.length && <tr role="row"><td role="cell" className={styles.empty} colSpan={4 + Number(company) + Number(!text)}>Chưa chọn model {text ? 'viết bài' : 'tạo ảnh'}.</td></tr>}
           </tbody>
         </Table>
         {!text && <p className={styles.note}>Thử tạo ảnh sẽ tạo một ảnh thật và có tính phí. Hệ thống hỏi lại trước khi chạy.</p>}

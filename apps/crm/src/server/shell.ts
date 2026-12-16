@@ -35,7 +35,7 @@ async function customerStatus(db: Database, customerId: string, now: Date) {
   if (!active) return { title: 'Gói chưa có hiệu lực hoặc đã hết hạn', detail: 'Xem Gói & API key' }
   if (!month) return {
     title: plan.kind === 'own' ? 'Dùng API key riêng' : 'Không giới hạn',
-    detail: 'Không trừ hạn mức',
+    detail: 'Không trừ lượt viết bài',
   }
   const period = periodsOf(now)
   return {
@@ -80,9 +80,9 @@ export async function readShell(): Promise<ShellData> {
   return {
     workspace, articleErrors, deliveryErrors: Number(failed.n),
     status: {
-      live: true,
-      title: 'Trực tiếp',
-      detail: `Worker: ${Number(writers.n).toLocaleString('vi-VN')} viết · ${Number(senders.n).toLocaleString('vi-VN')} giao đang chạy`,
+      live: Number(writers.n) + Number(senders.n) > 0,
+      title: 'Tiến độ xuất bản',
+      detail: `Đang viết ${Number(writers.n).toLocaleString('vi-VN')} · Đang giao ${Number(senders.n).toLocaleString('vi-VN')}`,
     },
   }
 }

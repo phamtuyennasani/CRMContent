@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState, useTransition } from 'react'
-import { ArrowRight, Bolt, CalendarClock, Check15, Minus, Plus16, Sparkles } from '@/components/icons'
+import { ArrowRight, Check15, Minus, Plus16 } from '@/components/icons'
 import { Button, Card, Checkbox, Chip, DatePicker, Field, Meter, Notice, PageHeader, PasswordInput, Select, Switch, Textarea, TextInput, Topbar } from '@/components/ui'
 import { credit, date, language, number, stamp, time } from '@/components/articles/format'
 import { ProgressDialog } from '@/components/articles/progress-dialog'
@@ -238,7 +238,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
     setDraft({ ...defaultState, site: draft.site, customer: draft.customer, keyword: '', request: crypto.randomUUID() })
   }
   const button = draft.scheduled ? 'Lên lịch' : 'Viết ngay'
-  const title = (n: number, label: string) => <><span>{n}</span>{label}</>
+  const title = (n: number, label: string) => <><span>0{n}</span>{label}</>
   const summary = [
     ['Website', site?.domain], ['Thời điểm', when ? stamp(at) : button], ['Gửi bài', auto ? 'Tự gửi về website' : 'Giữ trong CRM'],
     ['Model viết bài', service && model?.provider ? name + ' · ' + model.provider : name],
@@ -247,23 +247,24 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   ]
   return <>
     <div className={styles.top}><Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: 'Viết bài mới' }]}
-      actions={saved && <span><Check15 />Bản nháp tự lưu lúc {saved} · lỡ rời trang không mất nội dung</span>} /></div>
-    <PageHeader title="Viết bài mới" description="AI tìm tư liệu, lập dàn ý, viết bài và chấm SEO. Thường xong trong 3–5 phút." />
+      actions={saved && <span><Check15 />Đã lưu bản nháp lúc {saved}</span>} /></div>
+    <PageHeader title="Viết bài mới" description="Chọn lịch viết, website nhận bài và yêu cầu nội dung" />
     <form className={styles.form} noValidate onSubmit={e => { e.preventDefault(); submit(e.currentTarget) }}>
       <input type="hidden" name="request" value={draft.request} />
       <input type="hidden" name="customer" value={draft.customer} />
       <input type="hidden" name="source" value={source} />
       {images && <input type="hidden" name="imageSource" value={imageSource} />}
       <input type="hidden" name="plan" value={plan?.kind ?? ''} />
-      {credits && <><input type="hidden" name="rate" value={plan.creditValueVnd} /><input type="hidden" name="hold" value={hold ?? ''} /></>}
+      {holdCredits && plan?.kind === 'credits' && <><input type="hidden" name="rate" value={plan.creditValueVnd} /><input type="hidden" name="hold" value={hold ?? ''} /></>}
+      {imageQuota && <input type="hidden" name="heldImages" value={imageTotal} />}
+      {images && !serviceImage && <input type="hidden" name="ownImageModel" value={options.ownImage} />}
       <div className={styles.steps}>
-        <Card title={title(1, 'Thời điểm và gửi bài')}>
+        <Card title={title(1, 'Lịch viết và giao bài')}>
           <div className={styles.pair}>
             {[false, true].map(scheduled => <label className={styles.choice} key={String(scheduled)}>
-              <input className="visually-hidden" type="radio" name="mode" value={scheduled ? 'scheduled' : 'now'}
+              <input type="radio" name="mode" value={scheduled ? 'scheduled' : 'now'}
                 checked={draft.scheduled === scheduled} onChange={() => patch({ scheduled, auto: scheduled && !!site?.webhook })} />
-              <span>{scheduled ? <CalendarClock /> : <Bolt />}</span>
-              <div>{scheduled ? 'Lên lịch' : 'Viết ngay'}<small>{scheduled ? 'Hẹn ngày giờ đăng bài' : 'Bắt đầu viết khi bạn bấm nút'}</small></div>
+              <span>{scheduled ? 'Lên lịch' : 'Viết ngay'}<small>{scheduled ? 'Chọn ngày và giờ viết' : 'Bắt đầu sau khi xác nhận'}</small></span>
             </label>)}
           </div>
           {draft.scheduled && <div className={styles.schedule}>
@@ -339,7 +340,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
             <div className={styles.modelRow}>
               <div>
                 <Field label="Model AI" className={styles.model} error={fields.model ?? fieldError(/model|giá|gói/i)}>
-                  <Select name="model" required value={selected ?? ''} icon={<Sparkles />} placeholder="Chưa có model" onChange={e => patch({ model: e.target.value })}
+                  <Select name="model" required value={selected ?? ''} placeholder="Chưa có model" onChange={e => patch({ model: e.target.value })}
                     renderValue={() => <span className={styles.modelName}>
                       <span>{name}{service && <small> · {model?.provider}</small>}{source === 'saved' && <small> · {key?.name}</small>}</span>
                       {!!textHold && credits && <b>Giữ {credit(textHold, 'up')} Credit</b>}

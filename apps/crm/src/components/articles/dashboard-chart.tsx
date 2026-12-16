@@ -1,3 +1,4 @@
+import { ChartPlot } from './chart-plot'
 import { dateLabel, dayMs, number, shiftDay } from './format'
 import type { DashboardData } from '@/server/dashboard'
 import styles from './dashboard.module.css'
@@ -25,15 +26,14 @@ export function DashboardChart({ data, cost = false, cumulative = false }: {
   let sum = 0
   if (cumulative) for (const bar of bars) { sum += bar.value; bar.value = sum }
   const ceiling = niceCeiling(Math.max(2, ...bars.map(b => b.value)))
-  const ticks = Array.from({ length: Math.min(5, bars.length) }, (_, i) => bars[Math.floor(i * (bars.length - 1) / Math.min(4, bars.length - 1 || 1))]!)
-  return <div className={styles.chart} data-cost={cost}>
-    <div className={styles.axis}>{[ceiling, ceiling / 2, 0].map(tick => <span key={tick}>{number(tick)}</span>)}</div>
-    <div className={styles.plot}>
-      {bars.map(bar => {
-        const label = dateLabel(bar.day) + (bar.day === bar.end ? '' : ' – ' + dateLabel(bar.end)) + ' · ' + number(Math.round(bar.value)) + (cost ? ' ₫' : ' bài')
-        return <div key={bar.day} role="img" aria-label={label} title={label} style={{ height: (bar.value / ceiling * 100) + '%' }} />
-      })}
-    </div>
-    <div className={styles.axis}>{ticks.map(t => <span key={t.day}>{dateLabel(t.day).slice(0, 5)}</span>)}</div>
-  </div>
+  const points = bars.map(bar => ({
+    day: dateLabel(bar.day).slice(0, 5),
+    label: dateLabel(bar.day) + (bar.day === bar.end ? '' : ' – ' + dateLabel(bar.end)),
+    value: bar.value, display: number(Math.round(bar.value)) + (cost ? ' ₫' : ' bài'),
+  }))
+  if (!points.some(p => p.value)) {
+    return <p className={styles.chartEmpty}>{cost ? 'Chưa ghi nhận chi phí trong kỳ' : 'Chưa có bài hoàn thành trong kỳ'}</p>
+  }
+  return <ChartPlot key={from + days + String(cumulative)} points={points} ceiling={ceiling} cost={cost}
+    labels={[ceiling, ceiling / 2, 0].map(number)} />
 }

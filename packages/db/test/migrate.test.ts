@@ -12,7 +12,8 @@ test('latestMigration khớp với file mới nhất', async () => {
   expect(files.at(-1)).toBe(`${latestMigration}.sql`)
 })
 
-describeDb('migrate', () => {
+// Các ca này dựng lại toàn bộ schema ngay trong test, có thể phải đợi khóa migration.
+describeDb('migrate', { timeout: 90_000 }, () => {
   const temp: string[] = []
   afterAll(async () => { for (const dir of temp) await rm(dir, { recursive: true, force: true }) })
 
@@ -27,7 +28,7 @@ describeDb('migrate', () => {
     expect(await schemaVersion(db)).toBe(latestMigration)
     const tables = await db.selectFrom('information_schema.tables' as never).select('table_name' as never)
       .where('table_schema' as never, '=', new URL(url).pathname.slice(1) as never).execute()
-    expect(tables.length).toBe(35)
+    expect(tables.length).toBe(36)
     await db.destroy()
   })
 
@@ -77,6 +78,42 @@ describeDb('migrate', () => {
       expect((await db.selectFrom('model_prices').selectAll().executeTakeFirstOrThrow()).provider_code).toBe(image!.code)
       await expect(db.updateTable('ai_models').set({ provider_code: 'both' }).where('code', '=', 'cover').execute())
         .rejects.toMatchObject({ errno: 1452 })
+    } finally { await db.destroy() }
+  })
+
+  it('nâng cấp dữ liệu cũ giữ mã yêu cầu, đánh dấu đúng bài mất lịch sử và kết thúc thông báo lỗi cũ', async () => {
+    const url = await emptyDatabase()
+    const dir = await mkdtemp(join(tmpdir(), 'crm-migrations-'))
+    temp.push(dir)
+    for (const file of await readdir(migrationsDir())) {
+      if (file.endsWith('.sql') && file < '0009_') await cp(join(migrationsDir(), file), join(dir, file))
+    }
+    await migrate(url, dir)
+    const db = createDatabase(url)
+    try {
+      const scope = { site_id: 'site', customer_id: 'customer' }
+      await db.insertInto('customers').values({ id: 'customer', name: 'C', key_mode: 'service', quota_mode: 'unlimited' }).execute()
+      await db.insertInto('sites').values({ id: 'site', customer_id: 'customer', domain: 'blog.test', name: 'S' }).execute()
+      await db.insertInto('article_groups').values({ id: 'group', ...scope }).execute()
+      const base = { ...scope, group_id: 'group', mode: 'preview' as const, keyword: 'hoa', tone: 't', style: 's', target_words: 800,
+        model_code: 'model', provider_code: 'provider', key_mode: 'service' as const, quota_mode: 'unlimited' as const,
+        available_at: new Date(), completed_at: new Date(), status: 'ready' as const, request_hash: 'hash' }
+      for (const id of ['pruned', 'manual', 'sent', 'error']) {
+        await db.insertInto('jobs').values({ ...base, id, client_request_id: id, auto_deliver: Number(id !== 'manual'),
+          status: id === 'error' ? 'failed' : 'ready' }).execute()
+      }
+      await db.insertInto('deliveries').values([
+        { id: 'good', job_id: 'sent', event: 'article.ready', status: 'delivered' },
+        { id: 'bad', job_id: 'error', event: 'article.failed', status: 'pending' },
+      ]).execute()
+      await db.insertInto('keyword_analyses').values({ id: 'analysis', ...scope, client_request_id: 'req',
+        request_hash: 'hash', cache_key: 'key', seed: 'hoa', input: '{}', available_at: new Date() }).execute()
+      await migrate(url)
+      expect(await db.selectFrom('jobs').select('id').where('delivery_history_removed_at', 'is not', null).execute()).toEqual([{ id: 'pruned' }])
+      expect(await db.selectFrom('deliveries').select('id').where('status', '=', 'failed').execute()).toEqual([{ id: 'bad' }])
+      expect(await db.selectFrom('keyword_requests').selectAll().execute()).toEqual([
+        { site_id: 'site', client_request_id: 'req', analysis_id: 'analysis', request_hash: 'hash' },
+      ])
     } finally { await db.destroy() }
   })
 

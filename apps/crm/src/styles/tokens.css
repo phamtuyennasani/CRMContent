@@ -1,40 +1,44 @@
 :root {
-  --bg-app: #f1f3ef;
+  --bg-app: #f5f6f5;
   --bg-card: #fff;
-  --bg-panel: #fbfcfa;
-  --bg-subtle: #f7f8f5;
-  --ink: #18201c;
-  --ink-body: #2e3833;
-  --ink-strong: #3f4944;
-  --ink-2: #4a544f;
-  --ink-3: #5f6964;
-  --ink-muted: #66706b;
+  --bg-panel: #f6f7f6;
+  --bg-subtle: #f5f7f6;
+  --ink: #172420;
+  --ink-body: #283733;
+  --ink-strong: #394843;
+  --ink-2: #485853;
+  --ink-3: #5c6b65;
+  --ink-muted: #62706a;
   --ink-on-accent: #fff;
-  --line: #e4e8e1;
-  --line-strong: #dce0d9;
-  --line-neutral: #eef0ec;
-  --line-subtle: #f0f2ee;
-  --line-divider: #e7eae4;
-  --accent: #2f6b5c;
-  --accent-soft: #e4efea;
-  --accent-tint: #f4f9f6;
-  --accent-ink: #1f4c40;
+  --line: #dfe5e1;
+  --line-strong: #ced7d2;
+  --line-neutral: #ebefed;
+  --line-subtle: #e9eeeb;
+  --line-divider: #e0e6e2;
+  --accent: #17614e;
+  --ink-panel: #12352f;
+  --ink-panel-text: #f6fbf8;
+  --ink-panel-muted: #b0c8bf;
+  --ink-panel-mark: #bde9cd;
+  --accent-soft: #e0f0e9;
+  --accent-tint: #edf7f1;
+  --accent-ink: #124a3b;
   --warm: #f7e7d8;
   --warm-ink: #8a4b1e;
   --amber: #e0a93a;
 
   --status-wait-ink: #8a5a0b;
-  --status-wait-bg: #fbf1de;
-  --status-running-ink: #2f4fa8;
-  --status-running-bg: #e8eefb;
-  --status-running-dot: #4a6fdc;
-  --status-success-ink: #22693f;
-  --status-success-bg: #e3f2e8;
+  --status-wait-bg: #fdf3dd;
+  --status-running-ink: #235694;
+  --status-running-bg: #eaf2fc;
+  --status-running-dot: #3a70b5;
+  --status-success-ink: #1a684b;
+  --status-success-bg: #e5f4ec;
   --status-success-dot: #2e9a5e;
-  --status-error-ink: #a9372b;
-  --status-error-bg: #fceae8;
+  --status-error-ink: #ad3429;
+  --status-error-bg: #fcecea;
   --status-neutral-ink: #4f5853;
-  --status-neutral-bg: #eef0ec;
+  --status-neutral-bg: #ebefed;
   --status-attention-ink: #9c4510;
   --status-attention-bg: #fdeee1;
 
@@ -43,25 +47,25 @@
   --bg-danger: #b03a2e;
   --bg-disabled: #e9ece7;
   --ink-disabled: #6e7772;
-  --bg-segment: #e9ede7;
+  --bg-segment: #e9eeeb;
   --bg-live: #e9f5ee;
 
   --font-title: var(--font-be-vietnam-pro, 'Be Vietnam Pro'), system-ui, sans-serif;
   --font-ui: var(--font-inter, Inter), system-ui, sans-serif;
   --font-serif: var(--font-source-serif, 'Source Serif 4'), Georgia, serif;
   --font-mono: var(--font-dm-mono, 'DM Mono'), ui-monospace, monospace;
-  --type-page: 700 28px/36px var(--font-title);
+  --type-page: 600 30px/40px var(--font-title);
   --type-section: 600 20px/28px var(--font-title);
   --type-card: 600 16px/24px var(--font-ui);
   --type-body: 400 15px/24px var(--font-ui);
-  --type-secondary: 400 14px/22px var(--font-ui);
+  --type-secondary: 400 14px/20px var(--font-ui);
   --type-small: 400 13px/18px var(--font-ui);
-  --type-label: 500 14px/17px var(--font-ui);
-  --type-label-bold: 600 14px/17px var(--font-ui);
+  --type-label: 500 14px/20px var(--font-ui);
+  --type-label-bold: 600 14px/20px var(--font-ui);
   --type-caption: 400 13px/16px var(--font-ui);
   --type-caption-medium: 500 13px/16px var(--font-ui);
   --type-caption-bold: 600 13px/16px var(--font-ui);
-  --type-code: 500 13px/15px var(--font-mono);
+  --type-code: 500 13px/18px var(--font-mono);
 
   --radius-8: 8px;
   --radius-12: 12px;
@@ -76,13 +80,13 @@
   --space-8: 32px;
 
   --shadow-soft: 0 1px 2px #18201c14;
-  --shadow-panel: 0 1px 1px #18201c08;
+  --shadow-panel: 0 1px 2px #17242008;
   --shadow-button: inset 0 1px 0 #ffffff24, 0 1px 1px #18201c24;
-  --shadow-focus: 0 0 0 4px #2f6b5c24;
+  --shadow-focus: 0 0 0 3px #17614e26;
   --shadow-error: 0 0 0 4px #d0675c1f;
   --shadow-dialog: 0 24px 60px #18201c29;
   --shadow-drawer: -24px 0 60px #18201c1f;
-  --sidebar-width: 264px;
+  --sidebar-width: 248px;
   --page-gutter: 32px;
 }
 
@@ -91,5 +95,5 @@
 }
 
 @media (width < 900px) {
-  :root { --page-gutter: 16px; }
+  :root { --page-gutter: 16px; --type-page: 600 26px/34px var(--font-title); --type-section: 600 18px/24px var(--font-title); }
 }
