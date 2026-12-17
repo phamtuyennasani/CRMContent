@@ -1,31 +1,42 @@
 import type { Metadata } from 'next'
-import { Be_Vietnam_Pro, DM_Mono, Inter, Source_Serif_4 } from 'next/font/google'
+import localFont from 'next/font/local'
 import './globals.css'
 
-const title = Be_Vietnam_Pro({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['600', '700'],
+// Font nằm trong mã nguồn để build trên VPS không cần tải từ Google Fonts.
+const title = localFont({
+  src: [
+    { path: './fonts/be-vietnam-pro-semibold.woff2', weight: '600', style: 'normal' },
+    { path: './fonts/be-vietnam-pro-bold.woff2', weight: '700', style: 'normal' },
+  ],
+  display: 'swap',
   variable: '--font-be-vietnam-pro',
 })
 
-const ui = Inter({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600'],
+const ui = localFont({
+  src: './fonts/inter.woff2',
+  weight: '400 600',
+  display: 'swap',
   variable: '--font-inter',
 })
 
 // Nội dung bài viết đọc bằng chữ có chân, như bản xem trước trong thiết kế.
-const serif = Source_Serif_4({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '600'],
-  style: ['normal', 'italic'],
+const serif = localFont({
+  src: [
+    { path: './fonts/source-serif-4.woff2', weight: '400 600', style: 'normal' },
+    { path: './fonts/source-serif-4-italic.woff2', weight: '400 600', style: 'italic' },
+  ],
+  display: 'swap',
+  adjustFontFallback: 'Times New Roman',
   variable: '--font-source-serif',
 })
 
 // Đường dẫn bài (slug) và mã kỹ thuật. DM Mono không có bộ chữ tiếng Việt; chỉ dùng cho chuỗi ASCII.
-const mono = DM_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500'],
+const mono = localFont({
+  src: [
+    { path: './fonts/dm-mono-regular.woff2', weight: '400', style: 'normal' },
+    { path: './fonts/dm-mono-medium.woff2', weight: '500', style: 'normal' },
+  ],
+  display: 'swap',
   variable: '--font-dm-mono',
 })
 
