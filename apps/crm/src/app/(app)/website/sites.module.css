@@ -65,7 +65,7 @@
 .check { display: grid; justify-items: end; gap: 8px; }
 .guide, .widget { font: var(--type-secondary); }
 .guide pre, .snippet { white-space: pre-wrap; background: var(--bg-subtle); color: var(--ink-body); font: var(--type-code); line-height: 1.6; border-radius: var(--radius-12); padding: 16px; }
-.guide nav { display: flex; gap: 12px; flex-wrap: wrap; }
+.guide nav { display: grid; justify-items: start; gap: 8px; }
 .guide > nav { gap: 0; width: fit-content; }
 .guide section { scroll-margin: 24px; }
 .receiver { background: var(--bg-subtle); color: var(--ink-body); font: var(--type-code); line-height: 1.6; border-radius: var(--radius-12); padding: 16px; }
