@@ -7,6 +7,8 @@ export interface ChatBody {
   messages: { role: string, content: string }[]
   max_tokens?: number
   response_format?: unknown
+  stream?: boolean
+  stream_options?: { include_usage?: boolean }
 }
 
 type Reply<T> = T | undefined | Promise<T | undefined>
@@ -19,8 +21,10 @@ export interface FakeOpenAi {
   baseUrl: string
   apiKey: string
   models: string[]
-  /** Có trả usage trong /chat/completions không. */
+  /** Có trả usage trong /chat/completions không. Khi stream, chỉ trả nếu yêu cầu có stream_options.include_usage. */
   reportUsage: boolean
+  /** Trả luồng SSE khi yêu cầu có stream: true. Tắt để giả lập nhà cung cấp bỏ qua stream và trả JSON. */
+  streaming: boolean
   /** Ghi đè phản hồi của /models, ví dụ trả 404 hoặc HTML. */
   modelsOverride: { status: number, body: string, headers?: Record<string, string> } | null
   requests: { method: string, path: string, authorization: string | undefined, body: unknown }[]
@@ -42,6 +46,7 @@ export async function startFakeOpenAi(options: { apiKey?: string, models?: strin
     apiKey: options.apiKey ?? 'sk-test-key-123',
     models: options.models ?? ['gpt-4o-mini', 'gpt-image-1', 'openai/gpt-4o'],
     reportUsage: true,
+    streaming: true,
     modelsOverride: null as FakeOpenAi['modelsOverride'],
     requests: [] as FakeOpenAi['requests'],
     chat: null as ChatHandler | null,
@@ -73,9 +78,26 @@ export async function startFakeOpenAi(options: { apiKey?: string, models?: strin
       const custom = await state.chat?.(body as ChatBody)
       if (custom?.status && custom.status >= 400) return json(custom.status, { error: { message: custom.error ?? 'Lỗi giả lập' } })
       const usage = custom?.usage === undefined ? { prompt_tokens: 12, completion_tokens: 1 } : custom.usage
+      const reported = state.reportUsage && usage ? { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens } : null
+      const content = custom?.content ?? 'OK'
+      const finishReason = custom?.finishReason ?? 'stop'
+      const chat = body as ChatBody
+      if (chat.stream && state.streaming) {
+        // Giống OpenAI: mảnh đầu có role, nội dung chia nhỏ, mảnh có finish_reason, rồi mảnh usage (choices rỗng) và [DONE].
+        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' })
+        const send = (value: unknown) => response.write(`data: ${JSON.stringify(value)}\n\n`)
+        const chunk = (delta: unknown, finish: string | null = null) =>
+          ({ id: 'chatcmpl-1', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta, finish_reason: finish }] })
+        send(chunk({ role: 'assistant', content: '' }))
+        const characters = [...content]
+        for (let index = 0; index < characters.length; index += 7) send(chunk({ content: characters.slice(index, index + 7).join('') }))
+        send(chunk({}, finishReason))
+        if (chat.stream_options?.include_usage) send({ id: 'chatcmpl-1', object: 'chat.completion.chunk', model, choices: [], usage: reported })
+        return response.end('data: [DONE]\n\n')
+      }
       return json(200, {
-        id: 'chatcmpl-1', model, choices: [{ index: 0, message: { role: 'assistant', content: custom?.content ?? 'OK' }, finish_reason: custom?.finishReason ?? 'stop' }],
-        ...(state.reportUsage && usage ? { usage: { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens } } : {}),
+        id: 'chatcmpl-1', model, choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finishReason }],
+        ...(reported ? { usage: reported } : {}),
       })
     }
     if (request.method === 'POST' && path === '/images/generations') {
@@ -93,6 +115,7 @@ export async function startFakeOpenAi(options: { apiKey?: string, models?: strin
     get apiKey() { return state.apiKey }, set apiKey(value) { state.apiKey = value },
     get models() { return state.models }, set models(value) { state.models = value },
     get reportUsage() { return state.reportUsage }, set reportUsage(value) { state.reportUsage = value },
+    get streaming() { return state.streaming }, set streaming(value) { state.streaming = value },
     get modelsOverride() { return state.modelsOverride }, set modelsOverride(value) { state.modelsOverride = value },
     get requests() { return state.requests },
     get chat() { return state.chat }, set chat(value) { state.chat = value },

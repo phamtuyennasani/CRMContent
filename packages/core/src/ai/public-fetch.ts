@@ -128,9 +128,11 @@ export async function publicFetch(input: string, init: PublicFetchInit, policy: 
             controller.enqueue(new Uint8Array(chunk))
             if ((controller.desiredSize ?? 0) <= 0) response.pause()
           })
+          // Hết giờ khi đang nhận dữ liệu (luồng SSE dài) vẫn báo là hết giờ, không phải mất kết nối.
+          const broken = (error?: unknown) => isTimeout(error) || signal.aborted ? timeoutError() : new NetworkError('unreachable', 'Kết nối bị ngắt giữa chừng.')
           response.once('end', () => { if (!finished) { finished = true; controller.close() } })
-          response.once('error', error => stop(isTimeout(error) ? timeoutError() : new NetworkError('unreachable', 'Kết nối bị ngắt giữa chừng.')))
-          response.once('aborted', () => stop(new NetworkError('unreachable', 'Kết nối bị ngắt giữa chừng.')))
+          response.once('error', error => stop(broken(error)))
+          response.once('aborted', () => stop(broken()))
         },
         pull() { response.resume() },
         cancel() { finished = true; response.destroy() },
@@ -143,13 +145,20 @@ export async function publicFetch(input: string, init: PublicFetchInit, policy: 
   })
 }
 
-/** Đọc toàn bộ phản hồi dạng JSON; lỗi đọc giữa chừng giữ nguyên NetworkError. */
+/** Lỗi khi đang đọc thân phản hồi, đổi thành NetworkError; NetworkError giữ nguyên. */
+export function readFailure(error: unknown): NetworkError {
+  if (error instanceof NetworkError) return error
+  if (isTimeout(error)) return timeoutError()
+  return new NetworkError('unreachable', 'Kết nối bị ngắt giữa chừng.')
+}
+
+/** Đọc toàn bộ phản hồi dạng chữ; lỗi đọc giữa chừng là NetworkError. */
+export async function readText(response: Response): Promise<string> {
+  try { return await response.text() } catch (error) { throw readFailure(error) }
+}
+
+/** Đọc toàn bộ phản hồi dạng JSON; không phải JSON thì trả undefined. */
 export async function readJson(response: Response): Promise<unknown> {
-  let text: string
-  try { text = await response.text() } catch (error) {
-    if (error instanceof NetworkError) throw error
-    if (isTimeout(error)) throw timeoutError()
-    throw new NetworkError('unreachable', 'Kết nối bị ngắt giữa chừng.')
-  }
+  const text = await readText(response)
   try { return JSON.parse(text) } catch { return undefined }
 }
