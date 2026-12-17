@@ -42,8 +42,6 @@
 .panel {
   min-width: 0;
   width: 100%;
-  max-width: 1600px;
-  margin-inline: auto;
   padding: 24px var(--page-gutter) 48px;
 }
 .panel:focus-visible { outline-offset: -2px; }
