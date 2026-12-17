@@ -29,6 +29,7 @@ export class CatalogError extends UserError {
 }
 
 const maxBytes = 5 * 1024 * 1024
+const maxItems = 2000
 const fetchTimeoutMs = 15_000
 const leaseMs = 30_000
 /** Đọc lại tự động không quá 5 phút một lần; "Kiểm tra danh mục" luôn đọc lại. */
@@ -38,13 +39,17 @@ export const contentIdSchema = z.string().trim().min(1).max(160).regex(/^[A-Za-z
 const plain = (max: number, required = false) => z.string().trim().max(max)
   .refine(value => !/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value))
   .refine(value => !required || value.length > 0)
-const itemsSchema = z.array(z.object({
+const itemSchema = z.object({
   id: contentIdSchema, url: z.string().trim().min(1).max(2048),
   title: plain(300, true), summary: plain(1200).default(''), categories: z.array(plain(120, true)).max(10).default([]),
-}).strict()).max(2000)
+}).strict()
+const legacyItemSchema = z.object({
+  slug: contentIdSchema, name: plain(300, true), desc: plain(1200).default(''),
+}).strict()
+const itemsSchema = z.array(z.union([itemSchema, legacyItemSchema]))
 
-/** Nhận mảng, hoặc {items, total?, next_cursor: null}. Không hỗ trợ phân trang. */
-export function validateCatalog(value: unknown, domain: string): CatalogItem[] {
+/** Nhận mảng, hoặc {items, total?, next_cursor: null}; hỗ trợ cả {slug, name, desc} của website cũ. Không phân trang. */
+export function validateCatalog(value: unknown, domain: string, catalogUrl?: string): CatalogItem[] {
   let input = value
   if (!Array.isArray(value)) {
     const root = z.object({ items: z.unknown(), next_cursor: z.null().optional(), total: z.number().int().nonnegative().optional() }).strict().safeParse(value)
@@ -52,11 +57,22 @@ export function validateCatalog(value: unknown, domain: string): CatalogItem[] {
     input = root.data.items
     if (root.data.total != null && (!Array.isArray(input) || root.data.total !== input.length)) throw new CatalogError('format', 'Danh mục chưa chứa đủ toàn bộ nội dung.')
   }
+  if (!Array.isArray(input)) throw new CatalogError('format', 'Danh mục cần là mảng JSON hoặc đối tượng chứa mảng items.')
+  if (input.length > maxItems) throw new CatalogError('format', `Danh mục có ${input.length.toLocaleString('vi-VN')} nội dung, vượt giới hạn 2.000 nội dung.`)
   const parsed = itemsSchema.safeParse(input)
-  if (!parsed.success) throw new CatalogError('format', 'Danh mục không đúng định dạng hoặc vượt giới hạn 2.000 nội dung.')
+  if (!parsed.success) {
+    const index = parsed.error.issues[0]?.path[0]
+    const location = typeof index === 'number' ? `Nội dung thứ ${index + 1}` : 'Danh mục'
+    throw new CatalogError('format', `${location} không đúng định dạng. Mỗi mục cần {id, url, title, summary?, categories?} hoặc {slug, name, desc?}; văn bản thuần và đúng giới hạn độ dài.`)
+  }
   const ids = new Set<string>()
   const urls = new Set<string>()
-  return parsed.data.map(item => {
+  return parsed.data.map(entry => {
+    // Slug cũ là một đoạn đường dẫn; ghép từ gốc website, không từ thư mục chứa file danh mục.
+    const item = 'slug' in entry ? {
+      id: entry.slug, url: new URL(`/${entry.slug}`, catalogUrl ?? `https://${domain}`).toString(),
+      title: entry.name, summary: entry.desc, categories: [],
+    } : entry
     const url = normalizeInternalUrl(item.url, domain)
     if (!url) throw new CatalogError('format', `URL "${item.url.slice(0, 100)}" không thuộc đúng website.`)
     if (ids.has(item.id) || urls.has(url)) throw new CatalogError('format', 'Danh mục chứa mã nội dung hoặc URL bị trùng.')
@@ -86,7 +102,7 @@ export async function fetchCatalog(ctx: SiteContext, url: string, domain: string
   }
   let json: unknown
   try { json = JSON.parse(text) } catch { throw new CatalogError('format', 'Website không trả JSON hợp lệ.') }
-  return validateCatalog(json, domain)
+  return validateCatalog(json, domain, url)
 }
 
 export interface CatalogSyncResult {

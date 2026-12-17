@@ -173,6 +173,32 @@ CRM chỉ gửi sự kiện `article.ready` cho bài viết thành công. Bài l
 - Nếu giao lỗi hoặc thiếu xác nhận hợp lệ, CRM tự gửi tối đa 4 lần tính cả lần đầu. Khoảng chờ mặc định 5 phút, cấu hình ở **Cài đặt → Vận hành** bằng `webhookRetryMinutes` (1–1.440 phút). Mã sự kiện giữ nguyên. Lỗi cấu hình như thiếu khóa, URL sai hoặc địa chỉ bị chặn sẽ dừng ngay.
 - Danh mục liên kết dùng `GET {content_catalog_url}` riêng. CRM không gửi thông tin xác thực và không theo chuyển hướng. Giới hạn 5 MiB, 2.000 mục, 15 giây.
 
+URL danh mục phải trả HTTP 200 với `Content-Type: application/json`. Nội dung là một mảng hoặc `{items: [...], total?: số_mục, next_cursor?: null}` chứa toàn bộ danh mục, không phân trang. Mỗi mục dùng định dạng đầy đủ:
+
+```json
+[
+  {
+    "id": "hoc-lai-xe",
+    "url": "https://example.com/hoc-lai-xe",
+    "title": "Học lái xe",
+    "summary": "Hướng dẫn học lái xe cho người mới",
+    "categories": ["Hướng dẫn"]
+  }
+]
+```
+
+CRM cũng nhận định dạng website cũ:
+
+```json
+[
+  { "slug": "hoc-lai-xe", "name": "Học lái xe", "desc": "Hướng dẫn học lái xe cho người mới" }
+]
+```
+
+Với định dạng cũ, `slug` là mã nội dung và một đoạn đường dẫn. CRM ghép `/<slug>` từ gốc của URL danh mục, giữ giao thức và cổng; ví dụ `https://example.com/crm/script.php` tạo URL bài `https://example.com/hoc-lai-xe`. Website có đường dẫn khác, như `/tin/slug.html`, cần trả định dạng đầy đủ với `url` chính xác. `summary`, `categories` và `desc` có thể bỏ qua, mặc định là chuỗi rỗng hoặc mảng rỗng.
+
+Mã `id` hoặc `slug` dài 1–160 ký tự, bắt đầu bằng chữ hoặc số ASCII và chỉ gồm chữ, số, `.`, `_`, `:`, `-`. Tiêu đề tối đa 300 ký tự; tóm tắt tối đa 1.200 ký tự; tối đa 10 danh mục, mỗi tên tối đa 120 ký tự. Các trường văn bản không chứa HTML hoặc ký tự điều khiển. Không được trùng mã nội dung hoặc URL, và URL phải thuộc website đã khai báo. Quy tắc định dạng cũ áp dụng khi CRM đọc URL danh mục; API `POST /v1/site-content` vẫn dùng định dạng đầy đủ.
+
 ## A7. Cách kiểm tra tích hợp
 
 1. Chạy [kiểm thử API](../packages/core/test/public-api.test.ts), [worker](../packages/core/test/jobs.test.ts) và [giao bài](../packages/core/test/deliveries.test.ts) với MySQL **riêng cho kiểm thử**. Lệnh `pnpm test:db` tạo lại cơ sở dữ liệu đích.

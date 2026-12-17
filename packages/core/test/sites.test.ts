@@ -182,6 +182,27 @@ describeDb('website', () => {
     await expect(syncCatalog(ctx, c2, id, { force: true })).rejects.toMatchObject({ code: 'not_found' })
   })
 
+  it('đọc và lưu danh mục website cũ từ slug, name, desc', async () => {
+    const catalogUrl = `http://${catalogHost}/crm/script.php`
+    const id = await site(admin, { domain: catalogHost, catalogUrl })
+    catalogType = 'application/json'
+    catalogBody = JSON.stringify([
+      { slug: 'hoc-lai-xe-o-dau-tot-uy-tin', name: 'Học lái xe ở đâu tốt, uy tín?', desc: 'Hướng dẫn chọn trường' },
+      { slug: 'thi-ly-thuyet', name: 'Thi lý thuyết', desc: '' },
+    ])
+
+    expect(await syncCatalog(ctx, c1, id, { force: true })).toMatchObject({ status: 'synced', count: 2 })
+    expect((await getSite(db, admin, id)).connection.catalog).toMatchObject({ state: 'ok', count: 2, error: null })
+    expect(await db.selectFrom('site_contents').select(['external_id', 'url', 'title', 'summary', 'categories'])
+      .where('site_id', '=', id).orderBy('external_id').execute()).toEqual([
+      { external_id: 'hoc-lai-xe-o-dau-tot-uy-tin', url: `http://${catalogHost}/hoc-lai-xe-o-dau-tot-uy-tin`,
+        title: 'Học lái xe ở đâu tốt, uy tín?', summary: 'Hướng dẫn chọn trường', categories: [] },
+      { external_id: 'thi-ly-thuyet', url: `http://${catalogHost}/thi-ly-thuyet`, title: 'Thi lý thuyết', summary: '', categories: [] },
+    ])
+    expect((await selectLinkCandidates(db, { siteId: id, domain: catalogHost, keyword: 'học lái xe' })).map(item => item.id))
+      .toEqual(['hoc-lai-xe-o-dau-tot-uy-tin'])
+  })
+
   it('danh sách: tìm theo tên, tên miền; lọc theo khách', async () => {
     await site(admin, { name: 'Blog Ẩm thực', domain: 'amthuc.vn' })
     await site(admin, { customerId: 'c2', name: 'Shop Đồ gỗ', domain: 'dogo.vn' })
