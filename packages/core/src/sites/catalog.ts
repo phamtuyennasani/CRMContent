@@ -5,7 +5,7 @@ import type { ExpressionBuilder } from 'kysely'
 import { NetworkError, publicFetch } from '../ai/public-fetch.ts'
 import { notFound, UserError } from '../errors.ts'
 import type { SiteContext, SiteScope } from './sites.ts'
-import { foldSearchText, normalizeInternalUrl, searchTerms } from './urls.ts'
+import { foldSearchText, indexTerms, normalizeInternalUrl, searchTerms } from './urls.ts'
 
 /**
  * Danh mục liên kết nội bộ: CRM đọc một file JSON trên website (toàn bộ trang đã xuất bản)
@@ -152,7 +152,7 @@ export async function syncCatalog(ctx: SiteContext, scope: SiteScope, siteId: st
       for (let start = 0; start < items.length; start += 500) {
         await tx.insertInto('site_contents').values(items.slice(start, start + 500).map(item => ({
           site_id: siteId, external_id: item.id, url: item.url, title: item.title, summary: item.summary,
-          categories: JSON.stringify(item.categories), search_terms: JSON.stringify(searchTerms([item.title, item.summary, ...item.categories].join(' '))),
+          categories: JSON.stringify(item.categories), search_terms: JSON.stringify(indexTerms([item.title, item.summary, ...item.categories].join(' '))),
         }))).execute()
       }
     })
@@ -183,7 +183,7 @@ export function rankLinkCandidates(rows: readonly CatalogItem[], options: { doma
     const title = foldSearchText(row.title)
     const categories = foldSearchText(row.categories.join(' '))
     const text = foldSearchText([row.title, row.summary, ...row.categories].join(' '))
-    const terms = new Set(searchTerms(text))
+    const terms = new Set(indexTerms([row.title, row.summary, ...row.categories].join(' ')))
     const mainOverlap = mainTerms.filter(term => terms.has(term)).length
     const phraseMatch = phrase.length >= 2 && ` ${text} `.includes(` ${phrase} `)
     if (!phraseMatch && mainOverlap < Math.min(2, mainTerms.length)) return []

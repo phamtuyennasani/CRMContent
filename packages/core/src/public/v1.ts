@@ -4,7 +4,7 @@ import { consume } from '../rate-limit.ts'
 import { imageBalance, imageCreditHold } from '../customers/quota.ts'
 import { refundCanceled, repriceSchedule, validateScheduleTime } from '../jobs/create.ts'
 import { contentIdSchema } from '../sites/catalog.ts'
-import { normalizeInternalUrl, searchTerms } from '../sites/urls.ts'
+import { indexTerms, normalizeInternalUrl } from '../sites/urls.ts'
 import { validateWritingLanguage, type LanguageConfig } from '../writing/languages.ts'
 import { ApiError, apiNotFound, errorResponse, iso, json, readBody, type PublicRequest, type PublicResponse } from './http.ts'
 import { authenticateSite, lockSite, toAuthedSite, type AuthedSite } from './site-auth.ts'
@@ -327,7 +327,7 @@ async function pushSiteContent(ctx: PublicContext, request: PublicRequest) {
     for (const item of normalized) {
       const values = {
         url: item.url, title: item.title, summary: item.summary, categories: JSON.stringify(item.categories),
-        search_terms: JSON.stringify(searchTerms([item.title, item.summary, ...item.categories].join(' '))), updated_at: now,
+        search_terms: JSON.stringify(indexTerms([item.title, item.summary, ...item.categories].join(' '))), updated_at: now,
       }
       await tx.insertInto('site_contents').values({ site_id: site.id, external_id: item.id, ...values }).onDuplicateKeyUpdate(values).execute()
     }

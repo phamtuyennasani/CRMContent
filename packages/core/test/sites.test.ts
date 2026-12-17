@@ -11,7 +11,7 @@ import {
   createSite, deleteSite, getSite, issueSiteToken, issueWebhookSecret, listSites, revokeSiteToken, setSigningKey, updateSite,
   webhookTarget, type SiteContext, type SiteScope,
 } from '../src/sites/sites.ts'
-import { normalizeDomain, normalizeInternalUrl, searchTerms } from '../src/sites/urls.ts'
+import { indexTerms, normalizeDomain, normalizeInternalUrl, searchTerms } from '../src/sites/urls.ts'
 
 const ecKey = () => generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ type: 'spki', format: 'pem' }).toString()
 
@@ -25,6 +25,18 @@ test('tên miền, URL nội bộ, từ khóa tìm kiếm', () => {
   expect(normalizeInternalUrl('https://example.com/a#x', 'example.com')).toBeNull()
   expect(searchTerms('Cách chăm sóc Đàn guitar cho người mới')).toEqual(['cach', 'cham', 'soc', 'dan', 'guitar', 'nguoi'])
   expect(searchTerms('x'.repeat(100))[0]).toHaveLength(64)
+  // Hư từ so khi còn dấu: "thi", "bằng", "lái" là từ chính, "thì", "lại" mới bị bỏ.
+  expect(searchTerms('Luật thi bằng lái ô tô 2027')).toEqual(['luat', 'thi', 'bang', 'lai', 'to', '2027'])
+  expect(searchTerms('Thì lại phải làm vậy')).toEqual(['vay'])
+  expect(indexTerms('Học thi bằng lái xe ô tô, xe máy')).toEqual(expect.arrayContaining(['thi', 'bang', 'lai', 'xe', 'oto', 'xemay']))
+})
+
+test('xếp hạng liên kết: từ khóa gõ liền "oto" và từ "thi", "bằng"', () => {
+  const rows = [
+    { id: '1', url: 'https://example.com/thi-bang-lai-o-to', title: 'Thi bằng lái xe ô tô hạng B mới nhất', summary: '', categories: [] },
+    { id: '2', url: 'https://example.com/ha-giang', title: 'Du lịch Hà Giang', summary: '', categories: [] },
+  ]
+  expect(rankLinkCandidates(rows, { domain: 'example.com', keyword: 'luật thi bằng oto 2027' }).map(row => row.id)).toEqual(['1'])
 })
 
 test('xếp hạng liên kết theo từ khóa', () => {

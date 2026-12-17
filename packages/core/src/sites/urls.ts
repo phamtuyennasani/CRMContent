@@ -33,10 +33,31 @@ export function foldSearchText(value: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ')
 }
 
+/**
+ * Hư từ, so khi còn dấu: bỏ dấu trước thì "thi" (kỳ thi) trùng "thì", "lái" trùng "lại", "bằng" (bằng lái)
+ * trùng giới từ, làm mất từ chính của trang.
+ */
 const stopwords = new Set(('a an and are as at be by for from how in is it of on or that the this to was what when where which who why with ' +
-  'ai bai ban bang bao bi bo cac cai can cho co cua cung da dang day de den di do du duoc gi hay hon khi khong la lai lam len ma moi mot nay nen nhu nhung noi o phai qua ra rat se su tai theo thi thoi tren trong tu va van ve voi').split(' '))
+  'bài bạn bị bởi các cái cần cho có của cũng cùng đã đang đây để đến đi đó do được gì hay hơn khi không là lại làm lên mà mới mỗi một ' +
+  'này nên như nhưng những nơi ở phải qua ra rất sẽ sự tại theo thì thôi trên trong từ và vẫn về với').split(' '))
 
-/** Từ khóa tìm kiếm của một trang. Mỗi từ tối đa 64 ký tự (giới hạn chỉ mục MySQL). */
+const words = (value: string) => value.normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+
+/** Từ khóa tìm kiếm của một đoạn văn. Mỗi từ tối đa 64 ký tự (giới hạn chỉ mục MySQL). */
 export function searchTerms(value: string): string[] {
-  return [...new Set(foldSearchText(value).split(' ').filter(term => term.length >= 2 && !stopwords.has(term)).map(term => term.slice(0, 64)))].slice(0, 160)
+  return [...new Set(words(value).filter(word => !stopwords.has(word)).map(foldSearchText)
+    .filter(term => term.length >= 2).map(term => term.slice(0, 64)))].slice(0, 160)
+}
+
+/**
+ * Từ khóa để lưu chỉ mục một trang: thêm cách viết liền của hai tiếng ngắn đứng cạnh nhau
+ * ("ô tô" → "oto", "xe máy" → "xemay") để khớp từ khóa người dùng gõ liền.
+ */
+export function indexTerms(value: string): string[] {
+  const folded = words(value).map(foldSearchText)
+  const joined = folded.slice(1).flatMap((word, index) => {
+    const previous = folded[index]!
+    return previous.length <= 3 && word.length <= 3 && previous.length + word.length >= 3 ? [previous + word] : []
+  })
+  return [...new Set([...searchTerms(value), ...joined])].slice(0, 160)
 }
