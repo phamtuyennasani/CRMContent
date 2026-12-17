@@ -203,7 +203,7 @@ function Links({ data }: Props) {
     : links.used.map(url => ({ title: '', url, used: true }))
   for (const url of links.used) if (!rows.some(r => r.url === url)) rows.push({ title: '', url, used: true })
   rows.sort((a, b) => Number(b.used) - Number(a.used))
-  return <Section id="lien-ket" title="Liên kết nội bộ" description={`Ứng viên lấy từ danh mục liên kết của ${row.domain}`}>
+  return <Section id="lien-ket" title="Liên kết nội bộ" description={`Ứng viên lấy từ URL trong hướng dẫn thêm và danh mục liên kết của ${row.domain}`}>
     <div className={styles.brief}>
       <Tile label="Ứng viên" value={number(links.candidates)} />
       <Tile label="Đã dùng" value={number(links.used.length)} tone="accent" />

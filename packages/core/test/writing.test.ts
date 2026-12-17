@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { sanitizeArticleContent } from '../src/writing/article-html.ts'
-import { cleanArticle, linksOf } from '../src/writing/article.ts'
+import { cleanArticle, linkResolver, linksOf, urlsInText } from '../src/writing/article.ts'
 import { composeInlineImages, figureHtml, insertImages } from '../src/writing/compose.ts'
 import { articleTask, imagePromptSuffix, normalizeImagePlans, normalizeOutline, outlineImagePrompt, outlineTask, parseGeneratedJson, type WritingInput } from '../src/writing/prompts.ts'
 
@@ -148,6 +148,31 @@ test('lọc HTML: bỏ script, ảnh AI tự chèn, liên kết ngoài danh mụ
   expect(clean).toBe('<p>Xin <a href="https://a.vn/x">chào</a> <span>b</span></p>')
   expect(sanitizeArticleContent(html, { mediaPrefix: 'https://crm.vn/media/' })).toContain('<figure><img src="https://crm.vn/media/1.webp" alt="a" /></figure>')
   expect(linksOf(clean)).toEqual(['https://a.vn/x'])
+})
+
+test('lấy URL người dùng gõ trong hướng dẫn thêm', () => {
+  expect(urlsInText('Chèn link https://a.vn/dich-vu/, và (xem https://a.vn/bang-gia). Thêm https://b.vn/x?y=1; trùng https://a.vn/dich-vu/')).toEqual([
+    'https://a.vn/dich-vu/', 'https://a.vn/bang-gia', 'https://b.vn/x?y=1',
+  ])
+  expect(urlsInText('https://vi.wikipedia.org/wiki/Guitar_(nhạc_cụ)')).toEqual(['https://vi.wikipedia.org/wiki/Guitar_(nh%E1%BA%A1c_c%E1%BB%A5)'])
+  expect(urlsInText(null)).toEqual([])
+  expect(urlsInText('ftp://a.vn/x javascript:alert(1) https://user:pw@a.vn/x')).toEqual([])
+})
+
+test('giữ liên kết AI viết hơi khác URL đã cấp, đổi về đúng URL đã cấp', () => {
+  const resolve = linkResolver(['https://a.vn/dich-vu/', 'https://www.a.vn/tin-tức', 'https://b.vn/x'], 'a.vn')
+  const html = '<p><a href="https://a.vn/dich-vu">1</a> <a href="http://www.a.vn/dich-vu/">2</a> <a href="/tin-t%E1%BB%A9c">3</a>'
+    + ' <a href="https://b.vn/x">4</a> <a href="https://b.vn/x/">5</a> <a href="https://a.vn/khac">6</a> <a href="https://a.vn/dich-vu#gia">7</a></p>'
+  const article = cleanArticle({ Title: 'T', Content: html, Slug: 's', Desc: 'd', Description: 'm', Keywords: ['a'] }, { resolveLink: resolve })
+  expect(article.Content).toBe('<p><a href="https://a.vn/dich-vu/">1</a> <a href="https://a.vn/dich-vu/">2</a> <a href="https://www.a.vn/tin-tức">3</a>'
+    + ' <a href="https://b.vn/x">4</a> <span>5</span> <span>6</span> <span>7</span></p>')
+})
+
+test('bài viết: URL trong hướng dẫn thêm được đưa vào yêu cầu chèn liên kết', () => {
+  const task = articleTask({ ...input, generateImages: false, requestedLinks: ['https://a.vn/dich-vu'] }, normalizeOutline(null, input), null)
+  expect(JSON.parse(task.prompt).liên_kết_người_dùng_yêu_cầu).toEqual(['https://a.vn/dich-vu'])
+  expect(task.system).toContain('Chèn mỗi URL đúng một lần')
+  expect(articleTask({ ...input, generateImages: false }, normalizeOutline(null, input), null).system).not.toContain('liên_kết_người_dùng_yêu_cầu')
 })
 
 test('kiểm tra bài AI trả về', () => {

@@ -9,6 +9,11 @@ export interface SanitizeOptions {
   mediaPrefix?: string
   /** Chỉ giữ liên kết tới các URL này; liên kết khác bị gỡ, giữ lại chữ. Bỏ trống: giữ mọi liên kết http(s). */
   allowedLinks?: ReadonlySet<string>
+  /**
+   * Đổi href AI viết sang đúng URL đã cấp (khác nhau dấu / cuối, www, http/https, đường dẫn tương đối...).
+   * Trả null thì gỡ liên kết, giữ lại chữ. Có thì dùng thay cho allowedLinks.
+   */
+  resolveLink?: (href: string) => string | null
 }
 
 /** Bài đã lưu và bản xuất dùng chung một danh sách thẻ, thuộc tính và CSS inline an toàn. */
@@ -33,7 +38,11 @@ export function sanitizeArticleContent(content: string, options: SanitizeOptions
           if (style) attribs.style = style
           else delete attribs.style
         }
-        if (tagName === 'a' && options.allowedLinks && !options.allowedLinks.has(attribs.href ?? '')) {
+        if (tagName === 'a' && options.resolveLink) {
+          const href = options.resolveLink(attribs.href ?? '')
+          if (!href) return { tagName: 'span', attribs: {} }
+          attribs.href = href
+        } else if (tagName === 'a' && options.allowedLinks && !options.allowedLinks.has(attribs.href ?? '')) {
           return { tagName: 'span', attribs: {} }
         }
         return { tagName, attribs }

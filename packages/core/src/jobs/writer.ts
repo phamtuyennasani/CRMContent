@@ -10,7 +10,7 @@ import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
 import { finishArticleQuota, finishImageQuota, seoPasses, settleCredits } from '../customers/quota.ts'
 import { MediaError, storeImage } from '../media/media.ts'
 import { selectLinkCandidates } from '../sites/catalog.ts'
-import { cleanArticle, InvalidArticle, linksOf, sameLinks } from '../writing/article.ts'
+import { cleanArticle, InvalidArticle, linkResolver, linksOf, sameLinks, urlsInText } from '../writing/article.ts'
 import {
   articleTask, needsRomanizedSlug, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask, translationTask,
   type Article, type ImagePlan, type Outline, type Task, type WritingInput,
@@ -380,8 +380,10 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       const candidates = site.catalog_synced_at
         ? await selectLinkCandidates(db, { siteId: site.id, domain: site.domain, keyword: job.keyword, context: outline.sections.map(s => s.heading).join(' '), excludeIds: excluded })
         : []
-      const allowedLinks = new Set([...candidates.map(item => item.url), ...(source ? linksOf(source.content) : [])])
-      const task = articleTask(input, outline, candidates.length ? candidates : null, progress.images)
+      // URL người dùng gõ trong hướng dẫn thêm cũng được phép giữ, không chỉ trang trong danh mục.
+      const requested = urlsInText(input.instructions)
+      const resolveLink = linkResolver([...requested, ...candidates.map(item => item.url), ...(source ? linksOf(source.content) : [])], site.domain)
+      const task = articleTask({ ...input, requestedLinks: requested }, outline, candidates.length ? candidates : null, progress.images)
       const result = await chat('draft', text, task)
       if (result.finishReason === 'length') {
         throw new WriteError('ai_truncated', 'AI dùng hết giới hạn token đầu ra trước khi viết xong bài. Token suy luận cũng tính vào giới hạn này.', true)
@@ -390,9 +392,10 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       try { parsed = parseGeneratedJson(result.text) } catch {
         throw new WriteError('ai_invalid_json', 'AI trả JSON không hợp lệ hoặc chưa đóng đủ cấu trúc.', true)
       }
-      article = cleanArticle(parsed, { allowedLinks })
+      article = cleanArticle(parsed, { resolveLink })
       const used = linksOf(article.Content)
-      await saveArticle(save, jobId, article, job.keyword, { internal_link_report: JSON.stringify({ candidates: candidates.length, used: [...new Set(used)], items: candidates.slice(0, 30).map(item => ({ title: item.title, url: item.url })) }) })
+      const items = [...requested.map(url => ({ title: 'Từ hướng dẫn thêm', url })), ...candidates.filter(item => !requested.includes(item.url)).map(item => ({ title: item.title, url: item.url }))]
+      await saveArticle(save, jobId, article, job.keyword, { internal_link_report: JSON.stringify({ candidates: items.length, used: [...new Set(used)], items: items.slice(0, 30) }) })
     }
 
     // 4. Kiểm tra SEO, sửa tối đa 2 lượt các cảnh báo sửa được. Sửa lỗi thì giữ bản nháp, không hủy bài.
