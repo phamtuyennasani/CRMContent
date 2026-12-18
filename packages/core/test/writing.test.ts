@@ -186,6 +186,10 @@ test('bài viết: số liên kết nội bộ theo độ dài bài', () => {
   const links = Array.from({ length: 12 }, (_, i) => ({ ...link, id: String(i), url: `https://a.vn/${i}` }))
   const task = articleTask({ ...input, length: 1200, generateImages: false }, normalizeOutline(null, input), links)
   expect(task.system).toContain('Chèn khoảng 4 liên kết tới 4 trang đích khác nhau')
+  // Anchor là cụm từ tự nhiên trong câu, không buộc khớp tiêu đề trang đích.
+  expect(task.system).toContain('kể cả khi câu không nhắc tới tiêu đề trang')
+  expect(task.system).toContain('không cần trùng hay chứa tiêu đề trang đích')
+  expect(task.system).not.toMatch(/mô tả (đúng|rõ) trang đích/)
   const sent = JSON.parse(task.prompt).danh_mục_liên_kết_nội_bộ
   expect(sent).toHaveLength(12)
   // Chỉ gửi URL và tiêu đề cho AI, không gửi tóm tắt hay danh mục.
