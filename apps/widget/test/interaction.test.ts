@@ -116,8 +116,13 @@ it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')(
     expect(loads).toBe(2)
     expect(writes).toBe(1)
 
+    // Sự kiện close của cửa sổ đến sau thông báo vài mili giây và trả focus về nút mở. Phải chờ xong: fill('') xóa chữ
+    // bằng phím Delete, mất focus giữa chừng thì tiêu đề còn nguyên và widget hỏi ghi đè.
+    await page.locator('.launch[aria-expanded=false]').waitFor()
+
     // Không hỏi lại khi chỉ có đoạn trống do trình soạn thảo tạo sẵn.
     await page.locator('#title').fill('')
+    expect(await page.locator('#title').inputValue()).toBe('')
     await page.locator('#content').fill('<p><br></p>')
     await page.locator('.launch').click()
     await page.locator('input[name=keyword]').fill('Nội dung')
