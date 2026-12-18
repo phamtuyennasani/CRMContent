@@ -57,6 +57,13 @@ function ImagePlacement({ inline = false }: { inline?: boolean }) {
   </svg>
 }
 
+/** Chưa nhập từ khóa hay hướng dẫn thì chỉ là tùy chọn mặc định, chưa phải bản nháp. */
+const hasContent = (draft: { keyword?: string, instructions?: string }) => Boolean(draft.keyword?.trim() || draft.instructions?.trim())
+
+function forget(storage: string) {
+  try { sessionStorage.removeItem(storage) } catch { /* Trình duyệt không cho lưu nháp. */ }
+}
+
 export function CreateForm({ scope, initial, siteId, request, user, keyword, locale, now, analysis }: Props) {
   const router = useAppRouter()
   const single = !initial.balance
@@ -83,7 +90,9 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const [models, setModels] = useState<string[]>([])
   const [editingLength, setEditingLength] = useState(false)
   const [writing, setWriting] = useState('')
-  const storage = 'crm:article:' + user + ':' + siteId
+  // Khóa cũ "crm:article:" còn giữ nháp của những bài đã viết xong (bản trước không xóa nháp khi tạo bài), nên không đọc lại.
+  const storage = 'crm:draft:' + user + ':' + siteId
+  const legacyStorage = 'crm:article:' + user + ':' + siteId
   const sites = scope.sites.filter(s => s.customer_id === draft.customer)
   const site = sites.find(s => s.id === draft.site)
   const when = draft.scheduled ? draft.when : ''
@@ -151,13 +160,17 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
     return pattern.test(error) ? error : undefined
   }
 
+  // Chỉ khôi phục một lần khi mở trang. Sau mỗi lần tạo hoặc viết lại bài, máy chủ trả scope mới làm effect chạy lại;
+  // lúc đó không được lấy nháp cũ đè lên form.
   useEffect(() => {
+    if (loaded) return
+    forget(legacyStorage)
     try {
       const content = sessionStorage.getItem(storage)
       if (content && !keyword) {
         const previous = JSON.parse(content)
         // Nháp cũ chỉ có một ô "Tạo ảnh" (1 ảnh đại diện và 2 ảnh trong bài).
-        if (scope.sites.some(s => s.id === previous.site && s.customer_id === previous.customer)) {
+        if (hasContent(previous) && scope.sites.some(s => s.id === previous.site && s.customer_id === previous.customer)) {
           setDraft({ ...defaultState, ...previous,
             ...(typeof previous.images === 'boolean' && { cover: previous.images, inline: previous.images }) })
           setDraftStatus('Đã khôi phục bản nháp')
@@ -165,11 +178,12 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
       }
     } catch { setDraftStatus('') }
     setLoaded(true)
-  }, [storage, keyword, scope.sites])
+  }, [loaded, storage, legacyStorage, keyword, scope.sites])
 
-  // Chỉ lưu và báo "tự lưu" sau khi người dùng đã thay đổi gì đó.
+  // Chỉ lưu và báo "tự lưu" sau khi người dùng đã thay đổi gì đó và đã nhập nội dung.
   useEffect(() => {
     if (!loaded || !touched) return
+    if (!hasContent(draft)) { forget(storage); setDraftStatus(''); return }
     try {
       sessionStorage.setItem(storage, JSON.stringify(draft))
       setDraftStatus('Đã lưu bản nháp lúc ' + time(new Date()))
@@ -231,31 +245,26 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
           setDraft(current => ({ ...current, request: fresh }))
           result = await submitArticle(form)
         }
-        // Bài đã tạo: đổi mã ngay, để nháp lưu lại không mang mã cũ sang lần gửi sau.
-        if (result.id) setDraft(current => ({ ...current, request: crypto.randomUUID() }))
-        if (!result.id) setError(result.error ?? offline)
-        // Viết ngay: theo dõi tiến độ trong modal, nội dung form vẫn giữ nếu cần sửa và gửi lại.
-        else if (!draft.scheduled) setWriting(result.id)
-        else {
-          try { sessionStorage.removeItem(storage) } catch { /* Trình duyệt không cho lưu nháp. */ }
-          router.replace('/bai-viet/' + result.id)
-        }
+        if (!result.id) { setError(result.error ?? offline); return }
+        // Bài đã tạo thì không còn là nháp. Form vẫn giữ nội dung và nhận mã mới, để sửa và gửi lại nếu bài lỗi hoặc bị dừng.
+        forget(storage)
+        setTouched(false)
+        setDraftStatus('')
+        setDraft(current => ({ ...current, request: crypto.randomUUID() }))
+        // Viết ngay: theo dõi tiến độ trong modal.
+        if (!draft.scheduled) setWriting(result.id)
+        else router.replace('/bai-viet/' + result.id)
       } catch { setError(offline) }
     })
   }
-  // Mã yêu cầu mới để lần gửi sau tạo bài khác, không trả lại bài vừa dừng hoặc lỗi.
+  // Bài bị dừng hoặc lỗi và người dùng muốn sửa: nội dung lại thành nháp. Mã yêu cầu mới để lần gửi sau tạo bài khác.
   const edit = useCallback(() => {
     setWriting('')
-    // Lưu cả nháp khôi phục chưa sửa gì, để mở lại trang không gửi lại mã yêu cầu cũ.
     setTouched(true)
     setDraft(current => ({ ...current, request: crypto.randomUUID() }))
   }, [])
-  function background() {
-    try { sessionStorage.removeItem(storage) } catch { /* Trình duyệt không cho lưu nháp. */ }
-    router.push('/bai-viet')
-  }
   function another() {
-    try { sessionStorage.removeItem(storage) } catch { /* Trình duyệt không cho lưu nháp. */ }
+    forget(storage)
     setWriting('')
     setDraftStatus('')
     setTouched(false)
@@ -463,7 +472,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
         <p>Mất kết nối khi gửi? Giữ nguyên nội dung và bấm lại, hệ thống không tạo bài trùng.</p>
       </Card>
     </form>
-    {writing && <ProgressDialog key={writing} id={writing} onBackground={background} onClose={edit} onEdit={edit}
+    {writing && <ProgressDialog key={writing} id={writing} onBackground={() => router.push('/bai-viet')} onClose={() => setWriting('')} onEdit={edit}
       onNew={another} onRewrite={setWriting} />}
   </>
 }
