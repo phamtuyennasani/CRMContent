@@ -19,6 +19,8 @@ const config: NextConfig = {
   // /v1 và /widget không được chuyển hướng (kể cả thêm hoặc bớt dấu / cuối): widget và gói PHP từ chối mọi 3xx.
   skipTrailingSlashRedirect: true,
   turbopack: { root },
+  // Tải logo và khung ảnh của website qua Server Action: mỗi tệp tối đa 2 MB, mặc định của Next chỉ nhận 1 MB.
+  experimental: { serverActions: { bodySizeLimit: '5mb' } },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }]
   },

@@ -10,6 +10,7 @@ import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
 import { finishArticleQuota, finishImageQuota, outlineRetryTokenLimit, outlineTokenLimit, seoPasses, settleCredits } from '../customers/quota.ts'
 import { MediaError, storeImage } from '../media/media.ts'
 import { selectLinkCandidates } from '../sites/catalog.ts'
+import { siteImageOverlays } from '../sites/overlays.ts'
 import { cleanArticle, InvalidArticle, linkResolver, linksOf, sameLinks, urlsInText } from '../writing/article.ts'
 import {
   articleTask, imagePlanTask, needsRomanizedSlug, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask, translationTask,
@@ -616,6 +617,8 @@ async function generateImages(ctx: WriterContext, job: Job, articleSlug: string,
       .where('job_id', '=', job.id).where('status', '=', 'pending').execute())
     return
   }
+  // Logo hoặc khung của website, đóng lên ảnh ngay khi lưu.
+  const overlays = await siteImageOverlays(db, job.site_id)
   for (const row of rows) {
     let attempts = 0
     let failure: { code: string, message: string } | null = null
@@ -629,6 +632,7 @@ async function generateImages(ctx: WriterContext, job: Job, articleSlug: string,
         const stored = await storeImage(db, ctx.mediaDir, result.image, {
           policy: ctx.downloadPolicy ?? strict, ...(ctx.resolve ? { resolve: ctx.resolve } : {}),
           description: { slot: row.slot, articleSlug, alt: row.alt, subject },
+          overlay: row.slot === 0 ? overlays.cover : overlays.inline,
         })
         await save(tx => tx.updateTable('article_images').set({ status: 'ready', media_id: stored.id, attempt_count: row.attempt_count + attempts, error_code: null, error_message: null })
           .where('id', '=', row.id).execute())
@@ -736,6 +740,7 @@ async function generateReplacement(ctx: WriterContext, claim: ImageClaim, save: 
   let failure: { code: string, message: string } | null = null
   let attempts = 0
   try {
+    const overlays = await siteImageOverlays(db, job.site_id)
     const target = job.image_provider_code === ownProviderCode
       ? ownTarget(ctx, job.image_connection_encrypted, job.image_model_code!)
       : await serviceTarget(ctx, job.image_model_code!)
@@ -747,6 +752,7 @@ async function generateReplacement(ctx: WriterContext, claim: ImageClaim, save: 
         const stored = await storeImage(db, ctx.mediaDir, result.image, {
           policy: ctx.downloadPolicy ?? strict, ...(ctx.resolve ? { resolve: ctx.resolve } : {}),
           description: { slot: row.slot, articleSlug: article?.slug ?? '', alt: row.alt, subject },
+          overlay: row.slot === 0 ? overlays.cover : overlays.inline,
         })
         mediaId = stored.id
         failure = null

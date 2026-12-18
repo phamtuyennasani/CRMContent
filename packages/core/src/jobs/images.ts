@@ -2,6 +2,8 @@ import { withTransaction, type Database, type Tx } from '@crm/db'
 import { imageCreditHold, imageGrantOf, reserveImages, reserveQuota } from '../customers/quota.ts'
 import { planActive, planOf } from '../customers/plan.ts'
 import { notFound, UserError } from '../errors.ts'
+import { MediaError, restampImage } from '../media/media.ts'
+import { siteImageOverlays } from '../sites/overlays.ts'
 import { ownProviderCode, type Actor } from './create.ts'
 
 /**
@@ -21,9 +23,9 @@ async function emit(tx: Tx, customerId: string, jobId: string) {
   await tx.insertInto('realtime_events').values({ customer_id: customerId, topic: 'job', entity_id: jobId }).execute()
 }
 
-/** Khóa bài và ảnh. Chỉ sửa được ảnh của bài đã viết xong và không đang chờ giao hoặc đang giao. */
-async function lockImage(tx: Tx, actor: Actor, jobId: string, imageId: string) {
-  let query = tx.selectFrom('jobs').select(['id', 'customer_id', 'status', 'key_mode', 'generate_images', 'image_provider_code', 'image_model_code'])
+/** Khóa bài. Chỉ sửa được ảnh của bài đã viết xong và không đang chờ giao hoặc đang giao. */
+async function lockJob(tx: Tx, actor: Actor, jobId: string) {
+  let query = tx.selectFrom('jobs').select(['id', 'customer_id', 'site_id', 'status', 'key_mode', 'generate_images', 'image_provider_code', 'image_model_code'])
     .where('id', '=', jobId)
   if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
   const job = await query.forUpdate().executeTakeFirst()
@@ -31,6 +33,12 @@ async function lockImage(tx: Tx, actor: Actor, jobId: string, imageId: string) {
   if (job.status !== 'ready') throw new UserError('conflict', 'Chỉ sửa được ảnh của bài đã viết xong.')
   const sending = await tx.selectFrom('deliveries').select('id').where('job_id', '=', jobId).where('status', 'in', ['pending', 'sending']).executeTakeFirst()
   if (sending) throw new UserError('conflict', 'Bài đang chờ giao hoặc đang giao. Đợi giao xong rồi sửa ảnh.')
+  return job
+}
+
+/** Khóa bài và ảnh. */
+async function lockImage(tx: Tx, actor: Actor, jobId: string, imageId: string) {
+  const job = await lockJob(tx, actor, jobId)
   const image = await tx.selectFrom('article_images').select(['id', 'status', 'media_id', 'regenerate_count'])
     .where('id', '=', imageId).where('job_id', '=', jobId).forUpdate().executeTakeFirst()
   if (!image) throw notFound('ảnh')
@@ -148,4 +156,45 @@ export async function imageHolds(db: Database, jobId: string): Promise<Record<st
   const rows = await db.selectFrom('quota_reservations').select(['charge_key', 'amount'])
     .where('job_id', '=', jobId).where('charge_key', 'like', 'image:%').where('quota_mode', '=', 'credits').where('status', '=', 'reserved').execute()
   return Object.fromEntries(rows.map(row => [row.charge_key.split(':')[1]!, String(row.amount)]))
+}
+
+/**
+ * Đóng lại logo hoặc khung hiện tại của website lên các ảnh đang dùng trong bài, lấy từ bản gốc đã lưu.
+ * Không gọi AI nên không tốn tiền ảnh. Mỗi ảnh đổi sang tệp và URL mới; bài đã giao cần cập nhật ảnh trên website.
+ * Trả về số ảnh đã đổi.
+ */
+export async function restampImages(db: Database, mediaDir: string, actor: Actor, jobId: string): Promise<number> {
+  const job = await withTransaction(db, tx => lockJob(tx, actor, jobId))
+  const overlays = await siteImageOverlays(db, job.site_id)
+  const images = await db.selectFrom('article_images').select(['id', 'slot', 'alt', 'media_id'])
+    .where('job_id', '=', jobId).where('status', '=', 'ready').where('media_id', 'is not', null).orderBy('slot').execute()
+  const article = await db.selectFrom('articles').select('slug').where('job_id', '=', jobId).executeTakeFirst()
+  const saved = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirst()
+  const plans = (saved?.outline as { images?: { slot: number, subject?: string }[] } | null | undefined)?.images ?? []
+  // Xử lý ảnh ngoài transaction. Tệp mới chỉ có hiệu lực khi ảnh trong bài trỏ sang.
+  const made: { imageId: string, from: string, to: string }[] = []
+  for (const image of images) {
+    try {
+      const stored = await restampImage(db, mediaDir, image.media_id!, image.slot === 0 ? overlays.cover : overlays.inline, {
+        slot: image.slot, articleSlug: article?.slug ?? '', alt: image.alt, subject: plans.find(plan => plan.slot === image.slot)?.subject,
+      })
+      if (stored) made.push({ imageId: image.id, from: image.media_id!, to: stored.id })
+    } catch (error) {
+      if (error instanceof MediaError) throw new UserError('not_available', `${image.slot ? `Ảnh ${image.slot}` : 'Ảnh đại diện'}: ${error.message}`)
+      throw error
+    }
+  }
+  if (!made.length) return 0
+  return withTransaction(db, async tx => {
+    await lockJob(tx, actor, jobId)
+    let changed = 0
+    for (const item of made) {
+      // Ảnh vừa bị tạo lại hoặc bỏ khỏi bài trong lúc xử lý thì giữ nguyên.
+      const updated = await tx.updateTable('article_images').set({ media_id: item.to })
+        .where('id', '=', item.imageId).where('media_id', '=', item.from).where('status', '=', 'ready').executeTakeFirst()
+      changed += Number(updated.numUpdatedRows)
+    }
+    await emit(tx, job.customer_id, jobId)
+    return changed
+  })
 }

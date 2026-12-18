@@ -205,6 +205,13 @@ export async function readArticle(ctx: Context, id: string) {
     deliverySettings(db),
     job.generateImages ? imageHolds(db, job.id) : {},
   ])
+  // Nút "Đóng lại logo, khung": website đang đóng ảnh, hoặc bài có ảnh đã đóng (để trả về bản gốc khi website tắt đóng ảnh).
+  const stampable = job.status === 'ready' && job.images.some(image => image.mediaId && image.status === 'ready')
+  const canRestamp = stampable && Boolean(
+    await db.selectFrom('site_image_overlays').select('site_id').where('site_id', '=', job.siteId)
+      .where(eb => eb.or([eb('cover_mode', '<>', 'none'), eb('inline_mode', '<>', 'none')])).executeTakeFirst()
+    ?? await db.selectFrom('article_images as i').innerJoin('media_files as m', 'm.id', 'i.media_id').select('i.id')
+      .where('i.job_id', '=', job.id).where('i.status', '=', 'ready').where('m.original_path', 'is not', null).executeTakeFirst())
   // Gói Credit: mức giữ cho một lần tạo lại ảnh, để hiện trước khi bấm.
   let imageQuote: string | null = null
   if (job.generateImages && request.image_model_code && request.image_provider_code !== ownProviderCode) {
@@ -232,7 +239,7 @@ export async function readArticle(ctx: Context, id: string) {
     imageCover: Number(request.image_cover) === 1, inlineImages: Number(request.inline_images),
     webhookUrl: site?.webhook_url ?? null, readyMaxAttempts, retryMinutes: sending.retryMinutes,
     acknowledged: Object.fromEntries(acknowledged.map(d => [d.id, d.acknowledged_at])) as Record<string, Date | null>,
-    imageHolds: holds as Record<string, string>, imageQuote, maxImageRegenerations, ownImages: request.image_provider_code === ownProviderCode,
+    imageHolds: holds as Record<string, string>, imageQuote, maxImageRegenerations, ownImages: request.image_provider_code === ownProviderCode, canRestamp,
     imageCounts: Object.fromEntries((await db.selectFrom('article_images').select(['id', 'regenerate_count']).where('job_id', '=', job.id).execute())
       .map(row => [row.id, row.regenerate_count])) as Record<string, number>,
   }

@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { cancelImageRegeneration, regenerateImage, removeImage, restoreImage, updateImageAlt, UserError } from '@crm/core'
+import { cancelImageRegeneration, regenerateImage, removeImage, restampImages, restoreImage, updateImageAlt, UserError } from '@crm/core'
 import { articleContext } from '@/server/articles'
 
 export type ImageChange =
@@ -27,6 +27,20 @@ export async function changeImage(jobId: string, imageId: string, change: ImageC
     else return { error: 'Thao tác không hợp lệ.' }
     revalidatePath('/bai-viet/' + jobId)
     return held === undefined ? {} : { held }
+  } catch (error) {
+    if (error instanceof UserError) return { error: error.message }
+    throw error
+  }
+}
+
+/** Đóng lại logo hoặc khung đang cài của website lên các ảnh của bài, lấy từ bản gốc đã lưu. */
+export async function restampAction(jobId: string): Promise<{ error?: string, changed?: number }> {
+  const { db, actor, env } = await articleContext()
+  if (typeof jobId !== 'string' || jobId.length > 64) return { error: 'Yêu cầu không hợp lệ.' }
+  try {
+    const changed = await restampImages(db, env.mediaDir, actor, jobId)
+    revalidatePath('/bai-viet/' + jobId)
+    return { changed }
   } catch (error) {
     if (error instanceof UserError) return { error: error.message }
     throw error

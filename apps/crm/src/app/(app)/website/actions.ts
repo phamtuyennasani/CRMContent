@@ -3,8 +3,8 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import {
-  createSite, deleteSite, issueSiteToken, issueWebhookSecret, revokeSiteToken, routes,
-  setSigningKey, syncCatalog, updateSite, UserError, webhookReceiverCode, type ReceiverFile,
+  createSite, deleteSite, issueSiteToken, issueWebhookSecret, normalizeLogo, overlayFileBytes, revokeSiteToken, routes, saveSiteOverlay,
+  setSigningKey, syncCatalog, updateSite, UserError, webhookReceiverCode, type OverlayMode, type ReceiverFile,
 } from '@crm/core'
 import { siteContext } from '@/server/ai'
 import { field, formError } from '@/server/customers'
@@ -15,8 +15,16 @@ function refreshSite(id: string) {
   revalidatePath(`${routes.websites}/${id}`)
 }
 
+/** Tệp người dùng chọn trong form. undefined: không chọn tệp. Từ chối tệp quá lớn trước khi đọc vào bộ nhớ. */
+async function upload(data: FormData, name: string, label: string): Promise<Buffer | undefined> {
+  const file = data.get(name)
+  if (!(file instanceof File) || !file.size) return undefined
+  if (file.size > overlayFileBytes) throw new UserError('invalid_input', `Tệp ${label} tối đa 2 MB.`)
+  return Buffer.from(await file.arrayBuffer())
+}
+
 export async function saveSiteAction(id: string | null, data: FormData) {
-  const { scope, companyAdmin } = await siteAccess()
+  const { db, scope, companyAdmin } = await siteAccess()
   const ctx = await siteContext()
   const input = {
     name: field(data, 'name'), domain: field(data, 'domain'),
@@ -26,7 +34,13 @@ export async function saveSiteAction(id: string | null, data: FormData) {
   let created: string | undefined
   try {
     if (id) await updateSite(ctx, scope, id, input)
-    else created = await createSite(ctx, scope, input)
+    else {
+      // Logo chọn lúc tạo website: kiểm tra tệp trước khi tạo, rồi bật đóng logo cho mọi ảnh.
+      const logo = await upload(data, 'logo', 'logo')
+      if (logo) await normalizeLogo(logo)
+      created = await createSite(ctx, scope, input)
+      if (logo) await saveSiteOverlay(db, scope, created, { cover: 'logo', inline: 'logo', logo })
+    }
   } catch (error) {
     return formError(error)
   }
@@ -36,6 +50,23 @@ export async function saveSiteAction(id: string | null, data: FormData) {
   }
   if (id) refreshSite(id)
   return {}
+}
+
+/** Logo, khung và cách đóng cho ảnh đại diện, ảnh trong bài. Tệp mới thay tệp cũ; đánh dấu gỡ thì xóa tệp đang dùng. */
+export async function saveOverlayAction(id: string, data: FormData) {
+  const { db, scope } = await siteAccess()
+  try {
+    const logo = await upload(data, 'logo', 'logo') ?? (data.get('remove-logo') ? null : undefined)
+    const frame = await upload(data, 'frame', 'khung') ?? (data.get('remove-frame') ? null : undefined)
+    await saveSiteOverlay(db, scope, id, {
+      cover: field(data, 'cover') as OverlayMode, inline: field(data, 'inline') as OverlayMode,
+      ...(logo !== undefined && { logo }), ...(frame !== undefined && { frame }),
+    })
+  } catch (error) {
+    return formError(error)
+  }
+  refreshSite(id)
+  return { message: 'Đã lưu. Ảnh tạo từ bây giờ dùng cài đặt này.' }
 }
 
 export async function deleteSiteAction(id: string) {

@@ -3,7 +3,7 @@
 import { useId, useState, useTransition } from 'react'
 import { Download15, Pen14, Refresh, Trash15 } from '@/components/icons'
 import { Button, Dialog, Field, Notice, Textarea } from '@/components/ui'
-import { changeImage, type ImageChange } from './actions'
+import { changeImage, restampAction, type ImageChange } from './actions'
 import styles from './tabs.module.css'
 
 const promptLimit = { min: 10, max: 2000 }
@@ -52,6 +52,35 @@ export function ImageAlt({ jobId, imageId, alt, locked }: { jobId: string, image
     </div>
     {error && <p className={styles.imageError} role="alert">{error}</p>}
   </form>
+}
+
+/** Đóng lại logo, khung của website cho mọi ảnh của bài. Không gọi AI nên không tốn tiền ảnh. */
+export function RestampButton({ jobId, locked }: { jobId: string, locked: string | null }) {
+  const [open, setOpen] = useState(false)
+  const [pending, start] = useTransition()
+  const [error, setError] = useState('')
+  const [done, setDone] = useState<number | null>(null)
+  const close = () => { if (!pending) { setOpen(false); setError('') } }
+  return <>
+    {done !== null && <span className={styles.restamped} role="status">{done ? `Đã đóng lại ${done} ảnh` : 'Không có ảnh nào cần đóng lại'}</span>}
+    <Button size={32} variant="secondary" icon={<Refresh />} disabled={!!locked} title={locked ?? undefined}
+      onClick={() => { setDone(null); setOpen(true) }}>Đóng lại logo, khung</Button>
+    {open && <Dialog open width={480} onClose={close} dismissible={!pending} title="Đóng lại logo, khung cho ảnh của bài"
+      actions={<>
+        <Button variant="secondary" disabled={pending} onClick={close}>Quay lại</Button>
+        <Button loading={pending} onClick={() => start(async () => {
+          const result = await restampAction(jobId)
+          if (result.error) setError(result.error)
+          else { setDone(result.changed ?? 0); setOpen(false) }
+        })}>Đóng lại</Button>
+      </>}>
+      <div className="stack">
+        <p>CRM đóng logo hoặc khung đang cài cho website lên các ảnh của bài, lấy từ bản gốc đã lưu nên không tốn tiền tạo ảnh. Nếu website đã tắt đóng ảnh, ảnh trở về bản gốc.</p>
+        <Notice>Mỗi ảnh có địa chỉ mới. Bài đã giao cần cập nhật ảnh trực tiếp trên website.</Notice>
+        {error && <Notice tone="error">{error}</Notice>}
+      </div>
+    </Dialog>}
+  </>
 }
 
 export interface ImageActionProps {

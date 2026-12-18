@@ -1,7 +1,7 @@
 import 'server-only'
 import { cache } from 'react'
 import { notFound } from 'next/navigation'
-import { canUse, getSite, listSites, ownerCustomerId, type SiteScope } from '@crm/core'
+import { canUse, getSite, getSiteOverlay, listSites, ownerCustomerId, siteOverlayPreviews, type SiteScope } from '@crm/core'
 import { requirePage } from './session'
 import { runtime } from './runtime'
 import { missing, pageSize } from './customers'
@@ -26,6 +26,14 @@ export async function siteDetail(id: string) {
   const { db, scope, companyAdmin, env } = await siteAccess()
   const site = await getSite(db, scope, id).catch(missing)
   return { site, companyAdmin, publicUrl: env.publicUrl.origin }
+}
+
+/** Cài đặt logo, khung của website kèm ảnh mẫu đã đóng để xem thử. */
+export async function siteOverlay(id: string) {
+  const { db, scope } = await siteAccess()
+  const [settings, previews] = await Promise.all([getSiteOverlay(db, scope, id).catch(missing), siteOverlayPreviews(db, scope, id).catch(missing)])
+  const url = (image: Buffer | null) => image && 'data:image/webp;base64,' + image.toString('base64')
+  return { settings, previews: { logo: url(previews.logo), frame: url(previews.frame) } }
 }
 
 // Bỏ qua con trỏ không hợp lệ trước khi core giải mã JSON.

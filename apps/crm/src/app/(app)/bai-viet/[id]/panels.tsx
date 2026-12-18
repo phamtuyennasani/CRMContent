@@ -7,7 +7,7 @@ import { CopyText, MainAction } from '@/components/articles/actions'
 import { delivery, number, shortId, source, stamp, time } from '@/components/articles/format'
 import type { ArticleDetail } from '@/server/articles'
 import { AttemptList, CodeBlock, EditorialNav, JsonData, SeoChecklist, type Criterion } from './panels-client'
-import { ImageActions, ImageAlt } from './image-actions'
+import { ImageActions, ImageAlt, RestampButton } from './image-actions'
 import styles from './tabs.module.css'
 
 type Props = { data: ArticleDetail }
@@ -53,7 +53,10 @@ function Images({ data, admin }: EditorialProps) {
     : job.deliveries.some(d => d.status === 'pending' || d.status === 'sending') ? 'Bài đang chờ giao hoặc đang giao. Đợi giao xong rồi sửa ảnh.' : null
   const noKey = extra.ownImages && admin ? 'Ảnh tạo bằng API key riêng của khách. Chỉ khách hàng được tạo lại bằng key của mình.' : null
   return <Section id="anh" title="Hình ảnh" description={[parts || 'Chưa có ảnh', extra.imageModel].filter(Boolean).join(' · ')}
-    actions={busy > 0 && <Badge status="running" icon={<span className="pulse-dot" />}>{number(busy)} ảnh đang tạo</Badge>}>
+    actions={(busy > 0 || extra.canRestamp) && <div className={styles.imageTools}>
+      {busy > 0 && <Badge status="running" icon={<span className="pulse-dot" />}>{number(busy)} ảnh đang tạo</Badge>}
+      {extra.canRestamp && <RestampButton jobId={job.id} locked={locked} />}
+    </div>}>
     {images.length ? <div className={styles.images}>{images.map((image, index) => {
       const [tone, label] = imageStates[image.status] ?? ['neutral', image.status]
       const name = image.slot ? `Ảnh ${image.slot}` : 'Ảnh đại diện'

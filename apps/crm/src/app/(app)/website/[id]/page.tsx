@@ -6,6 +6,7 @@ import { Articles, DetailHeader, writePath } from '@/components/customers/record
 import { Connection } from '@/components/sites/connection'
 import { SiteEditor } from '@/components/sites/editor'
 import { Guide } from '@/components/sites/guide'
+import { ImageOverlay } from '@/components/sites/overlay'
 import { featureMetadata } from '@/server/session'
 import { siteDetail } from '@/server/sites'
 import common from '@/components/customers/records.module.css'
@@ -22,6 +23,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const { token, webhook } = site.connection
   const sections = [
     { label: 'Kết nối', href: path },
+    { label: 'Logo và khung ảnh', href: `${path}?tab=anh` },
     { label: 'Hướng dẫn tích hợp', href: `${path}?tab=huong-dan` },
     { label: `Bài viết · ${number(site.articles)}`, href: `${path}?tab=bai-viet` },
   ]
@@ -38,6 +40,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     </DetailHeader>
     <div className={common.tabs}><Tabs label="Chi tiết website" items={sections} current={selected} /></div>
     {selected === path && <Connection site={site} companyAdmin={companyAdmin} />}
+    {tab === 'anh' && <ImageOverlay siteId={site.id} />}
     {tab === 'huong-dan' && <Guide publicUrl={publicUrl} tokenIssued={token.issued} siteId={site.id} />}
     {tab === 'bai-viet' && <Articles customerId={site.customerId} siteId={site.id} path={path} cursor={param(query.sau)} />}
   </>

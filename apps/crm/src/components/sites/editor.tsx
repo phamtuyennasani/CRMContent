@@ -6,6 +6,7 @@ import { Plus } from '@/components/icons'
 import { Button, ButtonLink, Field, Notice, Select, TextInput } from '@/components/ui'
 import { Confirm, OverlayForm } from '@/components/customers/forms'
 import { deleteSiteAction, saveSiteAction } from '@/app/(app)/website/actions'
+import styles from '@/app/(app)/website/sites.module.css'
 
 type EditorProps = {
   site?: SiteDetail
@@ -49,6 +50,10 @@ export function SiteEditor({ site, customers, customerId, companyAdmin, focus }:
         <TextInput name="catalogUrl" type="url" maxLength={2048} placeholder="https://" defaultValue={site?.catalogUrl ?? ''}
           autoFocus={focus === 'catalog'} />
       </Field>
+      {!site && <Field label="Logo đóng lên ảnh"
+        hint="Tùy chọn. PNG nền trong suốt, WebP hoặc JPEG, tối đa 2 MB. CRM đóng logo ở góc trên bên trái mọi ảnh của website. Đổi logo hoặc dùng khung trong tab Logo và khung ảnh.">
+        <input type="file" name="logo" accept="image/png,image/webp,image/jpeg" className={styles.file} />
+      </Field>}
     </OverlayForm>}
   </>
 }

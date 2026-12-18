@@ -457,6 +457,10 @@ export interface MediaFiles {
   height: number;
   id: string;
   mime_type: Generated<string>;
+  /**
+   * Bản chưa đóng logo/khung; NULL: file_path là bản gốc
+   */
+  original_path: string | null;
   width: number;
 }
 
@@ -628,6 +632,25 @@ export interface SiteRequestNonces {
   id: string;
 }
 
+export interface SiteImageOverlays {
+  /**
+   * Lớp phủ cho ảnh đại diện
+   */
+  cover_mode: Generated<"frame" | "logo" | "none">;
+  frame: Buffer | null;
+  /**
+   * Vùng hiện ảnh của khung theo pixel trên khung 1024 x 576: left, top, width, height
+   */
+  frame_window: Json | null;
+  /**
+   * Lớp phủ cho ảnh trong bài
+   */
+  inline_mode: Generated<"frame" | "logo" | "none">;
+  logo: Buffer | null;
+  site_id: string;
+  updated_at: Generated<Date>;
+}
+
 export interface Sites {
   catalog_checked_at: Date | null;
   catalog_count: number | null;
@@ -737,6 +760,7 @@ export interface DB {
   sessions: Sessions;
   settings: Settings;
   site_contents: SiteContents;
+  site_image_overlays: SiteImageOverlays;
   site_request_nonces: SiteRequestNonces;
   sites: Sites;
   system_meta: SystemMeta;
