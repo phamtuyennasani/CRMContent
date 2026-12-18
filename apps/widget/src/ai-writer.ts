@@ -25,6 +25,19 @@ import { languageConfig, languageTag, type LanguageConfig } from './shared/langu
 const embedScript = document.currentScript instanceof HTMLScriptElement && document.currentScript.src
   ? new URL(document.currentScript.src, location.href) : undefined;
 
+/**
+ * Chữ Inter của nội dung bài trong bản xem trước, phát kèm widget từ CRM nên không phụ thuộc Google Fonts.
+ * Khai báo bằng FontFace ở cấp trang vì Chrome bỏ qua @font-face trong Shadow DOM; tên riêng để không đè Inter của website.
+ * Trình duyệt chỉ tải font khi bản xem trước hiện chữ. Website chặn font từ CRM thì dùng Inter có sẵn hoặc chữ hệ thống.
+ */
+let articleFontAdded = false;
+function addArticleFont() {
+  if (articleFontAdded || !embedScript || typeof FontFace !== 'function') return;
+  articleFontAdded = true;
+  const source = `url("${new URL('inter.woff2', embedScript).href}") format("woff2")`;
+  document.fonts.add(new FontFace('CRM Content Inter', source, { weight: '100 900', style: 'normal', display: 'swap' }));
+}
+
 const articlePurifier = createDOMPurify(window);
 // Ảnh trong bài chỉ được lấy từ thư mục /media/ của chính CRM đã phát script này.
 const mediaPrefix = embedScript ? `${embedScript.origin}/media/` : undefined;
@@ -547,6 +560,7 @@ function mount(config: Config) {
   const host = document.createElement('span');
   slot.append(host);
   const root = host.attachShadow({ mode: 'open' });
+  addArticleFont();
   const css = document.createElement('style');
   css.textContent = styles + writingMotion;
   root.append(css);

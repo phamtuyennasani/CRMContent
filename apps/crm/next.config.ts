@@ -20,7 +20,11 @@ const config: NextConfig = {
   skipTrailingSlashRedirect: true,
   turbopack: { root },
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }]
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // Widget chạy trên website khách tải font từ CRM: trình duyệt chỉ dùng font khác tên miền khi có CORS.
+      { source: '/widget/:path*', headers: [{ key: 'Access-Control-Allow-Origin', value: '*' }] },
+    ]
   },
 }
 

@@ -44,24 +44,14 @@
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
 .article { padding: 40px clamp(28px, 4vw, 56px) 48px; border-radius: 16px; }
 .article, .translation { overflow-wrap: anywhere; font: 400 18px/32px var(--font-serif); color: var(--ink-body); }
-.article img, .images img, .translation img { display: block; max-width: 100%; height: auto; border-radius: 16px; margin: 0 auto 24px; }
+/* Ảnh đại diện và mô tả nằm ngoài nội dung bài; nội dung bài dùng article-content.module.css, không định dạng ở đây. */
+.article > img, .images img { display: block; max-width: 100%; height: auto; border-radius: 16px; margin: 0 auto 24px; }
 .article > img { margin-bottom: 28px; }
-.article figure, .translation figure { margin: 20px 0; break-inside: avoid; }
 .images figure { margin: 0 0 16px; }
-:is(.article, .translation, .images) figure img { margin-bottom: 0; }
-:is(.article, .translation, .images) figcaption { margin-top: 8px; color: var(--ink-3); font: var(--type-secondary); text-align: center; text-wrap: pretty; }
+.images figure img { margin-bottom: 0; }
+.images figcaption { margin-top: 8px; color: var(--ink-3); font: var(--type-secondary); text-align: center; text-wrap: pretty; }
 .article .lead { font-size: 20px; line-height: 32px; margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--line); color: var(--ink-2); }
-.article :is(p, li) { margin: 0 0 16px; }
-.article li::marker { font-size: 14px; }
-.article :is(ol, ul) { padding-left: 24px; }
-.article h2, .article h3, .article h4 { color: var(--ink); margin: 36px 0 12px; font: 600 24px/32px var(--font-title); }
-.article h2 { letter-spacing: -.24px; }
-.article h3, .article h4 { font: var(--type-section); margin-top: 28px; }
-.article table, .translation table { width: 100%; font: var(--type-secondary); border: 1px solid var(--line); border-spacing: 0; border-radius: 14px; text-align: left; overflow: hidden; table-layout: fixed; }
-.article :is(th,td) { padding: 10px 14px; }
-.article th { background: var(--bg-subtle); color: var(--ink-2); font: var(--type-caption-bold); }
-.article td { border-top: 1px solid var(--line-neutral); }
-.article pre, .panels pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.panels pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .info, .timeline { padding: 20px; }
 .layout aside h2 { font: 600 16px/20px var(--font-title); color: var(--ink); }
 .info header { margin-bottom: 10px; }
@@ -113,8 +103,6 @@
   .article { padding: 20px; }
   .article, .translation { font-size: 17px; line-height: 28px; }
   .article .lead { font-size: 18px; line-height: 28px; padding-bottom: 16px; margin-bottom: 16px; }
-  .article h2 { font-size: 22px; line-height: 28px; margin-top: 28px; }
-  .article :is(th, td) { padding: 8px; }
   .secondary :global(.btn) { min-height: 40px; }
 }
 @media print {

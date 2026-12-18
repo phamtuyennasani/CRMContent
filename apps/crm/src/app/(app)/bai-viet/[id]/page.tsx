@@ -8,6 +8,7 @@ import { WritingView } from '@/components/articles/writing-view'
 import { activeJob, articleContext, readArticle, type ArticleDetail } from '@/server/articles'
 import { readWritingLive } from '@/server/writing'
 import { DeliveryLog, Editorial, Technical } from './panels'
+import content from '@/components/articles/article-content.module.css'
 import styles from './detail.module.css'
 
 export const metadata = { title: 'Chi tiết bài viết' }
@@ -164,7 +165,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
       {article ? <Card className={styles.article} data-pdf="article">
         {article.Image && <img src={article.Image.Url} alt={article.Image.Alt} />}
         {article.Desc && <p className={styles.lead}>{article.Desc}</p>}
-        <article lang={job.locale} dangerouslySetInnerHTML={{ __html: html }} />
+        <article lang={job.locale} className={content.content} dangerouslySetInnerHTML={{ __html: html }} />
       </Card> : <EmptyState title={writeLabel} description={job.status === 'scheduled' ? 'Giờ hẹn ' + stamp(job.scheduledAt)
         : live ? 'Tiến độ được cập nhật tự động.' : 'Chưa có nội dung bài viết.'} />}
       <aside className="stack"><SeoPanel data={data} /><Timeline data={data} now={now} /></aside>

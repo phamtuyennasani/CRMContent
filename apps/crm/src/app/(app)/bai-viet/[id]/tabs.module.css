@@ -160,8 +160,7 @@
 .linkRow code { display: inline-block; max-width: 100%; padding: 2px 7px; overflow: hidden; border-radius: 6px; background: var(--bg-subtle); font: 500 12px/18px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .linkRow > span:last-child { display: flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 13px; }
 
-.translation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; color: var(--ink-body); font: 400 16px/27px var(--font-serif); }
-.translation img { max-width: 100%; height: auto; border-radius: 12px; }
+.translation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 
 /* ---------- Giao bài ---------- */
 .delivery { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 24px; align-items: start; }

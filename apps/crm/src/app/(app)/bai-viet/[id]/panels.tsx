@@ -8,6 +8,7 @@ import { delivery, number, shortId, source, stamp, time } from '@/components/art
 import type { ArticleDetail } from '@/server/articles'
 import { AttemptList, CodeBlock, EditorialNav, JsonData, SeoChecklist, type Criterion } from './panels-client'
 import { ImageActions, ImageAlt } from './image-actions'
+import content from '@/components/articles/article-content.module.css'
 import styles from './tabs.module.css'
 
 type Props = { data: ArticleDetail }
@@ -243,7 +244,7 @@ export function Editorial({ data, admin }: EditorialProps) {
       <Links data={data} />
       {original && <Section id="ban-goc" title="Bản gốc để dịch" description="Bản gốc bên trái, bản dịch bên phải">
         <div className={styles.translation}>
-          <article dangerouslySetInnerHTML={{ __html: original }} /><article dangerouslySetInnerHTML={{ __html: data.html }} />
+          <article className={content.content} dangerouslySetInnerHTML={{ __html: original }} /><article className={content.content} dangerouslySetInnerHTML={{ __html: data.html }} />
         </div>
       </Section>}
     </div>

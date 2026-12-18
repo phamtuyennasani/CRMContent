@@ -12,9 +12,10 @@ const title = localFont({
   variable: '--font-be-vietnam-pro',
 })
 
+// Inter có trục độ đậm 100–900: giao diện dùng 400–600, nội dung bài cần cả chữ đậm 700.
 const ui = localFont({
   src: './fonts/inter.woff2',
-  weight: '400 600',
+  weight: '100 900',
   display: 'swap',
   variable: '--font-inter',
 })
