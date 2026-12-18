@@ -29,22 +29,56 @@ export class InvalidArticle extends Error {
 /**
  * Kiểm tra và làm sạch bài AI trả về: lọc HTML theo danh sách cho phép, bỏ ảnh AI tự chèn,
  * chỉ giữ liên kết tới trang đích đã cấp (nếu có danh mục), chuẩn hóa slug.
+ * `singleLinks`: mỗi URL một liên kết, không có liên kết trong tiêu đề (bản nháp mới viết).
  */
-export function cleanArticle(value: unknown, options: { allowedLinks?: ReadonlySet<string>, resolveLink?: (href: string) => string | null } = {}): Article {
+export function cleanArticle(value: unknown, options: { allowedLinks?: ReadonlySet<string>, resolveLink?: (href: string) => string | null, singleLinks?: boolean } = {}): Article {
   const parsed = articleSchema.safeParse(normalizeFields(value))
   if (!parsed.success) {
     const fields = [...new Set(parsed.error.issues.map(issue => String(issue.path[0] ?? '')).filter(Boolean))]
     throw new InvalidArticle(fields.length ? `AI trả trường thiếu hoặc không hợp lệ: ${fields.join(', ')}.` : 'AI trả bài không đúng cấu trúc.', fields)
   }
   const article = parsed.data
-  const content = sanitizeArticleContent(article.Content, {
+  const sanitized = sanitizeArticleContent(article.Content, {
     ...(options.allowedLinks && { allowedLinks: options.allowedLinks }),
     ...(options.resolveLink && { resolveLink: options.resolveLink }),
   })
+  const content = options.singleLinks ? singleLinks(sanitized) : sanitized
   if (!plainText(content)) throw new InvalidArticle('AI trả nội dung bài rỗng.', ['Content'])
   const slug = slugify(article.Slug).slice(0, 220).replace(/-$/, '') || slugify(article.Title).slice(0, 220).replace(/-$/, '')
   if (!slug) throw new InvalidArticle('AI trả slug không hợp lệ.', ['Slug'])
   return { ...article, Content: content, Slug: slug, Keywords: [...new Set(article.Keywords)] }
+}
+
+/**
+ * Mỗi URL chỉ giữ liên kết đầu tiên trong thân bài; bỏ liên kết nằm trong tiêu đề h1–h6.
+ * Liên kết bị bỏ thành span, giữ lại chữ. Nhận HTML đã qua sanitizeArticleContent.
+ */
+export function singleLinks(html: string): string {
+  const edits: { start: number, end: number, text: string }[] = []
+  const seen = new Set<string>()
+  const dropped: boolean[] = []
+  let headings = 0
+  const parser = new Parser({
+    onopentag(name, attributes) {
+      if (/^h[1-6]$/.test(name)) headings += 1
+      if (name !== 'a') return
+      const href = attributes.href ?? ''
+      const drop = headings > 0 || seen.has(href)
+      if (!drop) seen.add(href)
+      dropped.push(drop)
+      if (drop) edits.push({ start: parser.startIndex, end: parser.endIndex + 1, text: '<span>' })
+    },
+    onclosetag(name, isImplied) {
+      if (/^h[1-6]$/.test(name)) headings = Math.max(0, headings - 1)
+      if (name !== 'a') return
+      if (dropped.pop() && !isImplied) edits.push({ start: parser.startIndex, end: parser.endIndex + 1, text: '</span>' })
+    },
+  })
+  parser.write(html)
+  parser.end()
+  let result = html
+  for (const edit of edits.sort((a, b) => b.start - a.start)) result = result.slice(0, edit.start) + edit.text + result.slice(edit.end)
+  return result
 }
 
 /** Các href trong bài, kể cả trùng. */

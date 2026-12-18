@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { sanitizeArticleContent } from '../src/writing/article-html.ts'
 import { cleanArticle, linkResolver, linksOf, urlsInText } from '../src/writing/article.ts'
 import { composeInlineImages, figureHtml, insertImages } from '../src/writing/compose.ts'
-import { articleTask, imagePromptSuffix, normalizeImagePlans, normalizeOutline, outlineImagePrompt, outlineTask, parseGeneratedJson, type WritingInput } from '../src/writing/prompts.ts'
+import { articleTask, imagePromptSuffix, internalLinkTarget, normalizeImagePlans, normalizeOutline, outlineImagePrompt, outlineTask, parseGeneratedJson, type WritingInput } from '../src/writing/prompts.ts'
 
 const input: WritingInput = { keyword: 'đàn guitar', tone: 't', style: 's', length: 1000, instructions: null, locale: 'vi', siteDomain: 'a.vn', generateImages: true }
 
@@ -166,6 +166,30 @@ test('giữ liên kết AI viết hơi khác URL đã cấp, đổi về đúng 
   const article = cleanArticle({ Title: 'T', Content: html, Slug: 's', Desc: 'd', Description: 'm', Keywords: ['a'] }, { resolveLink: resolve })
   expect(article.Content).toBe('<p><a href="https://a.vn/dich-vu/">1</a> <a href="https://a.vn/dich-vu/">2</a> <a href="https://www.a.vn/tin-tức">3</a>'
     + ' <a href="https://b.vn/x">4</a> <span>5</span> <span>6</span> <span>7</span></p>')
+})
+
+test('bản nháp: mỗi URL một liên kết, không có liên kết trong tiêu đề', () => {
+  const resolve = linkResolver(['https://a.vn/x', 'https://a.vn/y'], 'a.vn')
+  const html = '<h2>Về <a href="https://a.vn/x">x</a></h2><p><a href="https://a.vn/x">một</a> và <a href="https://a.vn/x/">hai</a></p>'
+    + '<p><strong><a href="https://a.vn/y">y</a></strong> rồi <a href="https://a.vn/y">y lần hai</a></p>'
+  const fields = { Title: 'T', Content: html, Slug: 's', Desc: 'd', Description: 'm', Keywords: ['a'] }
+  expect(cleanArticle(fields, { resolveLink: resolve, singleLinks: true }).Content).toBe('<h2>Về <span>x</span></h2>'
+    + '<p><a href="https://a.vn/x">một</a> và <span>hai</span></p><p><strong><a href="https://a.vn/y">y</a></strong> rồi <span>y lần hai</span></p>')
+  // Không bật thì giữ nguyên như trước (bản dịch, sửa SEO).
+  expect(linksOf(cleanArticle(fields, { resolveLink: resolve }).Content)).toHaveLength(5)
+})
+
+test('bài viết: số liên kết nội bộ theo độ dài bài', () => {
+  expect([500, 700, 1000, 1200, 1500, 2100, 5000].map(words => internalLinkTarget(words, 12))).toEqual([2, 2, 3, 4, 5, 6, 6])
+  expect(internalLinkTarget(1200, 1)).toBe(1)
+  const link = { id: '1', url: 'https://a.vn/x', title: 'X', summary: 'Tóm tắt dài chỉ dùng để xếp hạng', categories: ['Mục'] }
+  const links = Array.from({ length: 12 }, (_, i) => ({ ...link, id: String(i), url: `https://a.vn/${i}` }))
+  const task = articleTask({ ...input, length: 1200, generateImages: false }, normalizeOutline(null, input), links)
+  expect(task.system).toContain('Chèn khoảng 4 liên kết tới 4 trang đích khác nhau')
+  const sent = JSON.parse(task.prompt).danh_mục_liên_kết_nội_bộ
+  expect(sent).toHaveLength(12)
+  // Chỉ gửi URL và tiêu đề cho AI, không gửi tóm tắt hay danh mục.
+  expect(sent[0]).toEqual({ url: 'https://a.vn/0', title: 'X' })
 })
 
 test('bài viết: URL trong hướng dẫn thêm được đưa vào yêu cầu chèn liên kết', () => {

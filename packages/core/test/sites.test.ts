@@ -48,6 +48,20 @@ test('xếp hạng liên kết theo từ khóa', () => {
   expect(rankLinkCandidates(rows, { domain: 'example.com', keyword: 'đàn guitar' }).map(row => row.id)).toEqual(['1'])
 })
 
+test('xếp hạng liên kết: bỏ trang trùng tiêu đề "(1)", trả tối đa 12 trang', () => {
+  const rows = [
+    { id: 'a', url: 'https://example.com/het-han', title: 'Bằng lái xe ô tô hết hạn bao lâu thì phải thi lại?', summary: '', categories: [] },
+    { id: 'b', url: 'https://example.com/het-han-1', title: 'Bằng lái xe ô tô hết hạn bao lâu thì phải thi lại? (1)', summary: '', categories: [] },
+    ...Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, url: `https://example.com/meo-${i}`, title: `Đổi bằng lái ô tô hạng B số ${i}`, summary: '', categories: [] })),
+  ]
+  const found = rankLinkCandidates(rows, { domain: 'example.com', keyword: 'bằng lái ô tô hết hạn' }).map(row => row.id)
+  expect(found).toHaveLength(12)
+  expect(found[0]).toBe('a')
+  expect(found).not.toContain('b')
+  // "số 1" và "số 2" là hai bài khác nhau, không phải bản sao.
+  expect(found.filter(id => id.startsWith('m')).length).toBe(11)
+})
+
 describeDb('website', () => {
   let db: Database
   let ctx: SiteContext
@@ -213,6 +227,22 @@ describeDb('website', () => {
     ])
     expect((await selectLinkCandidates(db, { siteId: id, domain: catalogHost, keyword: 'học lái xe' })).map(item => item.id))
       .toEqual(['hoc-lai-xe-o-dau-tot-uy-tin'])
+  })
+
+  it('tìm liên kết: website nhiều bài không cắt mất trang khớp từ khóa nhất', async () => {
+    const id = await site(admin, { domain: 'example.com' })
+    // Đọc danh mục chèn mọi trang cùng lúc nên updated_at bằng nhau; trang đúng nhất có mã xếp cuối.
+    const items = [
+      { id: 'zz-luat-thi-bang-lai-o-to-2027', title: 'Luật thi bằng lái ô tô 2027: những thay đổi mới', summary: 'Quy định sát hạch áp dụng từ 2027' },
+      ...Array.from({ length: 300 }, (_, i) => ({ id: `meo-${String(i).padStart(3, '0')}`, title: `Mẹo lái xe an toàn số ${i}`, summary: 'Kinh nghiệm lái xe trên đường' })),
+    ]
+    await db.insertInto('site_contents').values(items.map(item => ({
+      site_id: id, external_id: item.id, url: `https://example.com/${item.id}`, title: item.title, summary: item.summary,
+      categories: '[]', search_terms: JSON.stringify(indexTerms([item.title, item.summary].join(' '))),
+    }))).execute()
+    const found = await selectLinkCandidates(db, { siteId: id, domain: 'example.com', keyword: 'luật thi bằng lái ô tô 2027',
+      context: 'Điểm mới của luật. Hồ sơ đăng ký thi. Kinh nghiệm thi đạt' })
+    expect(found.map(item => item.id)).toEqual(['zz-luat-thi-bang-lai-o-to-2027'])
   })
 
   it('danh sách: tìm theo tên, tên miền; lọc theo khách', async () => {

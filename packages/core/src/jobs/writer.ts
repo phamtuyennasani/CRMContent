@@ -392,7 +392,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       try { parsed = parseGeneratedJson(result.text) } catch {
         throw new WriteError('ai_invalid_json', 'AI trả JSON không hợp lệ hoặc chưa đóng đủ cấu trúc.', true)
       }
-      article = cleanArticle(parsed, { resolveLink })
+      article = cleanArticle(parsed, { resolveLink, singleLinks: true })
       const used = linksOf(article.Content)
       const items = [...requested.map(url => ({ title: 'Từ hướng dẫn thêm', url })), ...candidates.filter(item => !requested.includes(item.url)).map(item => ({ title: item.title, url: item.url }))]
       await saveArticle(save, jobId, article, job.keyword, { internal_link_report: JSON.stringify({ candidates: items.length, used: [...new Set(used)], items: items.slice(0, 30) }) })

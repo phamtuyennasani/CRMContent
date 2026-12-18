@@ -167,7 +167,15 @@ export async function syncCatalog(ctx: SiteContext, scope: SiteScope, siteId: st
 
 export interface LinkCandidate extends CatalogItem {}
 
-/** Xếp hạng theo từ khóa, không gọi AI. Trả tối đa 8 trang phù hợp nhất. */
+/** Số trang ứng viên gửi cho AI khi viết bài. */
+export const maxLinkCandidates = 12
+/** Số dòng lấy từ database trước khi xếp hạng. */
+const prefilterRows = 300
+
+/** Tiêu đề để nhận ra trang trùng, như "Bài A" và "Bài A (1)". */
+const titleKey = (title: string) => foldSearchText(title.replace(/\s*\(\d+\)\s*$/, ''))
+
+/** Xếp hạng theo từ khóa, không gọi AI. Trả tối đa 12 trang phù hợp nhất, mỗi tiêu đề một trang. */
 export function rankLinkCandidates(rows: readonly CatalogItem[], options: { domain: string, keyword: string, context?: string, excludeTitles?: string[], excludeIds?: string[] }): LinkCandidate[] {
   const mainTerms = searchTerms(options.keyword)
   if (!mainTerms.length) return []
@@ -176,7 +184,7 @@ export function rankLinkCandidates(rows: readonly CatalogItem[], options: { doma
   const excludedTitles = new Set((options.excludeTitles ?? []).map(foldSearchText))
   const excludedIds = new Set(options.excludeIds ?? [])
   const seen = new Set<string>()
-  return rows.flatMap(row => {
+  const ranked = rows.flatMap(row => {
     const url = normalizeInternalUrl(row.url, options.domain)
     if (!url || excludedIds.has(row.id) || excludedTitles.has(foldSearchText(row.title)) || seen.has(url)) return []
     seen.add(url)
@@ -194,18 +202,31 @@ export function rankLinkCandidates(rows: readonly CatalogItem[], options: { doma
       + mainTerms.filter(term => ` ${categories} `.includes(` ${term} `)).length * 2
       + (phraseMatch ? 10 : 0)
     return [{ candidate: { ...row, url }, score }]
-  }).sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id)).slice(0, 8).map(row => row.candidate)
+  }).sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id))
+  // Website hay có bản sao "Bài A (1)": chỉ giữ trang điểm cao nhất của mỗi tiêu đề.
+  const titles = new Set<string>()
+  return ranked.filter(({ candidate }) => {
+    const key = titleKey(candidate.title)
+    if (titles.has(key)) return false
+    titles.add(key)
+    return true
+  }).slice(0, maxLinkCandidates).map(row => row.candidate)
 }
 
-/** Lấy tối đa 120 trang có chung từ khóa (qua chỉ mục JSON), rồi xếp hạng. */
+/**
+ * Lấy tối đa 300 trang có chung từ với từ khóa chính (qua chỉ mục JSON), trang khớp nhiều từ trước, rồi xếp hạng.
+ * Chỉ lọc theo từ khóa chính vì ứng viên bắt buộc khớp từ khóa chính; từ của dàn ý chỉ dùng để chấm điểm.
+ * Lọc cả theo từ dàn ý thì gần như mọi trang đều khớp và giới hạn số dòng cắt mất trang phù hợp nhất.
+ */
 export async function selectLinkCandidates(db: Database, options: { siteId: string, domain: string, keyword: string, context?: string, excludeTitles?: string[], excludeIds?: string[] }): Promise<LinkCandidate[]> {
-  const terms = [...new Set([...searchTerms(options.keyword), ...searchTerms(options.context ?? '')])].slice(0, 24)
+  const terms = searchTerms(options.keyword).slice(0, 24)
   if (!terms.length) return []
+  const matched = sql.join(terms.map(term => sql`(${term} MEMBER OF (search_terms))`), sql` + `)
   let query = db.selectFrom('site_contents').select(['external_id', 'url', 'title', 'summary', 'categories'])
     .where('site_id', '=', options.siteId)
     .where(sql<boolean>`JSON_OVERLAPS(search_terms, CAST(${JSON.stringify(terms)} AS JSON))`)
   if (options.excludeIds?.length) query = query.where('external_id', 'not in', options.excludeIds.slice(0, 20))
-  const rows = await query.orderBy('updated_at', 'desc').orderBy('external_id').limit(120).execute()
+  const rows = await query.orderBy(sql`(${matched})`, 'desc').orderBy('updated_at', 'desc').orderBy('external_id').limit(prefilterRows).execute()
   return rankLinkCandidates(rows.map(row => ({
     id: row.external_id, url: row.url, title: row.title, summary: row.summary, categories: (row.categories as string[] | null) ?? [],
   })), options)

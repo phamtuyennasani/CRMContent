@@ -100,7 +100,7 @@ Widget không có viết lại và không có đặt lịch. Hai việc này ch�
 | 1. Nhận việc | Worker giành bài, giữ khóa tạm thời để không chạy trùng | 0 |
 | 2. `research` | Tìm DuckDuckGo hoặc Tavily, tối đa 10 nguồn. Lỗi thì bỏ qua | 0 |
 | 3. `outline` | Lập dàn ý | 1 |
-| 4. Liên kết nội bộ | Đồng bộ danh mục website, chọn tối đa 8 trang ứng viên | 0 |
+| 4. Liên kết nội bộ | Chọn tối đa 12 trang ứng viên từ danh mục đã đọc; AI chèn khoảng 1 liên kết mỗi 300 từ (2–6) | 0 |
 | 5. `draft` | Viết bài, làm sạch HTML, lưu bản nháp | 1 |
 | 6. `seo_check`, `seo_repair` | Chấm 7 tiêu chí, sửa tối đa 2 lượt | 0–2 |
 | 7. Hoàn tất | Lưu bài, trừ hạn mức, tạo lượt giao trong cùng một giao dịch | 0 |
