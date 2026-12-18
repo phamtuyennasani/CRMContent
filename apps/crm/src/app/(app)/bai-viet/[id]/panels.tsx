@@ -337,7 +337,7 @@ export function DeliveryLog({ data, selected, admin }: Props & { selected?: stri
 
 /* ---------- Kỹ thuật ---------- */
 
-const stageNames: Record<string, string> = { outline: 'Lập dàn ý', draft: 'Viết nội dung', seo_repair: 'Chỉnh sửa SEO', keyword: 'Phân tích từ khóa' }
+const stageNames: Record<string, string> = { outline: 'Lập dàn ý', draft: 'Viết nội dung', seo_repair: 'Chỉnh sửa SEO', image_plan: 'Soạn mô tả ảnh', keyword: 'Phân tích từ khóa' }
 const callStates: Record<string, [Status, string]> = {
   succeeded: ['success', 'Xong'], failed: ['error', 'Lỗi'], running: ['running', 'Đang chạy'], abandoned: ['neutral', 'Đã dừng'],
 }

@@ -101,8 +101,8 @@ describeDb('hạn mức', () => {
       // Bài 1.000 từ: Out tối đa 7.024 token. Dàn ý 20.480/2.048, bài 28.672/7.024, 2 lượt sửa 48.576/7.024.
       // (20480+28672+2×48576)×4000/1e6 + (2048+3×7024)×16000/1e6 = 584,608 + 369,92 = 954,528 ₫ → 10 Credit.
       expect(await creditHold(db, { creditValueVnd: 100, maxLength: null, words: 1000, textModel: 'gpt', at: now })).toEqual({ amount: '10', usdToVnd: '26000' })
-      // Thêm 3 ảnh × 1.000 ₫ = 3.954,528 ₫ → 40 Credit.
-      expect((await creditHold(db, { creditValueVnd: 100, maxLength: null, words: 1000, textModel: 'gpt', imageModel: 'img', at: now })).amount).toBe('40')
+      // Có ảnh: thêm lần soạn mô tả ảnh 27.504/2.048 (110,016 + 32,768 ₫) và 3 ảnh × 1.000 ₫ = 4.097,312 ₫ → 41 Credit.
+      expect((await creditHold(db, { creditValueVnd: 100, maxLength: null, words: 1000, textModel: 'gpt', imageModel: 'img', at: now })).amount).toBe('41')
       // Bảng mức giữ có ảnh mà widget nhận phải khớp khoản giữ khi tạo bài có ảnh, để expected_quota không lệch.
       const quote = (await creditQuote(db, { creditValueVnd: 100, maxLength: null, textModel: 'gpt', imageModel: 'img', at: now }))!
       for (const words of [600, 1000, 1200, 2500]) {

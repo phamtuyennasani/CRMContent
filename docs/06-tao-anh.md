@@ -38,18 +38,21 @@ CRM gửi `model`, `prompt`, `n: 1` và `size`. Khi nhà cung cấp từ chối 
 
 | Bước | Việc làm khi có tạo ảnh |
 |---|---|
-| Dàn ý | Trong cùng lần gọi AI, soạn mô tả và văn bản thay thế cho từng ảnh đã chọn. Đề xuất vị trí và chú thích cho ảnh trong bài |
-| Viết bài, sửa SEO | Cung cấp số thứ tự phần, mô tả và chú thích của các ảnh trong bài cho bước viết |
-| Tạo ảnh (`images`) | Sau khi viết và kiểm tra SEO, gọi API ảnh riêng cho từng vị trí và lưu tệp |
+| Dàn ý | Chỉ lập dàn ý, chưa chọn ảnh |
+| Viết bài, sửa SEO | Dặn AI không tự chèn ảnh và tả rõ thao tác, vật thể, tình huống cụ thể bằng lời |
+| Soạn mô tả ảnh (`images`) | Sau khi viết và sửa SEO xong, một lần gọi model viết bài đọc lại nội dung từng phần. AI chọn câu cần minh họa, soạn mô tả, văn bản thay thế và chú thích cho từng ảnh |
+| Tạo ảnh (`images`) | Gọi API ảnh riêng cho từng vị trí và lưu tệp |
 | Hoàn tất | Lưu bài. Khi xem trước, đọc qua API hoặc gửi webhook, CRM ghép các ảnh hiện có vào bài. Việc sửa ảnh không làm thay đổi HTML gốc |
 
 Vị trí 0 dành cho ảnh đại diện. Các vị trí 1–5 dành cho ảnh trong bài, kể cả khi không có ảnh đại diện. **CRM chọn vị trí chèn lại theo nội dung hiện tại** mỗi lần xem trước hoặc xuất bài.
 
 1. Chỉ xét đoạn văn `p` có nội dung ở cấp ngoài cùng. Bỏ qua đoạn trước H2 đầu tiên, mục hỏi đáp, kết luận, lời kêu gọi hành động và lời dẫn kết thúc bằng dấu hai chấm ngay trước bảng hoặc danh sách. Không đặt ảnh bên trong bảng, danh sách hay trích dẫn.
-2. Đối chiếu mô tả ảnh, tiêu đề và mục tiêu của phần trong dàn ý với H2, tiêu đề phụ và nội dung từng đoạn. Ưu tiên cụm từ khớp trực tiếp và đoạn mô tả rõ cảnh trong ảnh. Chèn ngay sau đoạn đã chọn.
-3. Khi thiếu căn cứ, ưu tiên phần cùng thứ tự trong dàn ý. Nếu bài không có H2 và thiếu dấu hiệu về nội dung, phân bố ảnh đều theo số đoạn hợp lệ.
+2. Ưu tiên đoạn chứa câu mà ảnh minh họa. Sau đó đối chiếu mô tả ảnh và tiêu đề phần lúc soạn ảnh với H2, tiêu đề phụ và nội dung từng đoạn. Chèn ngay sau đoạn đã chọn. Khi bài được sửa sau đó, ảnh đi theo đoạn còn giống câu cũ nhất.
+3. Khi thiếu căn cứ, ưu tiên phần cùng thứ tự H2. Nếu bài không có H2 và thiếu dấu hiệu về nội dung, phân bố ảnh đều theo số đoạn hợp lệ.
 4. Ưu tiên các phần riêng. Khi nhiều ảnh cùng phù hợp với một phần, dành phần đó cho ảnh khó chuyển sang vị trí khác hơn. Mỗi đoạn nhận tối đa một ảnh. Nếu thiếu đoạn phù hợp, một số ảnh có thể không được chèn. Ảnh đại diện nằm riêng trong trường `Image`.
-5. Tab **Biên tập** hiển thị số phần theo bài hiện tại. CRM giữ nguyên chỉ mục dàn ý và HTML gốc trong cơ sở dữ liệu.
+5. Tab **Biên tập** hiển thị số phần theo bài hiện tại. CRM giữ nguyên chỉ mục lúc soạn ảnh và HTML gốc trong cơ sở dữ liệu.
+
+Bài viết trước khi có bước soạn mô tả ảnh riêng vẫn dùng mô tả soạn từ dàn ý. Với các bài này, chỉ mục trỏ về phần trong dàn ý và CRM ghép ảnh theo tiêu đề, mục tiêu của phần đó.
 
 Mỗi ảnh chèn trong nội dung có một chú thích ngay dưới ảnh.
 
@@ -64,13 +67,15 @@ CRM giữ thẻ `figcaption` khi xuất bài và bỏ ảnh, chú thích do AI t
 
 ## 3. Prompt
 
-### 3.1 Chọn cảnh từ nội dung bài
+### 3.1 Chọn cảnh từ bài đã viết
 
-Khi bật tạo ảnh, CRM thêm `outlineImagePrompt` trong [prompts.ts](../packages/core/src/writing/prompts.ts) vào yêu cầu lập dàn ý. AI chọn đúng số cảnh theo yêu cầu, mỗi cảnh có thể chụp trong đời thực, bám chủ đề, ý định tìm kiếm và độc giả của bài.
+Mô tả ảnh được soạn **sau khi bài đã viết và sửa SEO xong**, bằng một lần gọi model viết bài (`imagePlanTask` trong [prompts.ts](../packages/core/src/writing/prompts.ts)). CRM gửi tiêu đề, tóm tắt, mở bài và nội dung từng phần H2, mỗi phần tối đa 3.000 ký tự, bỏ mục hỏi đáp và kết luận. AI đọc nội dung thật nên cảnh bám đúng điều bài viết, không phải dàn ý dự kiến.
 
-- Ảnh đại diện giúp người đọc nhận ra chủ đề ngay cả khi thu nhỏ.
-- Ảnh trong bài minh họa chi tiết, thao tác hoặc tình huống ở đúng phần đã chọn. AI đối chiếu tiêu đề và mục đích của từng phần, ưu tiên các phần cách xa nhau và thay đổi góc máy để tránh lặp cảnh.
-- Mỗi prompt là một đoạn tiếng Anh 40–90 từ, đủ nghĩa khi gửi riêng cho API ảnh, lần lượt nêu việc đang diễn ra, địa điểm, vị trí người chụp và nguồn sáng. Yêu cầu kèm một ví dụ mẫu để AI học cách tả.
+- Với mỗi ảnh trong bài, AI chọn một phần, tìm một câu tả thao tác, vật thể, đặc điểm hoặc tình huống nhìn thấy được và chép nguyên văn vào `quote`. Sau đó mới viết prompt tả đúng điều câu đó nói. CRM dùng câu này để đặt ảnh ngay sau đoạn chứa nó.
+- Prompt phải gọi đúng tên vật thể, dụng cụ, món ăn, thiết bị hoặc địa điểm bài nêu, kèm chi tiết nhận dạng bài đã tả. Không thêm vật thể, thao tác hoặc dữ kiện bài không có.
+- Ảnh đại diện dựa vào tiêu đề, từ khóa chính và mở bài, giúp người đọc nhận ra chủ đề ngay cả khi thu nhỏ và khác cảnh của các ảnh trong bài.
+- Ảnh trong bài ưu tiên các phần cách xa nhau và thay đổi góc máy để tránh lặp cảnh.
+- Mỗi prompt là một đoạn tiếng Anh 40–90 từ, đủ nghĩa khi gửi riêng cho API ảnh. Câu đầu nêu chủ thể và việc đang diễn ra, sau đó tới địa điểm, vị trí người chụp và nguồn sáng. Yêu cầu kèm một ví dụ mẫu để AI học cách tả.
 - Ảnh phải giống ảnh người có mặt ở đó tiện tay chụp bằng điện thoại. Chọn lúc việc đang làm dở, vừa xong hoặc vừa gặp vướng mắc để người đọc thấy tình huống của mình.
 - Đặt cảnh ở đúng nơi nội dung nói tới và ghi rõ quốc gia hoặc thành phố. Bài du lịch, du học hay ẩm thực nước ngoài dùng cảnh tại nước đó, ảnh trong bài theo địa điểm của từng phần. Khi nội dung không gắn với nơi nào, dùng thị trường từ phân tích từ khóa, không có thì theo ngôn ngữ của bài (tiếng Việt là Việt Nam). Thiếu địa điểm, model thường vẽ người và nhà cửa không hợp với bài.
 - Chỉ thêm người khi cần để giải thích thao tác. Ưu tiên bàn tay, lưng hoặc một phần người. Cả bài nhiều nhất một ảnh thấy rõ mặt.
@@ -80,26 +85,28 @@ Khi bật tạo ảnh, CRM thêm `outlineImagePrompt` trong [prompts.ts](../pack
 - Bố cục ngang 16:9 với thao tác chính ở dải giữa theo chiều dọc. Chừa khoảng phía trên và dưới để hạn chế mất chi tiết nếu nhà cung cấp trả về ảnh vuông. Theo chiều ngang, chủ thể có thể lệch sang một bên.
 - Tránh logo, hình mờ, hoạt hình và đồ họa 3D. Không dựng cảnh có thể bị hiểu là bằng chứng về khách hàng, cơ sở hay kết quả điều trị thực tế.
 - Viết `alt` dưới 125 ký tự bằng ngôn ngữ của bài, mô tả đúng cảnh, tránh nhồi từ khóa.
-- Với mỗi ảnh trong bài, `subject` là cụm 3–7 từ mô tả cảnh để CRM đặt tên tệp. AI trả trường này ngay trong lần lập dàn ý.
-- Mỗi ảnh trong bài có thêm `caption`. AI viết một câu ngắn bằng ngôn ngữ của bài, tối đa 160 ký tự, giải thích chi tiết đáng chú ý trong ảnh và liên hệ với phần đang đọc. Tránh lặp lại tiêu đề hay văn bản thay thế.
+- Với mỗi ảnh trong bài, `subject` là cụm 3–7 từ mô tả cảnh để CRM đặt tên tệp.
+- Mỗi ảnh trong bài có thêm `caption`. AI viết một câu ngắn bằng ngôn ngữ của bài, tối đa 160 ký tự, giải thích chi tiết đáng chú ý trong ảnh và liên hệ với phần đang đọc. Tránh lặp lại câu trích, tiêu đề hay văn bản thay thế.
 
-Ví dụ trường `images` trong dàn ý khi chọn ảnh đại diện và 2 ảnh trong bài.
+Ví dụ kết quả khi chọn ảnh đại diện và 2 ảnh trong bài. `sectionIndex` là thứ tự H2 trong bài đã viết.
 
 ```json
 {
   "images": {
     "cover": { "prompt": "...", "alt": "..." },
     "inline": [
-      { "sectionIndex": 2, "prompt": "...", "subject": "Thay dây đàn guitar", "alt": "...", "caption": "..." },
-      { "sectionIndex": 4, "prompt": "...", "subject": "Đàn guitar trong hộp có đệm", "alt": "...", "caption": "..." }
+      { "sectionIndex": 2, "quote": "Luồn đầu dây qua chốt rồi kéo căng trước khi lên dây.", "prompt": "...", "subject": "Thay dây đàn guitar", "alt": "...", "caption": "..." },
+      { "sectionIndex": 4, "quote": "Đặt túi hút ẩm trong hộp đàn khi trời nồm.", "prompt": "...", "subject": "Đàn guitar trong hộp có đệm", "alt": "...", "caption": "..." }
     ]
   }
 }
 ```
 
-### 3.2 Giữ ảnh khớp với phần được minh họa
+Lần gọi này được ghi trong nhật ký AI của bài với tên **Soạn mô tả ảnh** và tính phí theo token của model viết bài. Với gói Credit, khoản tạm giữ của bài có ảnh đã gồm lần gọi này.
 
-Khi viết bài, `articleImagePrompt` dùng dữ liệu `ảnh_trong_bài` gồm `sectionIndex`, `alt` và `caption` của từng ảnh trong bài. AI giải thích tự nhiên thao tác, chi tiết hoặc tình huống liên quan trong một đoạn văn. Nội dung phải có nghĩa ngay cả khi ảnh không tải được. Tránh chép nguyên chú thích vào đoạn văn.
+### 3.2 Bước viết bài
+
+Bước viết không còn nhận gợi ý ảnh. Khi bài có ảnh trong nội dung, `articleImagePrompt` dặn AI không tự viết thẻ `img`, `figure`, `figcaption` hay lời dẫn như "xem hình bên dưới", và tả rõ thao tác, vật thể hoặc tình huống cụ thể bằng lời. Nội dung vì thế có nghĩa ngay cả khi ảnh không tải được.
 
 CRM lưu chú thích dạng văn bản trong `article_images.caption`. Khi bài thay đổi thứ tự các phần, chú thích luôn đi cùng ảnh. Bài cũ chưa có chú thích hoặc ảnh có chú thích rỗng dùng `alt` khi hiển thị và xuất bài. Ảnh đại diện nằm riêng trong `Image`.
 
@@ -109,13 +116,16 @@ CRM lưu chú thích dạng văn bản trong `article_images.caption`. Khi bài 
 
 Khi sửa phần này, không yêu cầu thêm chi tiết bề mặt, dấu vết sử dụng hoặc bố cục cân giữa. Model thường làm quá tay khiến ảnh dễ lộ là ảnh AI.
 
-Thay đổi prompt chỉ áp dụng cho bài lập dàn ý sau khi cập nhật. Ảnh và prompt đã lưu giữ nguyên. Muốn có ảnh theo prompt mới cho bài cũ, viết lại bài và chọn "Tạo ảnh mới".
+Thay đổi prompt chỉ áp dụng cho bài soạn mô tả ảnh sau khi cập nhật. Ảnh và prompt đã lưu giữ nguyên. Muốn có ảnh theo prompt mới cho bài cũ, viết lại bài và chọn "Tạo ảnh mới".
 
 ### 3.4 Khi AI trả thiếu hoặc sai
 
+- Câu trong `quote` phải có thật trong bài. Nếu câu nằm ở phần khác với `sectionIndex`, CRM lấy phần chứa câu đó. Câu không tìm thấy hoặc ngắn hơn 4 từ thì bỏ, ảnh vẫn giữ mô tả và phần đã chọn.
 - Nếu `sectionIndex` sai hoặc trùng và có phần khác để chọn, CRM chọn lại phần, thay mô tả, `alt` và chú thích theo phần mới.
-- Với prompt thiếu, ngắn hơn 8 từ hoặc trùng prompt trước, CRM dùng chủ đề và ý định tìm kiếm cho ảnh đại diện. Với ảnh trong bài, CRM dựa vào tiêu đề và mục tiêu của phần, luân phiên góc cận cảnh và góc ngang tầm mắt.
-- Dàn ý không có ảnh dùng tối đa 2.048 token đầu ra. Khi tạo `N` ảnh, kể cả ảnh đại diện, trần tăng thêm `ceil(N × 1024 / 3)` token. Ví dụ 3 ảnh dùng trần 3.072 token, 6 ảnh dùng trần 4.096 token.
+- Với prompt thiếu, ngắn hơn 8 từ hoặc trùng prompt trước, CRM dùng tiêu đề và tóm tắt bài cho ảnh đại diện. Với ảnh trong bài, CRM dựa vào tiêu đề và 200 ký tự đầu của phần, luân phiên góc cận cảnh và góc ngang tầm mắt.
+- Lần soạn mô tả ảnh dùng tối đa `512 + 512 × N` token đầu ra cho `N` ảnh, kể cả ảnh đại diện. Ví dụ 3 ảnh dùng trần 2.048 token, 6 ảnh dùng trần 3.584 token. Model có **Giới hạn token dàn ý** riêng được cộng thêm phần chênh so với mặc định 2.048.
+- Khi AI dùng hết trần mà chưa trả kết quả, CRM gọi lại một lần với trần của bước viết bài. Nếu vẫn hỏng, trả sai định dạng hoặc lỗi mạng, CRM dùng mô tả dự phòng ở trên cho mọi ảnh. Bài đã viết xong vẫn được giữ.
+- Dàn ý dùng tối đa 2.048 token đầu ra, có hay không có ảnh.
 
 ## 4. Lỗi và thử lại
 

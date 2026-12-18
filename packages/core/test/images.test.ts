@@ -29,6 +29,9 @@ const admin: Actor = { mode: 'company', role: 'admin', customerId: null }
 const outline = {
   title: 'Cách chọn đàn guitar cho người mới', searchIntent: 'Chọn đàn', audience: 'Người mới', angle: 'Thực tế', questions: [],
   sections: ['Chọn kích thước đàn', 'Chọn dây đàn', 'Thử đàn tại cửa hàng', 'Bảo quản đàn'].map(heading => ({ heading, purpose: 'p', estimatedWords: 250 })),
+}
+/** Mô tả ảnh soạn sau khi bài viết xong. */
+const plan = {
   images: {
     cover: { prompt: 'A wooden acoustic guitar resting on a stand in a bright, calm music room with soft daylight', alt: 'Cây đàn guitar gỗ trên giá' },
     inline: [
@@ -66,7 +69,8 @@ describeDb('sửa từng ảnh của bài', () => {
     fake.image = null
     fake.chat = (body: ChatBody) => {
       const system = body.messages[0]?.content ?? ''
-      const content = system.startsWith('Bạn là biên tập viên lập dàn ý') ? outline : system.startsWith('Bạn là biên tập viên SEO') ? {} : article
+      const content = system.startsWith('Bạn là biên tập viên lập dàn ý') ? outline : system.startsWith('Bạn là biên tập viên SEO') ? {}
+        : system.startsWith('Bạn là biên tập viên ảnh') ? plan : article
       return { content: JSON.stringify(content), usage: { prompt_tokens: 1000, completion_tokens: 2000 } }
     }
     const ai: AiContext = { db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }

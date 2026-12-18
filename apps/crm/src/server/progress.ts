@@ -83,7 +83,8 @@ export async function readProgress({ db, actor }: Context, id: string): Promise<
   const outlineAt = first('outline')
   const draftEnd = last('draft')
   const repairAt = first('seo_repair')
-  const imagesAt = first('image')
+  // Bước ảnh bắt đầu từ lần soạn mô tả ảnh; bài cũ soạn mô tả ngay trong dàn ý nên chỉ có lần tạo ảnh.
+  const imagesAt = first('image_plan') ?? first('image')
   const durations: Progress['durations'] = {
     research: job.use_research ? secondsBetween(job.started_at, outlineAt) : undefined,
     outline: secondsBetween(outlineAt, last('outline')),
@@ -94,7 +95,7 @@ export async function readProgress({ db, actor }: Context, id: string): Promise<
   }
 
   // Bài lỗi không còn writing_stage: lấy bước của lần gọi AI cuối, hoặc bước đầu tiên nếu chưa gọi.
-  const callStep: Record<string, ProgressStep> = { outline: 'outline', draft: 'draft', seo_repair: 'seo_repair', image: 'images' }
+  const callStep: Record<string, ProgressStep> = { outline: 'outline', draft: 'draft', seo_repair: 'seo_repair', image_plan: 'images', image: 'images' }
   const lastCall = calls.at(-1)
   const stopped: ProgressStep | undefined = (job.writing_stage as ProgressStep | null) ?? (lastCall && callStep[lastCall.stage])
   const failedStep = job.status === 'failed' ? stopped ?? steps[0]! : null

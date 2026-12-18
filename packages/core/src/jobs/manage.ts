@@ -3,7 +3,7 @@ import { notFound, UserError } from '../errors.ts'
 import { imageFileName, storedImageName } from '../media/image-name.ts'
 import { mediaUrl } from '../media/media.ts'
 import { composeInlineImages } from '../writing/compose.ts'
-import type { Outline } from '../writing/prompts.ts'
+import type { ImagePlan, Outline } from '../writing/prompts.ts'
 import type { ImageOptions } from '../customers/quota.ts'
 import type { LanguageConfig, TranslationSource } from '../writing/languages.ts'
 import { createJob, ownProviderCode, quoteJob, type Actor, type CreatedJob, type CreateJobInput, type CreateOptions } from './create.ts'
@@ -136,14 +136,23 @@ export async function composeArticle(db: Database, jobId: string, publicUrl: str
   if (!row) return null
   const list = await images(db, jobId, publicUrl, row.slug)
   const progress = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirst()
-  const sections = (progress?.outline as { outline?: Outline } | null)?.outline?.sections ?? []
+  const stored = progress?.outline as { outline?: Outline, images?: ImagePlan[] } | null
+  const sections = stored?.outline?.sections ?? []
+  const plans = new Map((stored?.images ?? []).map(plan => [plan.slot, plan]))
   const ready = list.filter(image => imageInArticle(image) && image.url)
   const inline = ready.filter(image => image.slot > 0)
-  const composed = composeInlineImages(row.content, inline.map(image => ({
-    sectionIndex: image.sectionIndex ?? 1, purpose: sections[(image.sectionIndex ?? 1) - 1]?.purpose,
-    url: image.url!, alt: image.alt, caption: image.caption, width: image.width ?? 0, height: image.height ?? 0,
-  })), sections.map(section => section.heading))
-  // Chỉ hiển thị vị trí thực tế trên bản xuất. Chỉ mục trong DB vẫn trỏ về dàn ý gốc.
+  const composed = composeInlineImages(row.content, inline.map(image => {
+    const sectionIndex = image.sectionIndex ?? 1
+    const plan = plans.get(image.slot)
+    const purpose = sections[sectionIndex - 1]?.purpose
+    return {
+      sectionIndex, url: image.url!, alt: image.alt, caption: image.caption, width: image.width ?? 0, height: image.height ?? 0,
+      // Mô tả soạn từ bài đã viết: chỉ mục là thứ tự H2 của bài, kèm tiêu đề phần và câu được minh họa.
+      // Bài cũ soạn mô tả từ dàn ý: chỉ mục trỏ về dàn ý.
+      ...(plan?.heading !== undefined ? { heading: plan.heading, ...(plan.anchor && { anchor: plan.anchor }) } : purpose ? { purpose } : {}),
+    }
+  }), sections.map(section => section.heading))
+  // Chỉ hiển thị vị trí thực tế trên bản xuất. Chỉ mục trong DB vẫn là vị trí lúc soạn mô tả ảnh.
   inline.forEach((image, index) => { image.sectionIndex = composed.sections[index] ?? null })
   const cover = ready.find(image => image.slot === 0)
   return {

@@ -78,7 +78,7 @@ export async function readWritingLive(ctx: Context, id: string): Promise<Writing
 
   // Bước đang chạy khi dừng: lần gọi AI dở thì là bước đó; gọi xong thì là bước kế tiếp.
   const order = progress.steps
-  const callStep: Record<string, ProgressStep> = { outline: 'outline', draft: 'draft', seo_repair: 'seo_repair', image: 'images' }
+  const callStep: Record<string, ProgressStep> = { outline: 'outline', draft: 'draft', seo_repair: 'seo_repair', image_plan: 'images', image: 'images' }
   const last = calls.at(-1)
   let stoppedStep: ProgressStep | null = null
   if (progress.status === 'canceled' && job.started_at) {
@@ -165,7 +165,7 @@ function buildLog(progress: Progress, job: { mode: string, started_at: Date | nu
     research: first('outline')?.requested_at.getTime(),
     outline: lastDone('outline'),
     draft: lastDone('draft'),
-    seo_check: (first('seo_repair') ?? first('image'))?.requested_at.getTime() ?? (progress.status === 'ready' ? end ?? undefined : undefined),
+    seo_check: (first('seo_repair') ?? first('image_plan') ?? first('image'))?.requested_at.getTime() ?? (progress.status === 'ready' ? end ?? undefined : undefined),
     seo_repair: first('seo_repair') ? lastDone('seo_repair') : undefined,
     images: progress.status === 'ready' ? end ?? undefined : undefined,
   }

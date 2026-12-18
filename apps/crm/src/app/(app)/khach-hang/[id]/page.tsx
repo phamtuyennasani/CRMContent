@@ -15,7 +15,7 @@ export const generateMetadata = featureMetadata('customers')
 
 async function Costs({ id, path, page }: { id: string, path: string, page: number }) {
   const calls = await customerCosts(id, page)
-  const labels = { draft: 'Viết bài', image: 'Tạo ảnh', keyword: 'Từ khóa', outline: 'Dàn ý', seo_repair: 'Sửa SEO' }
+  const labels = { draft: 'Viết bài', image: 'Tạo ảnh', image_plan: 'Mô tả ảnh', keyword: 'Từ khóa', outline: 'Dàn ý', seo_repair: 'Sửa SEO' }
   return <>
     {calls.length ? <Table role="table" aria-label="Chi phí AI" className={common.table}>
       <thead role="rowgroup"><tr role="row">

@@ -20,7 +20,7 @@ import { addPrice } from '../src/ai/pricing.ts'
 import { addModels, connectProvider, setDefaultModel, updateModel, type AiContext } from '../src/ai/providers.ts'
 import { createCustomer } from '../src/customers/customers.ts'
 import type { Plan } from '../src/customers/plan.ts'
-import { creditsForVnd, imageBalance, outlineImageTokenLimit, outlineRetryTokenLimit, outlineTokenLimit } from '../src/customers/quota.ts'
+import { creditsForVnd, imageBalance, imagePlanTokenLimit, outlineRetryTokenLimit, outlineTokenLimit } from '../src/customers/quota.ts'
 import { customerResearchKeys, researchAccess, researchChoices, saveCustomerResearchKeys } from '../src/customers/research.ts'
 import { cancelJob, createJob, customerLeadMs, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
 import { composeArticle, deleteJob, getJob, listJobs, rewriteJob } from '../src/jobs/manage.ts'
@@ -36,10 +36,11 @@ const encryptionKey = Buffer.alloc(32, 7)
 const publicUrl = 'https://crm.test'
 const terms = { maxLength: null, startsAt: null, endsAt: null }
 
-type Stage = 'outline' | 'article' | 'repair'
+type Stage = 'outline' | 'article' | 'repair' | 'images'
 const stageOf = (body: ChatBody): Stage => {
   const system = body.messages[0]?.content ?? ''
   if (system.startsWith('Bạn là biên tập viên lập dàn ý')) return 'outline'
+  if (system.startsWith('Bạn là biên tập viên ảnh')) return 'images'
   if (system.startsWith('Bạn là biên tập viên SEO')) return 'repair'
   return 'article'
 }
@@ -47,18 +48,25 @@ const stageOf = (body: ChatBody): Stage => {
 const outlineReply = {
   title: 'Cách chọn đàn guitar cho người mới', searchIntent: 'Chọn đàn', audience: 'Người mới', angle: 'Thực tế', questions: [],
   sections: ['Chọn kích thước đàn', 'Chọn dây đàn', 'Thử đàn tại cửa hàng', 'Bảo quản đàn'].map(heading => ({ heading, purpose: 'p', estimatedWords: 250 })),
+}
+
+const paragraph = (topic: string) => `<p>${`Khi chọn đàn guitar cho người mới, ${topic} là điều cần xem kỹ. `.repeat(6)}</p>`
+
+/** Mô tả ảnh soạn sau khi bài viết xong: mỗi ảnh trong bài trích một câu có thật trong phần được minh họa. */
+const imageReply = {
   images: {
     cover: { prompt: 'A wooden acoustic guitar resting on a stand in a bright, calm music room with soft daylight', alt: 'Cây đàn guitar gỗ trên giá' },
     inline: [
-      { sectionIndex: 2, prompt: 'Close-up of hands changing steel strings on an acoustic guitar on a wooden table, soft daylight',
+      { sectionIndex: 2, quote: 'Khi chọn đàn guitar cho người mới, Chọn dây đàn là điều cần xem kỹ.',
+        prompt: 'Close-up of hands changing steel strings on an acoustic guitar on a wooden table, soft daylight',
         subject: 'Thay dây đàn guitar tại nhà', alt: 'Thay dây đàn', caption: 'Kiểm tra chốt giữ dây trước khi lên dây đàn.' },
-      { sectionIndex: 4, prompt: 'An acoustic guitar inside an open padded case next to a small humidity pack, soft daylight',
+      { sectionIndex: 4, quote: 'Khi chọn đàn guitar cho người mới, Bảo quản đàn là điều cần xem kỹ.',
+        prompt: 'An acoustic guitar inside an open padded case next to a small humidity pack, soft daylight',
         alt: 'Đàn trong hộp', caption: 'Hộp có đệm giúp bảo vệ đàn khi di chuyển.' },
     ],
   },
 }
 
-const paragraph = (topic: string) => `<p>${`Khi chọn đàn guitar cho người mới, ${topic} là điều cần xem kỹ. `.repeat(6)}</p>`
 const articleReply = (title = 'Cách chọn đàn guitar cho người mới bắt đầu học') => ({
   Title: title, SeoTitle: title,
   Content: [paragraph('mở bài'), ...outlineReply.sections.flatMap(section => [`<h2>${section.heading}</h2>`, paragraph(section.heading), paragraph('ví dụ')]),
@@ -99,7 +107,7 @@ describeDb('viết bài', () => {
         failStage.times -= 1
         return { status: failStage.status, error: 'Lỗi giả lập' }
       }
-      const content = stage === 'outline' ? outlineReply : stage === 'article' ? articleReply() : {}
+      const content = stage === 'outline' ? outlineReply : stage === 'article' ? articleReply() : stage === 'images' ? imageReply : {}
       return { content: JSON.stringify(content), usage: { prompt_tokens: 1000, completion_tokens: 2000 } }
     }
     const ai: AiContext = { db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }
@@ -137,19 +145,33 @@ describeDb('viết bài', () => {
     expect(await reservations(jobId)).toMatchObject([{ status: 'used' }])
     expect(calls[0]).toBe('outline')
     expect(calls[1]).toBe('article')
-    // Prompt dàn ý có phần ảnh, prompt bài dặn không tự chèn ảnh.
+    // Dàn ý không còn soạn ảnh, prompt bài dặn không tự chèn ảnh. Mô tả ảnh soạn sau cùng, từ nội dung bài đã viết.
     const chats = fake.requests.filter(request => request.path === '/chat/completions').map(request => request.body as ChatBody)
-    expect(chats[0]!.messages[0]!.content).toContain('Trả thêm trường images')
-    expect(chats[0]!.max_tokens).toBe(3072)
+    expect(chats[0]!.messages[0]!.content).not.toContain('Trả trường images')
+    expect(chats[0]!.max_tokens).toBe(outlineTokenLimit)
     expect(chats[1]!.messages[0]!.content).toContain('Không viết thẻ img hoặc figure')
-    expect(JSON.parse(chats[1]!.messages[1]!.content).ảnh_trong_bài).toEqual([
-      { sectionIndex: 2, alt: 'Thay dây đàn', caption: 'Kiểm tra chốt giữ dây trước khi lên dây đàn.' },
-      { sectionIndex: 4, alt: 'Đàn trong hộp', caption: 'Hộp có đệm giúp bảo vệ đàn khi di chuyển.' },
+    expect(JSON.parse(chats[1]!.messages[1]!.content)).not.toHaveProperty('ảnh_trong_bài')
+    expect(calls.at(-1)).toBe('images')
+    expect(calls.filter(stage => stage === 'images')).toHaveLength(1)
+    const planning = chats.at(-1)!
+    expect(planning.max_tokens).toBe(imagePlanTokenLimit(3))
+    expect(planning.messages[0]!.content).toContain('Trả trường images gồm đúng 3 ảnh')
+    const read = JSON.parse(planning.messages[1]!.content)
+    expect(read.tiêu_đề).toBe('Cách chọn đàn guitar cho người mới bắt đầu học')
+    expect(read.các_phần.map((part: { sectionIndex: number, heading: string }) => [part.sectionIndex, part.heading]))
+      .toEqual(outlineReply.sections.map((section, index) => [index + 1, section.heading]))
+    expect(read.các_phần[1].nội_dung).toContain('Chọn dây đàn là điều cần xem kỹ.')
+    const stored = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirstOrThrow()
+    expect((stored.outline as { images: unknown[] }).images).toMatchObject([
+      { slot: 0, sectionIndex: null },
+      { slot: 1, sectionIndex: 2, heading: 'Chọn dây đàn', anchor: imageReply.images.inline[0]!.quote },
+      { slot: 2, sectionIndex: 4, heading: 'Bảo quản đàn', anchor: imageReply.images.inline[1]!.quote },
     ])
     expect(chats[0]!.response_format).toEqual({ type: 'json_object' })
 
     const aiCalls = await db.selectFrom('ai_calls').selectAll().where('job_id', '=', jobId).orderBy('requested_at').execute()
     expect(aiCalls.filter(call => call.stage === 'image')).toHaveLength(3)
+    expect(aiCalls.filter(call => call.stage === 'image_plan')).toMatchObject([{ output_limit: imagePlanTokenLimit(3), input_tokens: 1000, output_tokens: 2000 }])
     expect(aiCalls.every(call => call.status === 'succeeded' && call.key_mode === 'service')).toBe(true)
     // Chưa có bảng giá: ghi nhận là chưa tính được chi phí, không phải 0.
     expect(aiCalls[0]).toMatchObject({ input_tokens: 1000, output_tokens: 2000, cost_usd: null, cost_source: 'pending' })
@@ -157,8 +179,8 @@ describeDb('viết bài', () => {
     const composed = (await composeArticle(db, jobId, publicUrl))!
     expect(composed.article.Content.match(/<figure>/g)).toHaveLength(2)
     expect(composed.article.Content.match(/<figcaption>/g)).toHaveLength(2)
-    expect(composed.images.map(image => image.caption)).toEqual([null, ...outlineReply.images.inline.map(i => i.caption)])
-    for (const image of outlineReply.images.inline) {
+    expect(composed.images.map(image => image.caption)).toEqual([null, ...imageReply.images.inline.map(i => i.caption)])
+    for (const image of imageReply.images.inline) {
       expect(composed.article.Content).toContain(`<figcaption>${image.caption}</figcaption></figure>`)
     }
     const savedBody = await db.selectFrom('articles').select('content').where('job_id', '=', jobId).executeTakeFirstOrThrow()
@@ -398,21 +420,87 @@ describeDb('viết bài', () => {
     expect(outlines).toMatchObject([{ status: 'succeeded', output_limit: limits[0] }, { status: 'succeeded', output_limit: limits[1] }])
   })
 
-  it('giới hạn token dàn ý đặt riêng cho model được dùng khi lập dàn ý, kể cả phần cộng thêm cho ảnh', async () => {
+  it('giới hạn token dàn ý đặt riêng cho model được dùng khi lập dàn ý và nới thêm cho bước soạn mô tả ảnh', async () => {
     const limits: number[] = []
+    const plans: number[] = []
     const chat = fake.chat!
     fake.chat = body => {
       if (stageOf(body) === 'outline') limits.push(body.max_tokens!)
+      if (stageOf(body) === 'images') plans.push(body.max_tokens!)
       return chat(body)
     }
     await job()
+    expect(await runNext()).toBe('ready')
+    await job({ keyword: 'đàn bầu', generateImages: true })
     expect(await runNext()).toBe('ready')
     await updateModel(db, textModel, { outlineTokens: 8192 })
     await job({ keyword: 'đàn piano' })
     expect(await runNext()).toBe('ready')
     await job({ keyword: 'đàn tranh', generateImages: true })
     expect(await runNext()).toBe('ready')
-    expect(limits).toEqual([outlineTokenLimit, 8192, 8192 + outlineImageTokenLimit() - outlineTokenLimit])
+    // Dàn ý không còn phần cộng thêm cho ảnh; phần nới của model chuyển sang bước soạn mô tả ảnh.
+    expect(limits).toEqual([outlineTokenLimit, outlineTokenLimit, 8192, 8192])
+    expect(plans).toEqual([imagePlanTokenLimit(), imagePlanTokenLimit() + 8192 - outlineTokenLimit])
+  })
+
+  it('soạn mô tả ảnh bị cắt thì gọi lại một lần; vẫn hỏng hoặc lỗi thì dùng mô tả theo nội dung từng phần, bài vẫn xong', async () => {
+    const limits: number[] = []
+    let mode: 'truncated' | 'garbage' | 'down' = 'truncated'
+    const chat = fake.chat!
+    fake.chat = body => {
+      if (stageOf(body) !== 'images') return chat(body)
+      limits.push(body.max_tokens!)
+      if (mode === 'down') return { status: 503, error: 'Quá tải' }
+      if (mode === 'garbage') return { content: 'xin lỗi' }
+      // Lần đầu model dùng hết token, chưa trả chữ nào.
+      return limits.length === 1 ? { content: '', finishReason: 'length' } : { content: JSON.stringify(imageReply) }
+    }
+    const prompts = async (jobId: string) => (await db.selectFrom('article_images').select(['prompt', 'status', 'section_index'])
+      .where('job_id', '=', jobId).orderBy('slot').execute())
+    const first = await job({ generateImages: true })
+    expect(await runNext()).toBe('ready')
+    expect(limits).toEqual([imagePlanTokenLimit(), outlineRetryTokenLimit(imagePlanTokenLimit(), 1000)])
+    expect((await prompts(first.jobId))[1]!.prompt).toContain('changing steel strings')
+
+    for (mode of ['garbage', 'down'] as const) {
+      limits.length = 0
+      const { jobId } = await job({ keyword: 'đàn ' + mode, generateImages: true })
+      expect(await runNext()).toBe('ready')
+      // Trả sai định dạng hoặc lỗi mạng: không gọi lại, không làm hỏng bài.
+      expect(limits).toHaveLength(1)
+      const images = await prompts(jobId)
+      expect(images.map(image => [image.status, image.section_index])).toEqual([['ready', null], ['ready', 2], ['ready', 3]])
+      expect(images[1]!.prompt).toContain('Chọn dây đàn')
+      expect(images[1]!.prompt).toContain('Khi chọn đàn guitar cho người mới, Chọn dây đàn là điều cần xem kỹ.')
+      expect((await row(jobId)).status).toBe('ready')
+    }
+    const failed = await db.selectFrom('ai_calls').select('status').where('stage', '=', 'image_plan').where('status', '=', 'failed').execute()
+    expect(failed).toHaveLength(1)
+  })
+
+  it('bài viết dở từ bản cũ đã có mô tả ảnh trong dàn ý: dùng lại, không soạn lần nữa', async () => {
+    const { jobId } = await job({ generateImages: true, images: { cover: true, inline: 1 } })
+    const outline = { ...outlineReply, sections: outlineReply.sections.map(section => ({ ...section, subheadings: [] })) }
+    const old = [
+      { slot: 0, sectionIndex: null, prompt: 'A wooden acoustic guitar on a stand in a music room, old outline prompt', alt: 'Đàn guitar', caption: null },
+      { slot: 1, sectionIndex: 2, prompt: 'Hands changing strings on an acoustic guitar, old outline prompt', alt: 'Thay dây đàn', caption: 'Thay dây.' },
+    ]
+    await db.insertInto('job_progress').values({ job_id: jobId, outline: JSON.stringify({ outline, images: old }) }).execute()
+    for (const plan of old) {
+      await db.insertInto('article_images').values({ id: randomUUID(), job_id: jobId, slot: plan.slot, section_index: plan.sectionIndex,
+        prompt: plan.prompt, alt: plan.alt, caption: plan.caption, status: 'pending' }).execute()
+    }
+    expect(await runNext()).toBe('ready')
+    expect(calls).toContain('article')
+    expect(calls).not.toContain('outline')
+    expect(calls).not.toContain('images')
+    const saved = await db.selectFrom('article_images').select(['prompt', 'status']).where('job_id', '=', jobId).orderBy('slot').execute()
+    expect(saved).toEqual(old.map(plan => ({ prompt: plan.prompt, status: 'ready' })))
+    // Chỉ mục của bài cũ vẫn trỏ về dàn ý: ảnh nằm trong phần "Chọn dây đàn".
+    const composed = (await composeArticle(db, jobId, publicUrl))!
+    const figure = composed.article.Content.indexOf('<figure>')
+    expect(figure).toBeGreaterThan(composed.article.Content.indexOf('<h2>Chọn dây đàn</h2>'))
+    expect(figure).toBeLessThan(composed.article.Content.indexOf('<h2>Thử đàn'))
   })
 
   it('dàn ý gọi lại vẫn bị cắt hoặc lỗi mạng: dùng dàn ý dự phòng, bài vẫn viết xong', async () => {
@@ -558,7 +646,7 @@ describeDb('viết bài', () => {
     expect(detail.missingImages).toBe(1)
     expect(detail.article?.Content.match(/<figure>/g)).toHaveLength(1)
     expect(detail.article?.Content.match(/<figcaption>/g)).toHaveLength(1)
-    expect(detail.article?.Content).not.toContain(outlineReply.images.inline[0]!.caption)
+    expect(detail.article?.Content).not.toContain(imageReply.images.inline[0]!.caption)
   })
 
   it('bài bị treo: hết lease thì bỏ dở lần gọi AI và đưa về hàng đợi; worker cũ không ghi đè được', async () => {

@@ -67,7 +67,7 @@ export interface AiCalls {
   provider_response_id: string | null;
   requested_at: Date;
   site_id: string | null;
-  stage: "draft" | "image" | "keyword" | "outline" | "seo_repair";
+  stage: "draft" | "image" | "image_plan" | "keyword" | "outline" | "seo_repair";
   status: Generated<"abandoned" | "failed" | "running" | "succeeded">;
   token_usage: Json | null;
 }

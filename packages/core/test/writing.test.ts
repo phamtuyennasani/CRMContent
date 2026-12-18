@@ -1,10 +1,19 @@
 import { expect, test } from 'vitest'
 import { sanitizeArticleContent } from '../src/writing/article-html.ts'
 import { cleanArticle, linkResolver, linksOf, urlsInText } from '../src/writing/article.ts'
-import { composeInlineImages, figureHtml, insertImages } from '../src/writing/compose.ts'
-import { articleTask, imagePromptSuffix, normalizeImagePlans, normalizeOutline, outlineImagePrompt, outlineTask, parseGeneratedJson, type WritingInput } from '../src/writing/prompts.ts'
+import { articleSections, composeInlineImages, figureHtml, insertImages } from '../src/writing/compose.ts'
+import {
+  articleTask, imagePlanPrompt, imagePlanTask, imagePromptSuffix, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson,
+  type ImageArticle, type WritingInput,
+} from '../src/writing/prompts.ts'
 
 const input: WritingInput = { keyword: 'đàn guitar', tone: 't', style: 's', length: 1000, instructions: null, locale: 'vi', siteDomain: 'a.vn', generateImages: true }
+
+/** Bài đã viết: mỗi phần là tiêu đề H2, hoặc [tiêu đề, nội dung]. */
+const written = (title: string, parts: (string | [string, string])[], summary = 'Tóm tắt bài'): ImageArticle => ({
+  title, summary,
+  sections: parts.map((part, i) => typeof part === 'string' ? { index: i + 1, heading: part, text: `Nội dung phần ${part}.` } : { index: i + 1, heading: part[0], text: part[1] }),
+})
 
 test('đọc JSON AI trả về, kể cả bọc ``` hoặc thêm chữ', () => {
   expect(parseGeneratedJson('```json\n{"a":1}\n```')).toEqual({ a: 1 })
@@ -21,22 +30,28 @@ test('dàn ý: nhận tên trường lạ, thiếu thì dùng dàn ý dự phòn
 })
 
 test('3 ảnh: sửa sectionIndex sai hoặc trùng, thiếu prompt thì dùng prompt mẫu', () => {
-  const outline = normalizeOutline({ title: 'Học đàn', sections: ['A', 'B', 'C', 'D', 'E'].map(heading => ({ heading })) }, input)
+  const article = written('Học đàn', ['A', 'B', 'C', 'D', 'E'])
   const plans = normalizeImagePlans({ images: {
     cover: { prompt: 'A warm photo of a wooden acoustic guitar resting on a chair near a window', alt: 'Ảnh: cây đàn guitar' },
     inline: [{ sectionIndex: 9, prompt: 'x', alt: 'a' }, { sectionIndex: 9, prompt: 'y', alt: 'b' }],
-  } }, outline)
+  } }, article)
   expect(plans.map(plan => [plan.slot, plan.sectionIndex])).toEqual([[0, null], [1, 2], [2, 4]])
   expect(plans[0]!.alt).toBe('cây đàn guitar')
   expect(plans.every(plan => plan.prompt.endsWith(imagePromptSuffix))).toBe(true)
   expect(plans[1]!.prompt).toContain('Học đàn: B')
-  expect(normalizeImagePlans({}, outline)).toHaveLength(3)
+  // Ảnh trong bài ghi lại tiêu đề phần lúc soạn; ảnh đại diện thì không.
+  expect(plans.map(plan => plan.heading)).toEqual([undefined, 'B', 'D'])
+  expect(normalizeImagePlans({}, article)).toHaveLength(3)
+  // Bài không có phần nào dùng được vẫn đủ ảnh, dựng theo tiêu đề bài.
+  expect(normalizeImagePlans({}, written('Học đàn', []))).toHaveLength(3)
 })
 
-test('chỉ yêu cầu ảnh chụp theo chủ đề và từng phần khi bật tạo ảnh', () => {
-  const task = outlineTask(input)
-  expect(task.system).toContain(outlineImagePrompt())
-  expect(task.system).toContain('heading và purpose')
+test('mô tả ảnh soạn từ bài đã viết, không còn nằm trong yêu cầu dàn ý', () => {
+  const body = { intro: 'Mở bài về đàn guitar.', sections: written('T', [['Thay dây', 'Luồn đầu dây qua chốt.'], 'Cất đàn']).sections }
+  const task = imagePlanTask(input, { Title: 'Cách chọn đàn', Desc: 'Tóm tắt' }, body)
+  expect(task.system).toContain(imagePlanPrompt())
+  expect(task.system).toContain('chép câu đó vào quote')
+  expect(task.system).toContain('Gọi đúng tên vật thể')
   expect(task.system).toContain('ảnh chụp đời thực')
   expect(task.system).toContain('Bố cục ngang 16:9')
   expect(task.system).toContain('Chỉ đưa người vào khi cần')
@@ -44,44 +59,76 @@ test('chỉ yêu cầu ảnh chụp theo chủ đề và từng phần khi bật
   expect(task.system).toContain('Không đổi bối cảnh về Việt Nam')
   expect(task.system).toContain('không để lộ thông tin cá nhân')
   expect(task.system).toContain('nhiều nhất một ảnh thấy rõ mặt')
-  // Một ảnh thì không nhắc so sánh giữa các ảnh.
-  expect(outlineImagePrompt({ cover: true, inline: 0 })).not.toMatch(/giữa các ảnh|Trong cả bài/)
+  expect(task.system).toContain('"quote"')
   expect(task.system).toContain('"caption"')
-  expect(outlineTask({ ...input, generateImages: false }).system).not.toContain(outlineImagePrompt())
+  // Một ảnh đại diện thì không nhắc so sánh giữa các ảnh hay câu trích.
+  expect(imagePlanPrompt({ cover: true, inline: 0 })).not.toMatch(/giữa các ảnh|Trong cả bài|quote/)
+  expect(JSON.parse(task.prompt)).toMatchObject({
+    từ_khóa_chính: 'đàn guitar', tiêu_đề: 'Cách chọn đàn', mở_bài: 'Mở bài về đàn guitar.',
+    các_phần: [{ sectionIndex: 1, heading: 'Thay dây', nội_dung: 'Luồn đầu dây qua chốt.' }, { sectionIndex: 2, heading: 'Cất đàn', nội_dung: 'Nội dung phần Cất đàn.' }],
+  })
+  // Phần rất dài chỉ gửi đoạn đầu.
+  const long = imagePlanTask(input, { Title: 'T', Desc: 'D' }, { intro: '', sections: [{ index: 1, heading: 'Dài', text: 'chữ '.repeat(2000) }] })
+  expect(JSON.parse(long.prompt).các_phần[0].nội_dung).toHaveLength(3000)
+  const outline = outlineTask(input)
+  expect(outline.system).not.toContain('Trả trường images')
+  expect(outline.maxTokens).toBe(outlineTask({ ...input, generateImages: false }).maxTokens)
 })
 
 test('chọn ảnh: chỉ ảnh đại diện, chỉ ảnh trong bài hoặc nhiều ảnh trong bài', () => {
-  const outline = normalizeOutline({ title: 'Học đàn', sections: ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map(heading => ({ heading })) }, input)
-  expect(normalizeImagePlans({}, outline, { cover: true, inline: 0 }).map(plan => plan.slot)).toEqual([0])
-  const inlineOnly = normalizeImagePlans({}, outline, { cover: false, inline: 1 })
+  const article = written('Học đàn', ['A', 'B', 'C', 'D', 'E', 'F', 'G'])
+  expect(normalizeImagePlans({}, article, { cover: true, inline: 0 }).map(plan => plan.slot)).toEqual([0])
+  const inlineOnly = normalizeImagePlans({}, article, { cover: false, inline: 1 })
   expect(inlineOnly.map(plan => [plan.slot, plan.sectionIndex])).toEqual([[1, 4]])
-  const many = normalizeImagePlans({ images: { inline: [{ sectionIndex: 3 }, { sectionIndex: 3 }] } }, outline, { cover: true, inline: 5 })
+  const many = normalizeImagePlans({ images: { inline: [{ sectionIndex: 3 }, { sectionIndex: 3 }] } }, article, { cover: true, inline: 5 })
   expect(many.map(plan => plan.slot)).toEqual([0, 1, 2, 3, 4, 5])
   const sections = many.slice(1).map(plan => plan.sectionIndex)
   expect(new Set(sections).size).toBe(5)
   expect(sections[0]).toBe(3)
   // Bài ít phần hơn số ảnh: vẫn đủ ảnh, cho phép trùng phần.
-  const short = normalizeOutline({ title: 'Học đàn', sections: ['A', 'B'].map(heading => ({ heading })) }, input)
-  expect(normalizeImagePlans({}, short, { cover: false, inline: 4 })).toHaveLength(4)
+  expect(normalizeImagePlans({}, written('Học đàn', ['A', 'B']), { cover: false, inline: 4 })).toHaveLength(4)
 
-  const coverOnly = outlineTask({ ...input, images: { cover: true, inline: 0 } })
+  const body = { intro: 'Mở bài.', sections: article.sections }
+  const plan = (images?: { cover: boolean, inline: number }) => imagePlanTask({ ...input, ...(images && { images }) }, { Title: 'T', Desc: 'D' }, body)
+  const coverOnly = plan({ cover: true, inline: 0 })
   expect(coverOnly.system).toContain('chỉ gồm cover')
   expect(coverOnly.system).not.toContain('"inline"')
-  expect(coverOnly.maxTokens).toBeLessThan(outlineTask(input).maxTokens)
-  const four = outlineTask({ ...input, images: { cover: false, inline: 4 } })
+  expect(coverOnly.maxTokens).toBeLessThan(plan().maxTokens)
+  const four = plan({ cover: false, inline: 4 })
   expect(four.system).toContain('mảng 4 ảnh trong bài')
   expect(four.system).not.toContain('"cover"')
-  expect(four.maxTokens).toBeGreaterThan(outlineTask(input).maxTokens)
-  // Không có ảnh trong bài thì bước viết không cần chừa chỗ cho ảnh.
-  expect(articleTask({ ...input, images: { cover: true, inline: 0 } }, outline, null, []).system).not.toContain('CRM tự chèn ảnh')
-  expect(articleTask(input, outline, null, normalizeImagePlans({}, outline)).system).toContain('CRM tự chèn ảnh')
+  expect(four.maxTokens).toBeGreaterThan(plan().maxTokens)
+  // Không có ảnh trong bài thì bước viết không cần dặn về ảnh.
+  const outline = normalizeOutline(null, input)
+  expect(articleTask({ ...input, images: { cover: true, inline: 0 } }, outline, null).system).not.toContain('CRM tự chèn ảnh')
+  expect(articleTask(input, outline, null).system).toContain('CRM tự chèn ảnh')
+})
+
+test('câu trích có thật trong bài quyết định phần được minh họa và được giữ làm chỗ chèn ảnh', () => {
+  const article = written('Chăm sóc đàn guitar', [
+    ['Lau đàn', 'Dùng khăn mềm lau dọc thớ gỗ sau mỗi buổi tập.'],
+    ['Thay dây', 'Luồn đầu dây qua chốt rồi kéo căng trước khi lên dây.'],
+    ['Cất đàn', 'Đặt túi hút ẩm trong hộp đàn khi trời nồm.'],
+  ])
+  const scene = (what: string) => `Close-up of hands ${what} an acoustic guitar on a wooden table at home in Vietnam.`
+  const [, first, second] = normalizeImagePlans({ images: { inline: [
+    { sectionIndex: 1, quote: 'luồn đầu dây qua chốt rồi kéo căng', prompt: scene('restringing'), alt: 'Luồn dây qua chốt' },
+    { sectionIndex: 3, quote: 'Câu này không có trong bài viết', prompt: scene('storing'), alt: 'Cất đàn vào hộp' },
+  ] } }, article)
+  // AI ghi nhầm phần 1: câu trích nằm ở phần 2 nên ảnh thuộc phần 2.
+  expect(first).toMatchObject({ sectionIndex: 2, heading: 'Thay dây', anchor: 'luồn đầu dây qua chốt rồi kéo căng', alt: 'Luồn dây qua chốt' })
+  expect(first!.prompt).toContain(scene('restringing'))
+  expect(second).toMatchObject({ sectionIndex: 3, heading: 'Cất đàn', alt: 'Cất đàn vào hộp' })
+  expect(second).not.toHaveProperty('anchor')
+  // Cụm quá ngắn không đủ để định vị.
+  const [, short] = normalizeImagePlans({ images: { inline: [{ sectionIndex: 1, quote: 'đầu dây', prompt: scene('cleaning'), alt: 'Lau đàn' }] } }, article, { cover: true, inline: 1 })
+  expect(short).toMatchObject({ sectionIndex: 1 })
+  expect(short).not.toHaveProperty('anchor')
 })
 
 test('khi đổi phần, bỏ cảnh và alt cũ, giữ ảnh hợp lệ ở đúng phần', () => {
-  const outline = normalizeOutline({
-    title: 'Chọn đàn guitar cho người mới học',
-    sections: ['Chọn kích thước', 'Kiểm tra dây đàn', { heading: 'Kiểm tra cần đàn', purpose: 'Nhìn dọc cần để kiểm tra độ cong' }, 'Lưu ý'],
-  }, input)
+  const outline = written('Chọn đàn guitar cho người mới học',
+    ['Chọn kích thước', 'Kiểm tra dây đàn', ['Kiểm tra cần đàn', 'Nhìn dọc cần để kiểm tra độ cong'], 'Lưu ý'])
   const scene = 'Close-up of a guitarist checking the strings on a wooden guitar in a music shop.'
   const strings = { sectionIndex: 2, prompt: scene, alt: 'Kiểm tra dây đàn' }
   const wrong = { sectionIndex: 7, prompt: 'A wide shot of an unrelated concert hall filled with a crowd.', alt: 'Khán phòng', caption: 'Buổi hòa nhạc.' }
@@ -99,9 +146,11 @@ test('khi đổi phần, bỏ cảnh và alt cũ, giữ ảnh hợp lệ ở đ�
 test('ba cảnh dự phòng khác nhau, giữ chi tiết của phần kể cả khi tiêu đề dài', () => {
   const title = 'Cách chọn đàn guitar '.repeat(8).trim()
   const heading = 'Ước lượng chiều dài cần đàn'
-  const outline = normalizeOutline({ title, searchIntent: 'Chọn đàn vừa tầm tay', sections: [heading] }, input)
+  const outline = written(title, [[heading, 'Đặt đàn lên đùi rồi duỗi tay tới phím đầu tiên.']], 'Chọn đàn vừa tầm tay')
   const plans = normalizeImagePlans({}, outline)
-  expect(plans[0]!.prompt).toContain(outline.searchIntent)
+  expect(plans[0]!.prompt).toContain(outline.summary)
+  // Mô tả dự phòng của ảnh trong bài lấy nội dung thật của phần làm ngữ cảnh.
+  expect(plans[1]!.prompt).toContain('Đặt đàn lên đùi rồi duỗi tay tới phím đầu tiên.')
   expect(new Set(plans.map(plan => plan.prompt)).size).toBe(3)
   for (const plan of plans) {
     expect(plan.prompt).toContain(title)
@@ -114,7 +163,7 @@ test('ba cảnh dự phòng khác nhau, giữ chi tiết của phần kể cả 
 })
 
 test('chú thích riêng cho ảnh trong bài, bỏ thẻ HTML và dùng alt khi chú thích không hợp lệ', () => {
-  const outline = normalizeOutline({ title: 'Học đàn', sections: ['Thay dây', 'Giữ đàn'] }, input)
+  const outline = written('Học đàn', ['Thay dây', 'Giữ đàn'])
   const prompt = 'Close-up of a musician replacing strings on a guitar.'
   const alt = 'Nhạc công thay dây'
   const plans = (caption: unknown) => normalizeImagePlans({ images: {
@@ -182,11 +231,33 @@ test('kiểm tra bài AI trả về', () => {
   expect(() => cleanArticle({ Title: 'T' })).toThrow(/Content/)
 })
 
-test('không gửi gợi ý ảnh cho bước viết khi người dùng tắt tạo ảnh', () => {
+test('bước viết không nhận gợi ý ảnh: ảnh được soạn sau, theo bài đã viết', () => {
   const outline = normalizeOutline(null, input)
-  const task = articleTask({ ...input, generateImages: false }, outline, null, normalizeImagePlans(null, outline))
+  const task = articleTask(input, outline, null)
   expect(JSON.parse(task.prompt)).not.toHaveProperty('ảnh_trong_bài')
   expect(task.system).not.toContain('ảnh_trong_bài')
+  expect(articleTask({ ...input, generateImages: false }, outline, null).system).not.toContain('CRM tự chèn ảnh')
+})
+
+test('tách bài đã viết thành các phần H2, bỏ hỏi đáp và kết luận, giữ thứ tự H2', () => {
+  const html = '<p>Mở bài.</p><h2>Một</h2><p>A &amp; B</p><ul><li>x</li></ul><h2>Câu hỏi thường gặp</h2><p>Hỏi?</p>' +
+    '<h2>Ba</h2><h3>Phụ</h3><p>C <strong>đậm</strong></p><h2>Kết luận</h2><p>Hết.</p>'
+  expect(articleSections(html)).toEqual({ intro: 'Mở bài.', sections: [
+    { index: 1, heading: 'Một', text: 'A & B x' }, { index: 3, heading: 'Ba', text: 'Phụ C đậm' },
+  ] })
+  // Bài không chia H2: cả bài là một phần.
+  expect(articleSections('<p>Một.</p><p>Hai.</p>')).toEqual({ intro: '', sections: [{ index: 1, heading: '', text: 'Một. Hai.' }] })
+  expect(articleSections('')).toEqual({ intro: '', sections: [] })
+})
+
+test('ảnh nằm ngay sau đoạn chứa câu được minh họa, kể cả khi alt khớp đoạn khác', () => {
+  const html = '<h2>Thay dây</h2><p>Chuẩn bị bộ dây mới và kìm cắt.</p><p>Luồn đầu dây qua chốt rồi <em>kéo căng</em> trước khi lên dây.</p>' +
+    '<h2>Cất đàn</h2><p>Bộ dây mới để trong hộp.</p>'
+  const image = { ...photo(1, 'Bộ dây mới'), heading: 'Thay dây' }
+  expect(insertImages(html, [image], [])).toContain('và kìm cắt.</p><figure>')
+  const anchored = composeInlineImages(html, [{ ...image, anchor: 'Luồn đầu dây qua chốt rồi kéo căng' }], [])
+  expect(anchored.html).toContain('trước khi lên dây.</p><figure>')
+  expect(anchored.sections).toEqual([1])
 })
 
 const photo = (sectionIndex: number, alt: string) => ({ sectionIndex, url: 'u' + sectionIndex, alt, width: 10, height: 5 })

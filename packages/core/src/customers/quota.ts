@@ -295,8 +295,8 @@ export function lengthTier(words: number, maxLength: number | null): number {
 }
 
 export { outlineTokenLimit }
-/** Dàn ý có tạo ảnh: thêm chỗ cho từng prompt ảnh (3 ảnh như mặc định cũ là 3.072). */
-export const outlineImageTokenLimit = (images = imagesPerArticle) => outlineTokenLimit + Math.ceil(Math.max(1, images) * 1024 / 3)
+/** Soạn mô tả ảnh sau khi bài viết xong: chỗ cho câu trích, prompt, alt và chú thích của từng ảnh (3 ảnh mặc định là 2.048). */
+export const imagePlanTokenLimit = (images = imagesPerArticle) => 512 + Math.max(1, images) * 512
 export const outputTokenLimit = (words: number) => Math.max(1_024, Math.min(32_768, words * 6 + 1_024))
 /**
  * Giới hạn khi gọi lại dàn ý: model suy luận tính cả token suy luận vào đầu ra, có thể dùng hết giới hạn thường mà chưa trả chữ nào.
@@ -317,7 +317,7 @@ export const imageCount = (options: ImageOptions) => (options.cover ? 1 : 0) + o
 
 /**
  * Số Credit giữ trước cho một bài: trần chi phí của dàn ý, bài viết và 2 lượt sửa,
- * cộng số ảnh sẽ tạo (mặc định 3) nếu có tạo ảnh. Viết xong trừ theo chi phí thật và hoàn phần dư.
+ * cộng lần soạn mô tả ảnh và số ảnh sẽ tạo (mặc định 3) nếu có tạo ảnh. Viết xong trừ theo chi phí thật và hoàn phần dư.
  */
 export async function creditHold(db: Database | Tx, input: {
   creditValueVnd: number, maxLength: number | null, words: number, textModel: string, imageModel?: string | null, at?: Date,
@@ -371,11 +371,12 @@ async function creditPrices(db: Database | Tx, textModel: string, imageModel: st
 function holdCredits(prices: CreditPrices, creditValueVnd: number, words: number, images = imagesPerArticle): number {
   const output = outputTokenLimit(words)
   const prompt = 20 * 1024
-  const outline = prices.image ? outlineImageTokenLimit(images) : outlineTokenLimit
   const calls = [
-    { input: prompt, output: outline },
-    { input: prompt + 4 * outline, output },
+    { input: prompt, output: outlineTokenLimit },
+    { input: prompt + 4 * outlineTokenLimit, output },
     ...Array.from({ length: seoPasses }, () => ({ input: prompt + 4 * output, output })),
+    // Bài có ảnh: thêm một lần đọc lại bài đã viết để soạn mô tả ảnh.
+    ...(prices.image ? [{ input: prompt + output, output: imagePlanTokenLimit(images) }] : []),
   ]
   let vnd = 0n
   for (const usage of calls) vnd += parseDecimal(priceCost(prices.text, usage).vndExact, 12, 20)!

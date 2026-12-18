@@ -39,8 +39,9 @@ function SeoPanel({ data }: { data: ArticleDetail }) {
 
 function Timeline({ data, now }: { data: ArticleDetail, now: Date }) {
   const { job, row, calls, deliveries } = data
-  const text = calls.filter(c => c.stage !== 'image')
-  const images = calls.filter(c => c.stage === 'image')
+  // Soạn mô tả ảnh (image_plan) thuộc giai đoạn tạo ảnh.
+  const images = calls.filter(c => c.stage === 'image' || c.stage === 'image_plan')
+  const text = calls.filter(c => !images.includes(c))
   const entries: [string, string, string][] = [['Tạo yêu cầu', stamp(job.createdAt) + ' · ' + source(row), 'success']]
   function phase(title: string, parts: typeof calls) {
     const first = parts[0]

@@ -12,9 +12,10 @@ import { MediaError, storeImage } from '../media/media.ts'
 import { selectLinkCandidates } from '../sites/catalog.ts'
 import { cleanArticle, InvalidArticle, linkResolver, linksOf, sameLinks, urlsInText } from '../writing/article.ts'
 import {
-  articleTask, needsRomanizedSlug, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask, translationTask,
+  articleTask, imagePlanTask, needsRomanizedSlug, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask, translationTask,
   type Article, type ImagePlan, type Outline, type Task, type WritingInput,
 } from '../writing/prompts.ts'
+import { articleSections } from '../writing/compose.ts'
 import { researchWith, type ResearchReview } from '../writing/research.ts'
 import { evaluateSeo, SEO_LIMITS, slugify, type SeoFinding, type SeoReport } from '../writing/seo.ts'
 import { runtimeSettings, type RuntimeSettings } from '../settings/runtime.ts'
@@ -25,7 +26,7 @@ import { crmMode } from '../system.ts'
 import { clearOwnImageKey, imageChargeKey } from './images.ts'
 
 /**
- * Worker viết bài: nhận việc, lập dàn ý, viết, kiểm tra và sửa SEO, tạo ảnh, hoàn tất.
+ * Worker viết bài: nhận việc, lập dàn ý, viết, kiểm tra và sửa SEO, soạn mô tả ảnh từ bài đã viết, tạo ảnh, hoàn tất.
  * Mỗi bước lưu kết quả để lần thử sau dùng lại. Không gọi AI trong transaction.
  */
 
@@ -202,7 +203,7 @@ type Save = <T>(write: (tx: Tx) => Promise<T>, allowStopping?: boolean) => Promi
 /** Đăng ký và chốt mỗi lần gọi dưới khóa của bài hoặc ảnh, không giữ transaction khi chờ mạng. */
 function recorder(job: Job, leaseToken: string, chargeKey: string, save: Save, signal: AbortSignal) {
   return async <T extends { usage: TokenUsage | null }>(
-    stage: 'outline' | 'draft' | 'seo_repair' | 'image', target: Target, prompt: string, outputLimit: number | null,
+    stage: 'outline' | 'draft' | 'seo_repair' | 'image_plan' | 'image', target: Target, prompt: string, outputLimit: number | null,
     send: (retry: () => Promise<void>) => Promise<T>, describe?: (result: T) => Record<string, unknown>): Promise<T> => {
     const call = {
       id: randomUUID(), customer_id: job.customer_id, site_id: job.site_id, job_id: job.id, stage, charge_key: chargeKey,
@@ -287,8 +288,12 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
   const recordCall = recorder(job, leaseToken, 'article', save, controller.signal)
 
   // Thời gian chờ mỗi lần gọi AI theo Cài đặt → Vận hành.
-  const timeoutSeconds = { outline: settings.outlineTimeoutSeconds, draft: settings.aiTimeoutSeconds, seo_repair: settings.seoRepairTimeoutSeconds }
-  const chat = async (stage: 'outline' | 'draft' | 'seo_repair', target: Target, task: Task, seconds = timeoutSeconds[stage]): Promise<ChatResult> =>
+  const timeoutSeconds = {
+    outline: settings.outlineTimeoutSeconds, draft: settings.aiTimeoutSeconds, seo_repair: settings.seoRepairTimeoutSeconds,
+    // Soạn mô tả ảnh phải đọc lại cả bài: chờ như bước sửa SEO.
+    image_plan: settings.seoRepairTimeoutSeconds,
+  }
+  const chat = async (stage: 'outline' | 'draft' | 'seo_repair' | 'image_plan', target: Target, task: Task, seconds = timeoutSeconds[stage]): Promise<ChatResult> =>
     recordCall(stage, target, task.system + task.prompt, task.maxTokens,
       beforeCompatibilityRetry => chatJson(target.connection, target.model, { ...task, timeoutMs: seconds * 1000 },
         { policy: target.policy, resolve: ctx.resolve, signal: controller.signal, beforeCompatibilityRetry }),
@@ -375,18 +380,12 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
         }
       }
       const outline = normalizeOutline(parsed, input)
-      progress = { outline, images: input.generateImages ? normalizeImagePlans(parsed, outline, input.images) : [] }
+      // Mô tả ảnh soạn sau, khi bài đã viết xong (bước 5).
+      progress = { outline, images: [] }
       const value = progress
       await save(async tx => {
         await tx.insertInto('job_progress').values({ job_id: jobId, outline: JSON.stringify(value) })
           .onDuplicateKeyUpdate({ outline: JSON.stringify(value) }).execute()
-        await tx.deleteFrom('article_images').where('job_id', '=', jobId).where('status', '=', 'pending').execute()
-        for (const plan of value.images) {
-          await tx.insertInto('article_images').values({
-            id: randomUUID(), job_id: jobId, slot: plan.slot, section_index: plan.sectionIndex,
-            prompt: plan.prompt, alt: plan.alt, caption: plan.caption, status: 'pending',
-          }).execute()
-        }
       })
     }
     const outline = progress.outline
@@ -402,7 +401,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       // URL người dùng gõ trong hướng dẫn thêm cũng được phép giữ, không chỉ trang trong danh mục.
       const requested = urlsInText(input.instructions)
       const resolveLink = linkResolver([...requested, ...candidates.map(item => item.url), ...(source ? linksOf(source.content) : [])], site.domain)
-      const task = articleTask({ ...input, requestedLinks: requested }, outline, candidates.length ? candidates : null, progress.images)
+      const task = articleTask({ ...input, requestedLinks: requested }, outline, candidates.length ? candidates : null)
       const result = await chat('draft', text, task)
       if (result.finishReason === 'length') {
         throw new WriteError('ai_truncated', 'AI dùng hết giới hạn token đầu ra trước khi viết xong bài. Token suy luận cũng tính vào giới hạn này.', true)
@@ -452,8 +451,28 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       seo_score: report.score, seo_report: JSON.stringify(report), seo_repair_status: repairStatus,
     })
 
-    // 5. Tạo ảnh sau khi bài đã viết xong, để bài lỗi không tốn tiền ảnh. Ảnh lỗi không làm hỏng bài.
-    if (job.generate_images) await generateImages(ctx, job, article.Slug, progress.images, renew, recordCall, controller.signal, save)
+    // 5. Soạn mô tả ảnh từ bài đã viết xong (dùng lại nếu lần thử trước đã có), rồi tạo ảnh.
+    // Làm sau cùng để ảnh bám nội dung thật và bài lỗi không tốn tiền ảnh. Ảnh lỗi không làm hỏng bài.
+    if (job.generate_images) {
+      if (!progress.images?.length) {
+        await renew('images')
+        const longWait = Math.max(timeoutSeconds.image_plan, timeoutSeconds.draft)
+        const value: StoredProgress = { outline, images: await planImages(input, article, text, chat, controller.signal, longWait) }
+        await save(async tx => {
+          await tx.insertInto('job_progress').values({ job_id: jobId, outline: JSON.stringify(value) })
+            .onDuplicateKeyUpdate({ outline: JSON.stringify(value) }).execute()
+          await tx.deleteFrom('article_images').where('job_id', '=', jobId).where('status', '=', 'pending').execute()
+          for (const plan of value.images) {
+            await tx.insertInto('article_images').values({
+              id: randomUUID(), job_id: jobId, slot: plan.slot, section_index: plan.sectionIndex,
+              prompt: plan.prompt, alt: plan.alt, caption: plan.caption, status: 'pending',
+            }).execute()
+          }
+        })
+        progress = value
+      }
+      await generateImages(ctx, job, article.Slug, progress.images, renew, recordCall, controller.signal, save)
+    }
 
     return await finish()
   } catch (error) {
@@ -467,7 +486,34 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
   }
 }
 
-type Chat = (stage: 'outline' | 'draft' | 'seo_repair', target: Target, task: Task) => Promise<ChatResult>
+type Chat = (stage: 'outline' | 'draft' | 'seo_repair' | 'image_plan', target: Target, task: Task, seconds?: number) => Promise<ChatResult>
+
+/**
+ * Soạn mô tả ảnh từ nội dung thật của bài đã viết. Bài đã xong nên lỗi ở bước này không làm hỏng bài:
+ * AI trả sai, bị cắt hoặc lỗi mạng thì dùng mô tả dự phòng dựng từ nội dung từng phần.
+ */
+async function planImages(input: WritingInput, article: Article, text: Target, chat: Chat, signal: AbortSignal, longWait: number): Promise<ImagePlan[]> {
+  const body = articleSections(article.Content)
+  const base = imagePlanTask(input, article, body)
+  // Model suy luận đã được nới giới hạn dàn ý cũng cần chừng đó chỗ ở bước này.
+  const extra = Math.max(0, (text.outlineTokens ?? outlineTokenLimit) - outlineTokenLimit)
+  const task = { ...base, maxTokens: base.maxTokens + extra }
+  const read = (value: string): unknown => { try { return parseGeneratedJson(value) } catch { return null } }
+  let parsed: unknown = null
+  try {
+    const result = await chat('image_plan', text, task, extra ? longWait : undefined)
+    parsed = read(result.text)
+    // Model dùng hết giới hạn token mà chưa trả xong: gọi lại một lần với giới hạn của bước viết bài.
+    if (!parsed && (result.finishReason === 'length' || !result.text.trim())) {
+      const retry = await chat('image_plan', text, { ...task, maxTokens: outlineRetryTokenLimit(task.maxTokens, input.length) }, longWait)
+      parsed = read(retry.text)
+    }
+  } catch (error) {
+    if (signal.aborted) throw signal.reason
+    if (error instanceof LeaseLost || error instanceof Canceled) throw error
+  }
+  return normalizeImagePlans(parsed, { title: article.Title, summary: article.Desc, sections: body.sections }, input.images)
+}
 
 /** Bài tắt nghiên cứu, Cài đặt tắt nghiên cứu hoặc worker không đặt nơi tìm: ghi "disabled" để lần thử sau không tìm lại. */
 async function researchStep(ctx: WriterContext, job: Job, settings: RuntimeSettings, renew: (stage?: 'research') => Promise<void>): Promise<ResearchReview> {
