@@ -94,6 +94,10 @@ export interface AiModels {
    * Khác NULL: nhà cung cấp không còn liệt kê model này
    */
   missing_since: Date | null;
+  /**
+   * Trần token đầu ra khi lập dàn ý; NULL là dùng mặc định của hệ thống
+   */
+  outline_tokens: number | null;
   provider_code: string;
   /**
    * Người dùng chọn, vì /models không cho biết loại

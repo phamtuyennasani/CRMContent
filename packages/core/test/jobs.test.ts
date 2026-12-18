@@ -17,10 +17,10 @@ import { saveRetention } from '../src/settings/runtime.ts'
 import { resultsPage } from './research-fixture.ts'
 import { saveConnection } from '../src/ai/connections.ts'
 import { addPrice } from '../src/ai/pricing.ts'
-import { addModels, connectProvider, setDefaultModel, type AiContext } from '../src/ai/providers.ts'
+import { addModels, connectProvider, setDefaultModel, updateModel, type AiContext } from '../src/ai/providers.ts'
 import { createCustomer } from '../src/customers/customers.ts'
 import type { Plan } from '../src/customers/plan.ts'
-import { creditsForVnd, imageBalance } from '../src/customers/quota.ts'
+import { creditsForVnd, imageBalance, outlineImageTokenLimit, outlineRetryTokenLimit, outlineTokenLimit } from '../src/customers/quota.ts'
 import { customerResearchKeys, researchAccess, researchChoices, saveCustomerResearchKeys } from '../src/customers/research.ts'
 import { cancelJob, createJob, customerLeadMs, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
 import { composeArticle, deleteJob, getJob, listJobs, rewriteJob } from '../src/jobs/manage.ts'
@@ -373,6 +373,70 @@ describeDb('viết bài', () => {
     expect(await runNext(later)).toBe('ready')
     const progress = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirstOrThrow()
     expect((progress.outline as { outline: { sections: unknown[] } }).outline.sections).toHaveLength(4)
+  })
+
+  it('dàn ý bị cắt vì model suy luận dùng hết token: gọi lại một lần với giới hạn lớn hơn', async () => {
+    const limits: number[] = []
+    fake.chat = body => {
+      const stage = stageOf(body)
+      if (stage === 'outline') {
+        limits.push(body.max_tokens!)
+        // Lần đầu model dùng hết token cho phần suy luận, chưa trả chữ nào.
+        if (limits.length === 1) return { content: '', finishReason: 'length', usage: { prompt_tokens: 1000, completion_tokens: body.max_tokens! } }
+        return { content: JSON.stringify(outlineReply) }
+      }
+      return { content: JSON.stringify(stage === 'article' ? articleReply() : {}) }
+    }
+    const { jobId } = await job()
+    expect(await runNext()).toBe('ready')
+    expect(limits).toEqual([outlineTokenLimit, outlineRetryTokenLimit(outlineTokenLimit, 1000)])
+    expect(limits[1]).toBeGreaterThan(limits[0]! * 2)
+    const progress = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirstOrThrow()
+    expect((progress.outline as { outline: { sections: { heading: string }[] } }).outline.sections.map(section => section.heading))
+      .toEqual(outlineReply.sections.map(section => section.heading))
+    const outlines = await db.selectFrom('ai_calls').select(['status', 'output_limit']).where('job_id', '=', jobId).where('stage', '=', 'outline').orderBy('requested_at').execute()
+    expect(outlines).toMatchObject([{ status: 'succeeded', output_limit: limits[0] }, { status: 'succeeded', output_limit: limits[1] }])
+  })
+
+  it('giới hạn token dàn ý đặt riêng cho model được dùng khi lập dàn ý, kể cả phần cộng thêm cho ảnh', async () => {
+    const limits: number[] = []
+    const chat = fake.chat!
+    fake.chat = body => {
+      if (stageOf(body) === 'outline') limits.push(body.max_tokens!)
+      return chat(body)
+    }
+    await job()
+    expect(await runNext()).toBe('ready')
+    await updateModel(db, textModel, { outlineTokens: 8192 })
+    await job({ keyword: 'đàn piano' })
+    expect(await runNext()).toBe('ready')
+    await job({ keyword: 'đàn tranh', generateImages: true })
+    expect(await runNext()).toBe('ready')
+    expect(limits).toEqual([outlineTokenLimit, 8192, 8192 + outlineImageTokenLimit() - outlineTokenLimit])
+  })
+
+  it('dàn ý gọi lại vẫn bị cắt hoặc lỗi mạng: dùng dàn ý dự phòng, bài vẫn viết xong', async () => {
+    let outlines = 0
+    fake.chat = body => {
+      const stage = stageOf(body)
+      if (stage === 'outline') {
+        outlines += 1
+        if (outlines === 1 || outlines === 2) return { content: '{"title": "dở', finishReason: 'length' }
+        if (outlines === 3) return { content: '', finishReason: 'length' }
+        return { status: 503, error: 'Quá tải' }
+      }
+      return { content: JSON.stringify(stage === 'article' ? articleReply() : {}) }
+    }
+    const first = await job()
+    expect(await runNext()).toBe('ready')
+    expect(outlines).toBe(2)
+    const second = await job({ keyword: 'đàn piano' })
+    expect(await runNext()).toBe('ready')
+    expect(outlines).toBe(4)
+    for (const { jobId } of [first, second]) {
+      const progress = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirstOrThrow()
+      expect((progress.outline as { outline: { sections: unknown[] } }).outline.sections).toHaveLength(4)
+    }
   })
 
   it('gói Credit: giữ trước theo trần, chốt theo chi phí thật', async () => {

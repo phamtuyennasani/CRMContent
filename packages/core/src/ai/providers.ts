@@ -3,6 +3,7 @@ import { ER_DUP_ENTRY, mysqlErrno, withTransaction, type Database, type Tx } fro
 import { seal, unseal } from '../crypto.ts'
 import { notFound, UserError } from '../errors.ts'
 import { defaultImageSize } from '../media/image-size.ts'
+import { outlineTokenLimit, outlineTokenRange } from '../writing/outline-limit.ts'
 import { checkApiKey, generateImage, imageSizePattern, listModels, normalizeBaseUrl, ProviderError, testChatModel, type Connection } from './openai.ts'
 import type { FetchPolicy, Resolver } from './public-fetch.ts'
 
@@ -56,6 +57,8 @@ export interface ModelInfo {
   enabled: boolean
   isDefault: boolean
   imageSize: string | null
+  /** Trần token đầu ra khi lập dàn ý của model viết bài. null: dùng mặc định của hệ thống. */
+  outlineTokens: number | null
   /** Nhà cung cấp không còn liệt kê model này trong /models. */
   missing: boolean
 }
@@ -95,13 +98,14 @@ function statusOf(row: { enabled: number, last_error_code: string | null }): Pro
 
 const toModel = (row: {
   code: string, provider_code: string, purpose: Purpose, upstream_model: string, display_name: string,
-  enabled: number, is_default: number, image_size: string | null, missing_since: Date | null,
+  enabled: number, is_default: number, image_size: string | null, outline_tokens: number | null, missing_since: Date | null,
 }): ModelInfo => ({
   code: row.code, providerCode: row.provider_code, purpose: row.purpose, upstreamModel: row.upstream_model, name: row.display_name,
-  enabled: row.enabled === 1, isDefault: row.is_default === 1, imageSize: row.image_size, missing: row.missing_since !== null,
+  enabled: row.enabled === 1, isDefault: row.is_default === 1, imageSize: row.image_size, outlineTokens: row.outline_tokens,
+  missing: row.missing_since !== null,
 })
 
-const modelColumns = ['code', 'provider_code', 'purpose', 'upstream_model', 'display_name', 'enabled', 'is_default', 'image_size', 'missing_since'] as const
+const modelColumns = ['code', 'provider_code', 'purpose', 'upstream_model', 'display_name', 'enabled', 'is_default', 'image_size', 'outline_tokens', 'missing_since'] as const
 
 async function providerRow(db: Database | Tx, code: string) {
   const row = await db.selectFrom('ai_providers').selectAll().where('code', '=', code).executeTakeFirst()
@@ -340,6 +344,8 @@ export interface ModelUpdate {
   name?: string
   enabled?: boolean
   imageSize?: string | null
+  /** null hoặc bằng mặc định: bỏ giá trị riêng, dùng mặc định của hệ thống. */
+  outlineTokens?: number | null
 }
 
 export async function updateModel(db: Database, code: string, update: ModelUpdate): Promise<void> {
@@ -355,6 +361,15 @@ export async function updateModel(db: Database, code: string, update: ModelUpdat
     if (update.imageSize !== undefined) {
       if (model.purpose !== 'image') throw new UserError('invalid_input', 'Chỉ model tạo ảnh mới có kích thước ảnh.')
       values.image_size = checkImageSize(update.imageSize)
+    }
+    if (update.outlineTokens !== undefined) {
+      if (model.purpose !== 'text') throw new UserError('invalid_input', 'Chỉ model viết bài mới có giới hạn token dàn ý.')
+      const tokens = update.outlineTokens
+      const { min, max } = outlineTokenRange
+      if (tokens !== null && !(Number.isInteger(tokens) && tokens >= min && tokens <= max)) {
+        throw new UserError('invalid_input', `Giới hạn token dàn ý là số nguyên từ ${min} đến ${max}. Để trống để dùng mặc định ${outlineTokenLimit}.`)
+      }
+      values.outline_tokens = tokens === outlineTokenLimit ? null : tokens
     }
     if (update.enabled !== undefined) {
       values.enabled = update.enabled ? 1 : 0

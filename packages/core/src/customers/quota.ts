@@ -4,6 +4,7 @@ import { divRound, formatDecimal, parseDecimal } from '../ai/decimal.ts'
 import { currentPrice, priceCost, type PriceVersion } from '../ai/pricing.ts'
 import { notFound, requireCompany, UserError } from '../errors.ts'
 import type { CrmMode } from '../mode.ts'
+import { outlineTokenLimit } from '../writing/outline-limit.ts'
 import { dateValue, dayOf, periodsOf } from './period.ts'
 import { articleLength, planActive, planOf, type Plan, type PlanColumns } from './plan.ts'
 
@@ -293,10 +294,15 @@ export function lengthTier(words: number, maxLength: number | null): number {
   return Math.min(articleLength.max, maxLength ?? articleLength.max, Math.ceil(Math.max(articleLength.min, words) / 100) * 100)
 }
 
-export const outlineTokenLimit = 2_048
+export { outlineTokenLimit }
 /** Dàn ý có tạo ảnh: thêm chỗ cho từng prompt ảnh (3 ảnh như mặc định cũ là 3.072). */
 export const outlineImageTokenLimit = (images = imagesPerArticle) => outlineTokenLimit + Math.ceil(Math.max(1, images) * 1024 / 3)
 export const outputTokenLimit = (words: number) => Math.max(1_024, Math.min(32_768, words * 6 + 1_024))
+/**
+ * Giới hạn khi gọi lại dàn ý: model suy luận tính cả token suy luận vào đầu ra, có thể dùng hết giới hạn thường mà chưa trả chữ nào.
+ * Lấy bằng giới hạn của bước viết bài. Không tính vào mức giữ Credit: mức giữ đã tính 2 lượt sửa SEO ở trần đầu ra.
+ */
+export const outlineRetryTokenLimit = (limit: number, words: number) => Math.max(limit * 2, outputTokenLimit(words))
 /** Số lượt sửa SEO tối đa được tính trước. */
 export const seoPasses = 2
 /** Số ảnh mặc định mỗi bài: 1 ảnh đại diện và 2 ảnh trong bài. */

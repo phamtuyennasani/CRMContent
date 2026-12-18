@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./image-size": "./src/media/image-size.ts",
-    "./mode": "./src/mode.ts"
+    "./mode": "./src/mode.ts",
+    "./outline-limit": "./src/writing/outline-limit.ts"
   },
   "dependencies": {
     "@crm/db": "workspace:*",

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ListedModel, ModelTestResult } from '@crm/core'
 import { defaultImageSize } from '@crm/core/image-size'
 import { routes } from '@crm/core/mode'
+import { outlineTokenLimit, outlineTokenRange } from '@crm/core/outline-limit'
 import {
   Activity, Alert16, Article, Check16Bold, Check20, ChevronDown, ChevronRight16, Clock16,
   Edit, Image32, More, Sparkles20, Tag, Trash15,
@@ -177,6 +178,7 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
                   <td role="cell"><strong>{item.name}</strong>
                     {item.isDefault && <Badge className={styles.default}>Mặc định</Badge>}
                     {item.missing && <Badge>Không còn trong danh sách</Badge>}
+                    {item.outlineTokens && <Badge>Dàn ý {number(item.outlineTokens)} token</Badge>}
                   </td>
                   <td role="cell"><code>{item.upstreamModel}</code></td>
                   {!text && <td role="cell"><span className={styles.mobile} aria-hidden>Kích thước</span>{(item.imageSize ?? defaultImageSize).replace('x', '×')}</td>}
@@ -254,6 +256,11 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
           {modal === 'model' && model && <>
             <Field label="Tên hiển thị" required><TextInput name="name" defaultValue={model.name} maxLength={160} /></Field>
             {model.purpose === 'image' && <ImageSizeField defaultValue={model.imageSize ?? ''} />}
+            {model.purpose === 'text' && <Field label="Giới hạn token dàn ý"
+              hint={`Để trống để dùng mặc định ${number(outlineTokenLimit)}. Model suy luận tính cả token suy luận vào giới hạn này, nên cần mức cao hơn, ví dụ 8.192.`}>
+              <TextInput name="outlineTokens" type="number" inputMode="numeric" min={outlineTokenRange.min} max={outlineTokenRange.max} step={1}
+                placeholder={String(outlineTokenLimit)} defaultValue={model.outlineTokens ?? ''} />
+            </Field>}
           </>}
           {modal === 'deleteProvider' && <p>Xóa API {task} của <strong>{p.name}</strong> và tất cả model {task} trên kết nối này? Không thể hoàn tác.</p>}
           {modal === 'deleteModel' && <p>Xóa model <strong>{model?.name}</strong>? Không thể hoàn tác.</p>}

@@ -58,7 +58,11 @@ export async function edit(kind: Edit, code: string, form: FormData) {
         requestsPerMinute: Number(field(form, 'requestsPerMinute')),
         tokensPerMinute: Number(field(form, 'tokensPerMinute')),
       } })
-      case 'model': return updateModel(ctx.db, code, { name, ...(form.has('imageSize') ? { imageSize: field(form, 'imageSize') } : {}) })
+      case 'model': return updateModel(ctx.db, code, {
+        name, ...(form.has('imageSize') ? { imageSize: field(form, 'imageSize') } : {}),
+        // Để trống là dùng mặc định của hệ thống.
+        ...(form.has('outlineTokens') ? { outlineTokens: field(form, 'outlineTokens') ? Number(field(form, 'outlineTokens')) : null } : {}),
+      })
       case 'deleteModel': return deleteModel(ctx.db, code)
       case 'deleteProvider': return deleteProvider(ctx.db, code)
       default: throw new UserError('invalid_input', 'Thao tác không hợp lệ.')

@@ -130,6 +130,30 @@ describeDb('nhà cung cấp API và model', () => {
     expect(await defaults()).toEqual(['openai-gpt-4o'])
   })
 
+  it('giới hạn token dàn ý chỉnh theo từng model viết bài; để trống hoặc bằng mặc định là dùng mặc định', async () => {
+    const { code } = await connect()
+    await addModels(ctx, code, 'text', ['gpt-4o-mini', 'openai/gpt-4o'])
+    const limits = async () => Object.fromEntries((await getProvider(db, code)).models.map(model => [model.code, model.outlineTokens]))
+    expect(await limits()).toEqual({ 'gpt-4o-mini': null, 'openai-gpt-4o': null })
+    await updateModel(db, 'openai-gpt-4o', { outlineTokens: 8192 })
+    expect(await limits()).toEqual({ 'gpt-4o-mini': null, 'openai-gpt-4o': 8192 })
+    // Sửa tên không làm mất giới hạn đã đặt.
+    await updateModel(db, 'openai-gpt-4o', { name: 'GPT-4o' })
+    expect((await limits())['openai-gpt-4o']).toBe(8192)
+    for (const outlineTokens of [1023, 32769, 4096.5, Number.NaN]) {
+      await expect(updateModel(db, 'openai-gpt-4o', { outlineTokens })).rejects.toMatchObject({ code: 'invalid_input' })
+    }
+    await updateModel(db, 'openai-gpt-4o', { outlineTokens: 2048 })
+    expect((await limits())['openai-gpt-4o']).toBeNull()
+    await updateModel(db, 'openai-gpt-4o', { outlineTokens: 4096 })
+    await updateModel(db, 'openai-gpt-4o', { outlineTokens: null })
+    expect((await limits())['openai-gpt-4o']).toBeNull()
+    // Model tạo ảnh không có bước dàn ý.
+    const studio = await connectProvider(ctx, { purpose: 'image', name: 'Ảnh', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
+    await addModels(ctx, studio.code, 'image', ['gpt-image-1'])
+    await expect(updateModel(db, 'gpt-image-1', { outlineTokens: 4096 })).rejects.toMatchObject({ code: 'invalid_input' })
+  })
+
   it('không xóa model hay nhà cung cấp đang có bài chờ viết', async () => {
     const { code } = await connect()
     await addModels(ctx, code, 'text', ['gpt-4o-mini'])

@@ -7,7 +7,7 @@ import { costColumns, currentPrice, type Usage } from '../ai/pricing.ts'
 import { providerBusy } from '../ai/providers.ts'
 import { hasCapacity, ProviderLimitError, registerCall, tokenBudget, waitForCall } from '../ai/limits.ts'
 import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
-import { finishArticleQuota, finishImageQuota, seoPasses, settleCredits } from '../customers/quota.ts'
+import { finishArticleQuota, finishImageQuota, outlineRetryTokenLimit, outlineTokenLimit, seoPasses, settleCredits } from '../customers/quota.ts'
 import { MediaError, storeImage } from '../media/media.ts'
 import { selectLinkCandidates } from '../sites/catalog.ts'
 import { cleanArticle, InvalidArticle, linkResolver, linksOf, sameLinks, urlsInText } from '../writing/article.ts'
@@ -151,6 +151,8 @@ interface Target {
   /** Tên model gửi cho nhà cung cấp. */
   model: string
   imageSize: string | null
+  /** Trần token dàn ý quản trị đặt riêng cho model. null: dùng mặc định. */
+  outlineTokens: number | null
   policy: FetchPolicy
   keyMode: 'own' | 'service'
   providerCode: string
@@ -164,14 +166,14 @@ async function loadJob(db: Database, jobId: string) {
 
 async function serviceTarget(ctx: WriterContext, modelCode: string): Promise<Target> {
   const row = await ctx.db.selectFrom('ai_models as m').innerJoin('ai_providers as p', 'p.code', 'm.provider_code')
-    .select(['m.upstream_model', 'm.enabled', 'm.image_size', 'm.provider_code', 'p.enabled as provider_enabled', 'p.base_url', 'p.api_key_encrypted'])
+    .select(['m.upstream_model', 'm.enabled', 'm.image_size', 'm.outline_tokens', 'm.provider_code', 'p.enabled as provider_enabled', 'p.base_url', 'p.api_key_encrypted'])
     .where('m.code', '=', modelCode).executeTakeFirst()
   if (!row || !row.enabled || !row.provider_enabled) {
     throw new WriteError('model_unavailable', `Model "${modelCode}" đã bị tắt hoặc xóa. Bật lại model hoặc viết lại bằng model khác.`, false)
   }
   return {
     connection: { baseUrl: row.base_url, apiKey: unseal(row.api_key_encrypted, ctx.encryptionKey) }, model: row.upstream_model,
-    imageSize: row.image_size, policy: ctx.policy, keyMode: 'service', providerCode: row.provider_code, modelCode,
+    imageSize: row.image_size, outlineTokens: row.outline_tokens, policy: ctx.policy, keyMode: 'service', providerCode: row.provider_code, modelCode,
   }
 }
 
@@ -179,7 +181,7 @@ function ownTarget(ctx: WriterContext, sealed: string | null, modelCode: string)
   if (!sealed) throw new WriteError('connection_missing', 'Không còn API key riêng của bài này. Viết lại bài để chọn key.', false)
   const value = JSON.parse(unseal(sealed, ctx.encryptionKey)) as { baseUrl: string, apiKey: string, model: string, imageSize?: string | null }
   return {
-    connection: { baseUrl: value.baseUrl, apiKey: value.apiKey }, model: value.model, imageSize: value.imageSize ?? null,
+    connection: { baseUrl: value.baseUrl, apiKey: value.apiKey }, model: value.model, imageSize: value.imageSize ?? null, outlineTokens: null,
     policy: ctx.customerPolicy ?? strict, keyMode: 'own', providerCode: ownProviderCode, modelCode,
   }
 }
@@ -286,9 +288,9 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
 
   // Thời gian chờ mỗi lần gọi AI theo Cài đặt → Vận hành.
   const timeoutSeconds = { outline: settings.outlineTimeoutSeconds, draft: settings.aiTimeoutSeconds, seo_repair: settings.seoRepairTimeoutSeconds }
-  const chat = async (stage: 'outline' | 'draft' | 'seo_repair', target: Target, task: Task): Promise<ChatResult> =>
+  const chat = async (stage: 'outline' | 'draft' | 'seo_repair', target: Target, task: Task, seconds = timeoutSeconds[stage]): Promise<ChatResult> =>
     recordCall(stage, target, task.system + task.prompt, task.maxTokens,
-      beforeCompatibilityRetry => chatJson(target.connection, target.model, { ...task, timeoutMs: timeoutSeconds[stage] * 1000 },
+      beforeCompatibilityRetry => chatJson(target.connection, target.model, { ...task, timeoutMs: seconds * 1000 },
         { policy: target.policy, resolve: ctx.resolve, signal: controller.signal, beforeCompatibilityRetry }),
       result => ({ finishReason: result.finishReason, outputCharacters: result.text.length, latencyMs: result.latencyMs }))
 
@@ -351,10 +353,27 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
     let progress = saved?.outline as StoredProgress | null | undefined
     if (!progress) {
       await renew('outline')
-      const task = outlineTask(input)
-      const result = await chat('outline', text, task)
-      let parsed: unknown = null
-      try { parsed = parseGeneratedJson(result.text) } catch { /* Dùng dàn ý dự phòng. */ }
+      const base = outlineTask(input)
+      // Giới hạn riêng của model thay cho phần mặc định; phần cộng thêm cho prompt ảnh giữ nguyên.
+      const task = { ...base, maxTokens: base.maxTokens + (text.outlineTokens ?? outlineTokenLimit) - outlineTokenLimit }
+      // Model được nới giới hạn thường là model suy luận chạy lâu: cho chờ như bước viết bài, để không quá giờ giữa chừng.
+      const longWait = Math.max(timeoutSeconds.outline, timeoutSeconds.draft)
+      const read = (value: string): unknown => { try { return parseGeneratedJson(value) } catch { return null } }
+      const result = await chat('outline', text, task, task.maxTokens > base.maxTokens ? longWait : undefined)
+      let parsed = read(result.text)
+      // Model suy luận có thể dùng hết giới hạn token mà chưa trả xong dàn ý. Gọi lại một lần với giới hạn và thời gian chờ
+      // của bước viết bài; lần này vẫn hỏng hoặc lỗi thì mới dùng dàn ý dự phòng.
+      if (!parsed && (result.finishReason === 'length' || !result.text.trim())) {
+        await renew()
+        try {
+          const retry = await chat('outline', text, { ...task, maxTokens: outlineRetryTokenLimit(task.maxTokens, input.length) }, longWait)
+          parsed = read(retry.text)
+        } catch (error) {
+          if (controller.signal.aborted) throw controller.signal.reason
+          if (error instanceof LeaseLost) throw error
+          if (error instanceof ProviderError && !retryableProvider.has(error.code)) throw error
+        }
+      }
       const outline = normalizeOutline(parsed, input)
       progress = { outline, images: input.generateImages ? normalizeImagePlans(parsed, outline, input.images) : [] }
       const value = progress
