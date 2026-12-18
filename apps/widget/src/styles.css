@@ -405,16 +405,21 @@ summary:hover { background: var(--panel); }
 .image-list img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--radius); background: var(--line); }
 .image-list strong { display: block; font-weight: 500; }
 .image-list span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
-/*
- * Bản xem trước giữ đúng định dạng của bài khi điền vào website: chỉ có CSS inline trong bài, mặc định của trình duyệt
- * và đúng hai kiểu chung của bài: chữ Inter (font đi kèm widget), liên kết không gạch chân.
- * CSS của widget không áp vào bên trong bài; chỉ dòng ghi chú chỗ chèn ảnh là của widget.
- */
-.body { all: initial; display: block; min-width: 0; overflow-x: auto; font-family: 'CRM Content Inter', Inter, system-ui, sans-serif; }
-.body * { all: revert; }
-.body a { text-decoration: none; }
-.body img { max-width: 100%; height: auto; }
+.body { min-width: 0; color: var(--ink); font-size: 16px; line-height: 28px; overflow-x: auto; text-align: start; }
+.body > * + * { margin-top: 16px; }
+.body :is(h2, h3, h4) { margin: 24px 0 12px; font-size: 20px; line-height: 28px; font-weight: 600; }
+.body :is(h3, h4) { font-size: 18px; }
+.body :is(h2, h3, h4) + p { margin-top: 0; }
+.body blockquote { padding-inline-start: 16px; border-inline-start: 2px solid var(--strong); color: var(--sub); }
+.body :is(ul, ol) { padding-inline-start: 24px; }
 .body .image-marker { padding: 12px 16px; border-inline-start: 2px solid var(--accent); background: var(--soft); color: var(--deep); font-size: 14px; line-height: 20px; }
+.body img { display: block; max-width: 100%; height: auto; border-radius: 12px; }
+.body figure img { margin-inline: auto; }
+.body figcaption { margin-top: 8px; color: var(--sub); font-size: 13px; line-height: 20px; text-align: center; }
+.body pre { white-space: pre-wrap; }
+.body a { color: var(--accent); }
+.body table { border-collapse: collapse; }
+.body :is(th, td) { border: 1px solid var(--line); padding: 8px; }
 .translation-actions {
   flex: none;
   display: flex;

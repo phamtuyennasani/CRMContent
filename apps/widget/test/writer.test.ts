@@ -45,7 +45,7 @@ describeDb('Widget nhúng vào trang quản trị website', () => {
         if (system.startsWith('Bạn là biên tập viên SEO')) return { content: '{}' }
         return { content: JSON.stringify({
           Title: 'Chọn đàn guitar', SeoTitle: 'Chọn đàn guitar', Slug: 'chon-dan', Desc: 'D', Description: 'M',
-          Keywords: ['đàn guitar'], Content: '<h2>Một</h2><p>A</p><h2>Hai</h2><p style="color:#b00000">B</p><h2>Ba</h2><p>C</p>',
+          Keywords: ['đàn guitar'], Content: '<h2>Một</h2><p>A</p><h2>Hai</h2><p>B</p><h2>Ba</h2><p>C</p>',
         }) }
       }
       const config = { name: 'Fake', baseUrl: fake.baseUrl, apiKey: fake.apiKey }
@@ -120,17 +120,6 @@ describeDb('Widget nhúng vào trang quản trị website', () => {
       const claim = await claimJob(ctx)
       expect(claim?.jobId).toBe((await posted.json()).job_id)
       expect(await runJob(ctx, claim!)).toMatchObject({ outcome: 'ready' })
-      // Bản xem trước không lấy CSS của widget: tiêu đề theo mặc định trình duyệt, style inline của bài giữ nguyên.
-      const heading = page.locator('.body h2').first()
-      await heading.waitFor()
-      expect(await heading.evaluate(el => { const style = el.ownerDocument.defaultView!.getComputedStyle(el); return [style.fontSize, style.fontWeight, style.fontFamily.split(',')[0]] }))
-        .toEqual(['24px', '700', '"CRM Content Inter"'])
-      expect(await heading.evaluate(el => {
-        let added = false
-        el.ownerDocument.fonts.forEach((face: { family: string, weight: string }) => { added ||= face.family.replace(/"/g, '') === 'CRM Content Inter' && face.weight === '100 900' })
-        return added
-      })).toBe(true)
-      expect(await page.locator('.body p[style]').evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).color)).toBe('rgb(176, 0, 0)')
       await page.locator('.accept').click()
       expect(await page.locator('#title').inputValue()).toBe('Chọn đàn guitar')
       const content = await page.locator('#content').inputValue()
