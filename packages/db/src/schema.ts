@@ -627,16 +627,11 @@ export interface SiteContents {
   url_hash: ColumnType<Buffer | null, never, never>;
 }
 
-export interface SiteRequestNonces {
-  expires_at: Date;
-  id: string;
-}
-
 export interface SiteImageOverlays {
   /**
    * Lớp phủ cho ảnh đại diện
    */
-  cover_mode: Generated<"frame" | "logo" | "none">;
+  cover_mode: Generated<"both" | "frame" | "logo" | "none">;
   frame: Buffer | null;
   /**
    * Vùng hiện ảnh của khung theo pixel trên khung 1024 x 576: left, top, width, height
@@ -645,10 +640,19 @@ export interface SiteImageOverlays {
   /**
    * Lớp phủ cho ảnh trong bài
    */
-  inline_mode: Generated<"frame" | "logo" | "none">;
+  inline_mode: Generated<"both" | "frame" | "logo" | "none">;
   logo: Buffer | null;
+  /**
+   * Vị trí và cạnh dài logo trên ảnh mẫu 1024 x 576: left, top, size
+   */
+  logo_layout: Json | null;
   site_id: string;
   updated_at: Generated<Date>;
+}
+
+export interface SiteRequestNonces {
+  expires_at: Date;
+  id: string;
 }
 
 export interface Sites {

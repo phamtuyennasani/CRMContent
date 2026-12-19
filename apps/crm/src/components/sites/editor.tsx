@@ -51,7 +51,7 @@ export function SiteEditor({ site, customers, customerId, companyAdmin, focus }:
           autoFocus={focus === 'catalog'} />
       </Field>
       {!site && <Field label="Logo đóng lên ảnh"
-        hint="Tùy chọn. PNG nền trong suốt, WebP hoặc JPEG, tối đa 2 MB. CRM đóng logo ở góc trên bên trái mọi ảnh của website. Đổi logo hoặc dùng khung trong tab Logo và khung ảnh.">
+        hint="Tùy chọn. PNG, WebP hoặc JPEG, tối đa 2 MB. Mặc định logo ở góc trên bên trái. Bạn có thể kéo để đổi vị trí và kích thước trong tab Logo và khung ảnh.">
         <input type="file" name="logo" accept="image/png,image/webp,image/jpeg" className={styles.file} />
       </Field>}
     </OverlayForm>}

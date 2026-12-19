@@ -18,7 +18,7 @@ import {
   cancelImageRegeneration, imageChargeKey, imageHolds, maxImageRegenerations, regenerateImage, removeImage, restampImages, restoreImage, updateImageAlt,
 } from '../src/jobs/images.ts'
 import { serveImage } from '../src/media/media.ts'
-import { getSiteOverlay, saveSiteOverlay, siteOverlayPreviews } from '../src/sites/overlays.ts'
+import { getSiteOverlay, saveSiteOverlay, siteOverlayEditor, siteOverlayPreviews } from '../src/sites/overlays.ts'
 import { composeArticle, deleteJob } from '../src/jobs/manage.ts'
 import { claimImage, claimJob, recoverExpiredImages, runImage, runJob, type WriterContext } from '../src/jobs/writer.ts'
 import { createSite, issueWebhookSecret } from '../src/sites/sites.ts'
@@ -289,12 +289,14 @@ describeDb('sửa từng ảnh của bài', () => {
     await expect(save({ cover: 'logo', inline: 'none', logo: Buffer.from('x') })).rejects.toThrow('không phải ảnh hợp lệ')
     await save({ cover: 'logo', inline: 'logo', logo: await logoFile() })
     expect(await getSiteOverlay(db, scope, siteId)).toEqual({ cover: 'logo', inline: 'logo', hasLogo: true, hasFrame: false })
+    await expect(save({ cover: 'both', inline: 'none' })).rejects.toThrow('Tải khung lên trước')
     // Chỉ đổi lựa chọn thì giữ tệp đang có.
     await save({ cover: 'none', inline: 'logo' })
     expect(await getSiteOverlay(db, scope, siteId)).toMatchObject({ cover: 'none', inline: 'logo', hasLogo: true })
     // Không gỡ được logo khi vẫn chọn đóng logo.
     await expect(save({ cover: 'none', inline: 'logo', logo: null })).rejects.toThrow('Tải logo lên trước')
     await save({ cover: 'frame', inline: 'none', logo: null, frame: await frameFile() })
+    await expect(save({ cover: 'none', inline: 'both' })).rejects.toThrow('Tải logo lên trước')
     expect(await getSiteOverlay(db, scope, siteId)).toEqual({ cover: 'frame', inline: 'none', hasLogo: false, hasFrame: true })
     const previews = await siteOverlayPreviews(db, scope, siteId)
     expect(previews.logo).toBeNull()
@@ -303,6 +305,97 @@ describeDb('sửa từng ảnh của bài', () => {
     await expect(getSiteOverlay(db, other, siteId)).rejects.toMatchObject({ code: 'not_found' })
     await expect(saveSiteOverlay(db, other, siteId, { cover: 'none', inline: 'none' })).rejects.toMatchObject({ code: 'not_found' })
     await expect(siteOverlayPreviews(db, other, siteId)).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('xem trước giữ tệp chưa áp dụng, vùng trong suốt và giới hạn theo khách hàng', async () => {
+    const { siteId } = await readyArticle(undefined, { cover: true, inline: 0 })
+    const read = () => siteOverlayEditor(db, scope, siteId)
+    expect(await read()).toEqual({ cover: 'none', inline: 'none', logoLayout: null, logo: null, frame: null })
+    await saveSiteOverlay(db, scope, siteId, { cover: 'logo', inline: 'none', logo: await logoFile(), frame: await frameFile() })
+    const editor = await read()
+    expect(editor).toMatchObject({
+      cover: 'logo', inline: 'none', logo: { box: { left: 26, top: 26, width: 200, height: 80 } },
+      frame: { box: { left: 100, top: 60, width: 824, height: 400 } },
+    })
+    expect(await sharp(editor.frame!.data).metadata()).toMatchObject({ format: 'webp', width: 640, height: 360, hasAlpha: true })
+    await expect(siteOverlayEditor(db, { mode: 'company', customerId: randomUUID() }, siteId)).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('lưu vị trí logo theo website, áp dụng cho ảnh mới và đóng lại từ bản gốc', async () => {
+    const logoLayout = { left: 832, top: 480, size: 128 }
+    const modes = { cover: 'logo', inline: 'none' } as const
+    const { jobId, siteId, images } = await readyArticle(undefined, { cover: true, inline: 0 }, async id => {
+      await saveSiteOverlay(db, scope, id, { ...modes, logo: await logoFile(), logoLayout })
+    })
+    const output = async () => bytes((await media((await image(images[0]!.id)).media_id!)).file_path)
+    const stamped = await output()
+    // Ảnh thật 96 × 54, logo rộng 12 px tại x=78, y=45.
+    expect([await color(stamped, 8, 5), await color(stamped, 84, 47)]).toEqual(['green', 'blue'])
+    await saveSiteOverlay(db, scope, siteId, modes)
+    expect(await siteOverlayEditor(db, scope, siteId)).toMatchObject({
+      logoLayout, logo: { box: { left: 832, top: 480, width: 128, height: 51 } },
+    })
+    await expect(saveSiteOverlay(db, scope, siteId, { ...modes, logoLayout: { ...logoLayout, size: -10 } }))
+      .rejects.toMatchObject({ code: 'invalid_input' })
+    expect((await getSiteOverlay(db, scope, siteId)).logoLayout).toEqual(logoLayout)
+    await saveSiteOverlay(db, scope, siteId, { ...modes, logoLayout: { left: 384, top: 256, size: 96 } })
+    expect(await restampImages(db, mediaDir, admin, jobId)).toBe(1)
+    const moved = await output()
+    expect([await color(moved, 40, 26), await color(moved, 84, 47)]).toEqual(['blue', 'green'])
+    await saveSiteOverlay(db, scope, siteId, { ...modes, logoLayout: null })
+    expect((await siteOverlayEditor(db, scope, siteId)).logo?.box).toEqual({ left: 26, top: 26, width: 200, height: 80 })
+    await saveSiteOverlay(db, scope, siteId, { ...modes, logoLayout })
+    await saveSiteOverlay(db, scope, siteId, { cover: 'none', inline: 'none', logo: null })
+    expect((await getSiteOverlay(db, scope, siteId)).logoLayout).toBeUndefined()
+  })
+
+  it('lưu độ mờ theo website, ẩn ở 0% và đóng lại được từ bản gốc', async () => {
+    const logoLayout = { left: 384, top: 256, size: 200, opacity: 0 }
+    const modes = { cover: 'logo', inline: 'logo' } as const
+    const { jobId, siteId, images } = await readyArticle(undefined, { cover: true, inline: 0 }, async id => {
+      await saveSiteOverlay(db, scope, id, { ...modes, logo: await logoFile(), logoLayout })
+    })
+    const output = async () => media((await image(images[0]!.id)).media_id!)
+    const original = await output()
+    expect(original.original_path).toBeNull()
+    expect(await color(await bytes(original.file_path), 44, 28)).toBe('green')
+    expect(await siteOverlayEditor(db, scope, siteId)).toMatchObject({ ...modes, logoLayout })
+    const change = (opacity: number) => saveSiteOverlay(db, scope, siteId, { ...modes, logoLayout: { ...logoLayout, opacity } })
+    await change(50)
+    for (const invalid of [-1, 50.5, 101]) await expect(change(invalid)).rejects.toMatchObject({ code: 'invalid_input' })
+    expect((await getSiteOverlay(db, scope, siteId)).logoLayout).toEqual({ ...logoLayout, opacity: 50 })
+    expect(await restampImages(db, mediaDir, admin, jobId)).toBe(1)
+    const faded = await bytes((await output()).file_path)
+    const rgb = await sharp(faded).extract({ left: 44, top: 28, width: 1, height: 1 }).removeAlpha().raw().toBuffer()
+    // Logo xanh dương trên nền #4a7, mỗi lớp đóng góp một nửa màu.
+    expect(Math.abs(rgb[1]! - 85)).toBeLessThan(12)
+    expect(Math.abs(rgb[2]! - 187)).toBeLessThan(12)
+  })
+
+  it('dùng cả hai lớp cho từng loại ảnh, đóng lại từ bản gốc và giữ khung ở độ mờ 0%', async () => {
+    const logoLayout = { left: 384, top: 480, size: 200, opacity: 100 }
+    const { siteId, images, jobId } = await readyArticle(undefined, { cover: true, inline: 1 }, async id => {
+      await saveSiteOverlay(db, scope, id, { cover: 'both', inline: 'none', logoLayout, logo: await logoFile(), frame: await frameFile() })
+    })
+    const read = async (slot: number) => media((await image(images.find(item => item.slot === slot)!.id)).media_id!)
+    const colors = async (slot: number) => {
+      const file = await bytes((await read(slot)).file_path)
+      return [await color(file, 3, 3), await color(file, 48, 27), await color(file, 44, 48)]
+    }
+    expect(await siteOverlayEditor(db, scope, siteId)).toMatchObject({ cover: 'both', inline: 'none', logoLayout })
+    expect(await colors(0)).toEqual(['red', 'green', 'blue'])
+    expect(await colors(1)).toEqual(['green', 'green', 'green'])
+    const original = (await read(0)).original_path!
+    expect(await color(await bytes(original), 44, 48)).toBe('green')
+    await saveSiteOverlay(db, scope, siteId, { cover: 'frame', inline: 'both' })
+    expect(await restampImages(db, mediaDir, admin, jobId)).toBe(2)
+    expect(await colors(0)).toEqual(['red', 'green', 'red'])
+    expect(await colors(1)).toEqual(['red', 'green', 'blue'])
+    await saveSiteOverlay(db, scope, siteId, { cover: 'both', inline: 'both', logoLayout: { ...logoLayout, opacity: 0 } })
+    expect(await restampImages(db, mediaDir, admin, jobId)).toBe(2)
+    expect(await colors(0)).toEqual(['red', 'green', 'red'])
+    expect(await colors(1)).toEqual(['red', 'green', 'red'])
+    expect((await read(0)).original_path).toBe(original)
   })
 
   it('worker lồng khung cho ảnh đại diện, đóng logo cho ảnh trong bài và giữ bản gốc không công khai', async () => {

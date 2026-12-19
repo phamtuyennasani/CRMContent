@@ -58,8 +58,12 @@ export async function saveOverlayAction(id: string, data: FormData) {
   try {
     const logo = await upload(data, 'logo', 'logo') ?? (data.get('remove-logo') ? null : undefined)
     const frame = await upload(data, 'frame', 'khung') ?? (data.get('remove-frame') ? null : undefined)
+    const logoLayout = data.has('logo-size') ? {
+      left: Number(data.get('logo-left') ?? NaN), top: Number(data.get('logo-top') ?? NaN), size: Number(data.get('logo-size')),
+      opacity: Number(data.get('logo-opacity') ?? 100),
+    } : data.has('reset-logo') ? null : undefined
     await saveSiteOverlay(db, scope, id, {
-      cover: field(data, 'cover') as OverlayMode, inline: field(data, 'inline') as OverlayMode,
+      cover: field(data, 'cover') as OverlayMode, inline: field(data, 'inline') as OverlayMode, logoLayout,
       ...(logo !== undefined && { logo }), ...(frame !== undefined && { frame }),
     })
   } catch (error) {

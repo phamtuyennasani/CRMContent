@@ -1,6 +1,7 @@
 import sharp from 'sharp'
 import { expect, test } from 'vitest'
 import { applyOverlay, frameSize, normalizeFrame, normalizeLogo, overlayPreview } from '../src/media/overlay.ts'
+import { findFrameWindow, logoPlacement } from '../src/media/overlay-layout.ts'
 
 const solid = (width: number, height: number, background: string, format: 'png' | 'webp' | 'jpeg' = 'png') =>
   sharp({ create: { width, height, channels: 4, background } })[format]().toBuffer()
@@ -52,6 +53,54 @@ test('khung: đưa về 1024 × 576, tự dò vùng trong suốt, từ chối kh
   await expect(normalizeFrame(await solid(1024, 576, '#c00', 'jpeg'))).rejects.toThrow('PNG hoặc WebP')
 })
 
+test('xem trước dùng cùng vùng trong suốt cho dữ liệu RGBA của canvas và kênh alpha của Sharp', async () => {
+  const hole = { left: 32, top: 24, width: 912, height: 384 }
+  const frame = await frameFile(frameSize, hole)
+  const pixels = await sharp(frame).ensureAlpha().raw().toBuffer()
+  expect(findFrameWindow(new Uint8ClampedArray(pixels), 4)).toEqual(hole)
+  expect((await normalizeFrame(frame)).window).toEqual(hole)
+})
+
+test('xem trước vừa cả logo ngang và dọc, không phóng to logo nhỏ', () => {
+  expect(logoPlacement(300, 100)).toEqual({ left: 26, top: 26, width: 225, height: 75 })
+  expect(logoPlacement(100, 200)).toEqual({ left: 26, top: 26, width: 46, height: 92 })
+  expect(logoPlacement(48, 32)).toEqual({ left: 26, top: 26, width: 48, height: 32 })
+})
+
+test('kéo logo tới mép và đổi kích thước giữ tỉ lệ trên ảnh mẫu và ảnh nhỏ', async () => {
+  const layout = { left: 904, top: 536, size: 120 }
+  expect(logoPlacement(600, 200, { left: 1110, top: 560, size: 120 }))
+    .toEqual({ left: 904, top: 536, width: 120, height: 40 })
+  expect(logoPlacement(300, 600, { left: -12, top: 200, size: 600 }))
+    .toEqual({ left: 0, top: 0, width: 288, height: 576 })
+  expect(logoPlacement(48, 24, { left: 0, top: 0, size: 200 }))
+    .toEqual({ left: 0, top: 0, width: 48, height: 24 })
+  const png = await normalizeLogo(await solid(2400, 800, '#0000ff'))
+  for (const scale of [1, 0.5]) {
+    const photo = await solid(1024 * scale, 576 * scale, '#00aa44', 'webp')
+    const stamped = await applyOverlay(photo, { kind: 'logo', png, layout })
+    expect(near(await pixel(stamped, 1000 * scale, 560 * scale), [0, 0, 255])).toBe(true)
+    expect(near(await pixel(stamped, 890 * scale, 560 * scale), [0, 170, 68])).toBe(true)
+    expect(near(await pixel(stamped, 1000 * scale, 520 * scale), [0, 170, 68])).toBe(true)
+  }
+})
+
+test('độ mờ nhân với độ đậm của từng điểm ảnh, kể cả logo không có kênh alpha', async () => {
+  const photo = await solid(1024, 576, '#ffffff', 'webp')
+  const layout = { left: 100, top: 100, size: 160 }
+  const stamp = (png: Buffer, opacity?: number) => applyOverlay(photo, { kind: 'logo', png, layout: { ...layout, opacity } })
+  const jpeg = await normalizeLogo(await solid(320, 160, '#142850', 'jpeg'))
+  expect(await stamp(jpeg, 0)).toEqual(photo)
+  expect(await stamp(jpeg, 100)).toEqual(await stamp(jpeg))
+  expect(near(await pixel(await stamp(jpeg, 50), 160, 140), [138, 148, 168], 8)).toBe(true)
+
+  const logo = await normalizeLogo(await solid(320, 160, '#14285080'))
+  const faded = await stamp(logo, 50)
+  expect(near(await pixel(faded, 160, 140), [196, 201, 211], 8)).toBe(true)
+  expect(near(await pixel(faded, 50, 50), [255, 255, 255], 4)).toBe(true)
+  expect(near(await pixel(await stamp(logo, 100), 160, 140), [138, 148, 168], 8)).toBe(true)
+})
+
 test('đóng logo ở góc trên bên trái, giữ nguyên kích thước ảnh', async () => {
   const photo = await solid(1024, 576, '#00aa44', 'webp')
   const png = await normalizeLogo(await solid(300, 100, '#0000ff'))
@@ -86,6 +135,25 @@ test('lồng khung: ảnh nằm trọn trong vùng trong suốt, khung phủ ph�
   expect(near(await pixel(small, 3, 3), [204, 0, 0])).toBe(true)
   expect(near(await pixel(small, 160, 70), [0, 170, 68])).toBe(true)
   expect(near(await pixel(small, 160, 170), [204, 0, 0])).toBe(true)
+})
+
+test('ghép logo lên viền khung theo tọa độ cả ảnh và giữ nguyên khung khi ẩn logo', async () => {
+  const frame = { kind: 'frame', ...await normalizeFrame(await frameFile(frameSize, { left: 100, top: 60, width: 824, height: 400 })) } as const
+  const png = await normalizeLogo(await solid(400, 160, '#0000ff'))
+  const layout = { left: 300, top: 480, size: 200 }
+  for (const scale of [1, 0.5]) {
+    const photo = await solid(1024 * scale, 576 * scale, '#00aa44', 'webp')
+    const stamp = (opacity: number) => applyOverlay(photo, {
+      kind: 'both', frame, logo: { kind: 'logo', png, layout: { ...layout, opacity } },
+    })
+    const stamped = await stamp(50)
+    expect(await sharp(stamped).metadata()).toMatchObject({ width: 1024 * scale, height: 576 * scale, format: 'webp' })
+    // Logo xanh dương 50% trên viền đỏ, ngoài logo vẫn là viền đỏ và ảnh xanh lá.
+    expect(near(await pixel(stamped, 400 * scale, 520 * scale), [102, 0, 128], 10)).toBe(true)
+    expect(near(await pixel(stamped, 600 * scale, 520 * scale), [204, 0, 0], 10)).toBe(true)
+    expect(near(await pixel(stamped, 400 * scale, 320 * scale), [0, 170, 68], 10)).toBe(true)
+    expect(await stamp(0)).toEqual(await applyOverlay(photo, frame))
+  }
 })
 
 test('ảnh xem thử là WebP rộng 640 px', async () => {

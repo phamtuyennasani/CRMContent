@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./image-size": "./src/media/image-size.ts",
+    "./overlay-layout": "./src/media/overlay-layout.ts",
     "./mode": "./src/mode.ts",
     "./outline-limit": "./src/writing/outline-limit.ts"
   },

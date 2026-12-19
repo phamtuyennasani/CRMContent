@@ -12,10 +12,11 @@ function Pines({ trees, color }: { trees: [number, number, number][], color: str
   )
 }
 
-export function LakeScene() {
+export function LakeScene({ still = false }: { still?: boolean }) {
   return (
-    <svg className={styles.scene} viewBox="0 0 560 160" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <path fill="#f7e6c6" d="M0 0h560v160H0z" />
+    <svg className={still ? undefined : styles.scene} viewBox={still ? '88 -56 384 216' : '0 0 560 160'}
+      preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <path fill="#f7e6c6" d="M0 -56h560v216H0z" />
       <circle className={styles.sun} cx="335" cy="54" r="34" fill="#f6ad50" />
       <g className={styles.clouds} fill="#fff6df">
         <path d="M61 33h113c-4-4-10-6-19-6-3-6-11-8-18-6-13-19-38-12-43 2-14-2-17 5-21 6-5 0-9 1-12 4Z" />

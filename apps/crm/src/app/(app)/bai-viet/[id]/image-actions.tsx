@@ -75,7 +75,7 @@ export function RestampButton({ jobId, locked }: { jobId: string, locked: string
         })}>Đóng lại</Button>
       </>}>
       <div className="stack">
-        <p>CRM đóng logo hoặc khung đang cài cho website lên các ảnh của bài, lấy từ bản gốc đã lưu nên không tốn tiền tạo ảnh. Nếu website đã tắt đóng ảnh, ảnh trở về bản gốc.</p>
+        <p>CRM áp dụng cài đặt logo và khung ảnh hiện tại của website cho các ảnh trong bài. CRM dùng lại ảnh gốc nên bạn không mất phí tạo ảnh mới. Nếu bạn đã tắt cả hai, ảnh sẽ trở về bản gốc.</p>
         <Notice>Mỗi ảnh có địa chỉ mới. Bài đã giao cần cập nhật ảnh trực tiếp trên website.</Notice>
         {error && <Notice tone="error">{error}</Notice>}
       </div>

@@ -196,21 +196,25 @@ $article = crmStoreArticleImages($payload[0], public_path('uploads/crm'), asset(
 
 ### 6.2 Đóng logo và lồng khung
 
-Mỗi website giữ tối đa một logo và một khung. Vào **Website → chọn website → Logo và khung ảnh** để tải tệp lên và chọn riêng cho **Ảnh đại diện** và **Ảnh trong bài**: không đóng, đóng logo hoặc lồng khung. Khi thêm website mới, bạn có thể tải logo ngay ở biểu mẫu; CRM bật đóng logo cho cả hai loại ảnh.
+Mỗi website giữ tối đa một logo và một khung. Vào **Website → chọn website → Logo và khung ảnh** để tải tệp lên. Trong **Cách áp dụng**, chọn **Không đóng**, **Đóng logo**, **Lồng khung** hoặc **Cả hai** riêng cho **Ảnh đại diện** và **Ảnh trong bài**. Khi thêm website mới, bạn có thể tải logo ngay ở biểu mẫu. CRM sẽ bật đóng logo cho cả hai loại ảnh.
 
 | Kiểu | Tệp nhận | Cách đóng |
 |---|---|---|
-| Logo | PNG nền trong suốt, WebP hoặc JPEG, tối đa 2 MB | Góc trên bên trái, cách mép 2,5%, nằm gọn trong 22% chiều rộng và 16% chiều cao ảnh |
+| Logo | PNG nền trong suốt, WebP hoặc JPEG, tối đa 2 MB | Kéo để chọn vị trí và kích thước. Mặc định ở góc trên bên trái, cách mép 2,5% chiều rộng, nằm gọn trong 22% chiều rộng và 16% chiều cao ảnh |
 | Khung | PNG hoặc WebP tỉ lệ 16:9, từ 1024 × 576 px, vùng giữa trong suốt, tối đa 2 MB | Ảnh được cắt và co cho vừa vùng trong suốt, khung phủ lên trên |
 
 - **Khung** cần có vùng trong suốt chiếm ít nhất 40% chiều rộng và 40% chiều cao. CRM tự tìm vùng này khi tải lên và báo lỗi nếu tệp sai tỉ lệ hoặc không có vùng trong suốt. Vì ảnh được co vào đúng vùng đó, dải dày của khung (ví dụ dải hotline ở đáy) không che mất nội dung ảnh.
-- **Xem thử**: sau khi lưu, trang cài đặt hiện ảnh mẫu đã đóng logo và đã lồng khung.
+- **Cả hai** dùng được khi đã chọn đủ hai tệp. CRM lồng khung trước rồi đặt logo lên trên. Bạn có thể kéo logo đến bất kỳ vị trí nào, kể cả trên viền khung. Khi gỡ một tệp, các ảnh đang chọn **Cả hai** chuyển sang dùng tệp còn lại. Bấm **Hoàn tác** trước khi lưu để khôi phục lựa chọn cũ.
+- **Xem trước** trên ảnh mẫu ngay khi chọn tệp. Chuyển giữa **Ảnh gốc**, **Logo**, **Khung ảnh** và **Cả hai** để so sánh. Để áp dụng cho ảnh thật, chọn trong **Cách áp dụng** rồi bấm **Lưu cài đặt ảnh**. Tệp mới chỉ được gửi lên khi lưu.
+- **Chỉnh logo** khi xem trước **Logo** hoặc **Cả hai**. Kéo logo đến vị trí cần đóng, kéo một góc hoặc dùng thanh **Kích thước** để thu phóng theo đúng tỉ lệ. Chọn logo rồi dùng phím mũi tên để dịch từng pixel, giữ Shift để dịch mỗi lần 10 px.
+- Kéo thanh **Độ mờ** sang trái để logo nhạt dần. Mức **100%** giữ nguyên độ đậm của tệp gốc. Mức **0%** ẩn logo nhưng vẫn giữ tệp và vị trí đã chọn. Nút **Đặt lại** đưa vị trí, kích thước và độ mờ về mặc định.
+- Vị trí, kích thước và độ mờ dùng chung cho các loại ảnh chọn **Đóng logo** hoặc **Cả hai** của cùng website. Độ mờ chỉ ảnh hưởng đến logo, kể cả khi chọn 0% thì khung vẫn hiển thị. CRM lưu tọa độ và độ dài cạnh lớn hơn trên ảnh mẫu 1024 × 576 px rồi điều chỉnh theo cỡ ảnh thực tế. Logo có thể thu nhỏ đến 16 px ở cạnh dài và phóng tối đa bằng tệp đã chuẩn hóa, trong giới hạn của ảnh mẫu.
 - **Áp dụng**: cài đặt dùng cho ảnh tạo sau khi lưu, gồm cả ảnh tạo lại. Việc đóng ảnh chạy trong CRM, không đưa vào prompt và không tính thêm phí. Nếu bước đóng lỗi, CRM vẫn lưu ảnh chưa đóng để không mất lượt tạo ảnh đã trả tiền.
 - **Bản gốc**: CRM lưu thêm bản chưa đóng cạnh tệp ảnh với đuôi `.orig.webp`. Bản này không được phát qua `/media` và cần được sao lưu cùng `MEDIA_DIR`.
 - **Đóng lại cho bài đã có ảnh**: mở bài, vào **Biên tập → Hình ảnh**, chọn **Đóng lại logo, khung**. CRM lấy bản gốc, đóng theo cài đặt hiện tại của website và không gọi API tạo ảnh. Nếu website đã tắt đóng ảnh, ảnh trở về bản gốc. Ảnh tạo trước khi có tính năng này không có bản gốc riêng nên được đóng trực tiếp lên tệp đang dùng.
 - **URL mới**: URL ảnh không đổi nội dung sau khi phát, nên mỗi lần đóng lại tạo tệp và URL mới. Ảnh cũ vẫn giữ URL cũ. Bài đã giao thành công cần được cập nhật ảnh trực tiếp trên website.
 
-Cài đặt nằm ở bảng `site_image_overlays`, đường dẫn bản gốc ở `media_files.original_path` (migration `0014_site_image_overlays`). Chạy `pnpm crm migrate` trước khi khởi động lại CRM và worker.
+Cài đặt nằm ở bảng `site_image_overlays`, đường dẫn bản gốc ở `media_files.original_path` (migration `0014_site_image_overlays`). Migration `0015_logo_layout` thêm cột `logo_layout`. Giá trị `NULL` giữ cách đóng mặc định cho các website hiện có. Migration `0016_combined_overlays` thêm lựa chọn `both` cho cả hai loại ảnh, giữ nguyên các lựa chọn cũ. Chạy `pnpm crm migrate` trước khi khởi động lại CRM và worker.
 
 ## 7. Key, hạn mức và giá
 

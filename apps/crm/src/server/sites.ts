@@ -1,7 +1,7 @@
 import 'server-only'
 import { cache } from 'react'
 import { notFound } from 'next/navigation'
-import { canUse, getSite, getSiteOverlay, listSites, ownerCustomerId, siteOverlayPreviews, type SiteScope } from '@crm/core'
+import { canUse, getSite, listSites, ownerCustomerId, siteOverlayEditor, type SiteScope } from '@crm/core'
 import { requirePage } from './session'
 import { runtime } from './runtime'
 import { missing, pageSize } from './customers'
@@ -28,12 +28,14 @@ export async function siteDetail(id: string) {
   return { site, companyAdmin, publicUrl: env.publicUrl.origin }
 }
 
-/** Cài đặt logo, khung của website kèm ảnh mẫu đã đóng để xem thử. */
+/** Chỉ gửi bản xem trước của các tệp, không gửi PNG gốc tới trình duyệt. */
 export async function siteOverlay(id: string) {
   const { db, scope } = await siteAccess()
-  const [settings, previews] = await Promise.all([getSiteOverlay(db, scope, id).catch(missing), siteOverlayPreviews(db, scope, id).catch(missing)])
-  const url = (image: Buffer | null) => image && 'data:image/webp;base64,' + image.toString('base64')
-  return { settings, previews: { logo: url(previews.logo), frame: url(previews.frame) } }
+  const { cover, inline, logo, frame, logoLayout } = await siteOverlayEditor(db, scope, id).catch(missing)
+  const layer = (file: typeof logo) => file && {
+    src: 'data:image/webp;base64,' + file.data.toString('base64'), box: file.box, width: file.width, height: file.height,
+  }
+  return { cover, inline, logoLayout, logo: layer(logo), frame: layer(frame) }
 }
 
 // Bỏ qua con trỏ không hợp lệ trước khi core giải mã JSON.

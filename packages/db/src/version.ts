@@ -2,7 +2,7 @@ import { sql } from 'kysely'
 import type { Database } from './client.ts'
 
 /** Tên file migration mới nhất. Test kiểm tra hằng số này khớp với thư mục migrations. */
-export const latestMigration = '0014_site_image_overlays'
+export const latestMigration = '0016_combined_overlays'
 
 /** Phiên bản schema đang có trong database, hoặc null nếu chưa cài. */
 export async function schemaVersion(db: Database): Promise<string | null> {
