@@ -177,7 +177,7 @@ button.thumb:hover { border-color: var(--accent); }
   position: absolute;
   inset: min(0px, 50% - 14px) min(0px, 50% - 14px);
 }
-.mark span {
+.mark [data-corner] {
   position: absolute;
   width: 12px;
   height: 12px;
@@ -194,14 +194,40 @@ button.thumb:hover { border-color: var(--accent); }
 .mark [data-corner=sw] { left: 0; bottom: 0; cursor: nesw-resize; }
 .mark [data-corner=se] { right: 0; bottom: 0; }
 .mark span:hover { background: var(--accent-soft); }
+.mark [data-turn] {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-card);
+  color: var(--accent);
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 1px 4px #0b302636;
+  cursor: grab;
+}
+.mark [data-turn]:active { cursor: grabbing; }
+.mark [data-turn]::before { content: ''; position: absolute; background: var(--accent); }
+.mark [data-turn=s] { top: calc(100% + 28px); }
+.mark [data-turn=n] { top: -28px; }
+.mark [data-turn=e] { left: calc(100% + 28px); }
+.mark [data-turn=w] { left: -28px; }
+.mark [data-turn=s]::before { width: 1.5px; height: 16px; bottom: 100%; }
+.mark [data-turn=n]::before { width: 1.5px; height: 16px; top: 100%; }
+.mark [data-turn=e]::before { width: 16px; height: 1.5px; right: 100%; }
+.mark [data-turn=w]::before { width: 16px; height: 1.5px; left: 100%; }
 /* Giữ khoảng trống ở giữa để vẫn kéo được logo nhỏ bằng ngón tay. */
 @container mark (width < 24px) or (height < 24px) {
   .mark [data-corner=ne], .mark [data-corner=sw] { display: none; }
 }
 @container mark (width < 48px) and (height < 48px) {
-  .mark span:not([data-corner=se]) { display: none; }
+  .mark [data-corner]:not([data-corner=se]) { display: none; }
   .mark [data-corner=se] { right: -8px; bottom: -8px; }
-  .mark span::after { inset: -4px -12px -12px -4px; }
+  .mark [data-corner]::after { inset: -4px -12px -12px -4px; }
 }
 .sizing {
   display: grid;
@@ -222,6 +248,11 @@ button.thumb:hover { border-color: var(--accent); }
   touch-action: pan-y;
 }
 .sizing output { min-width: 92px; text-align: end; color: var(--ink); }
+.angle { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.angle output { min-width: 44px; }
+.angle button { display: grid; place-items: center; width: 32px; height: 32px; color: var(--accent); border-radius: 8px; }
+.angle button:disabled { color: var(--ink-disabled); }
+.angle button:enabled:hover { background: var(--accent-tint); }
 .help {
   display: flex;
   gap: 8px;
@@ -260,8 +291,9 @@ button.thumb:hover { border-color: var(--accent); }
 @container (width < 368px) {
   .sizing { grid-template-columns: 1fr auto; gap: 4px 12px; margin-top: 12px; }
   .sizing input { grid-column: 1 / -1; height: 40px; outline-offset: 0; border-radius: var(--radius-8); }
-  .sizing input:first-of-type { grid-row: 2; }
-  .sizing input:last-of-type { grid-row: 4; }
+  .sizing input:nth-of-type(1) { grid-row: 2; }
+  .sizing input:nth-of-type(2) { grid-row: 4; }
+  .sizing input:nth-of-type(3) { grid-row: 6; }
   .settings footer { flex-direction: column; align-items: start; }
   .settings footer :global(.btn), .preview .samples { width: 100%; }
   .samples button { flex: 1 0 auto; padding-inline: 4px; min-height: 40px; }

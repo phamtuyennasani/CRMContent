@@ -61,6 +61,7 @@ export async function saveOverlayAction(id: string, data: FormData) {
     const logoLayout = data.has('logo-size') ? {
       left: Number(data.get('logo-left') ?? NaN), top: Number(data.get('logo-top') ?? NaN), size: Number(data.get('logo-size')),
       opacity: Number(data.get('logo-opacity') ?? 100),
+      rotation: Number(data.get('logo-rotation') ?? 0),
     } : data.has('reset-logo') ? null : undefined
     await saveSiteOverlay(db, scope, id, {
       cover: field(data, 'cover') as OverlayMode, inline: field(data, 'inline') as OverlayMode, logoLayout,

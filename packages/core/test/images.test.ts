@@ -372,6 +372,28 @@ describeDb('sửa từng ảnh của bài', () => {
     expect(Math.abs(rgb[2]! - 187)).toBeLessThan(12)
   })
 
+  it('lưu góc xoay theo website, áp dụng khi tạo ảnh và khi đóng lại', async () => {
+    const modes = { cover: 'both', inline: 'logo' } as const
+    const logoLayout = { left: 384, top: 160, size: 200, opacity: 100, rotation: 90 }
+    const { siteId, images, jobId } = await readyArticle(undefined, { cover: true, inline: 1 }, async id => {
+      await saveSiteOverlay(db, scope, id, { ...modes, logoLayout, logo: await logoFile(), frame: await frameFile() })
+    })
+    const output = async () => Promise.all(images.map(async item => {
+      const photo = await bytes((await media((await image(item.id)).media_id!)).file_path)
+      return [await color(photo, 40, 30), await color(photo, 51, 19)]
+    }))
+    const turn = (rotation: number) => saveSiteOverlay(db, scope, siteId, { ...modes, logoLayout: { ...logoLayout, rotation } })
+    for (const invalid of [-181, 4.5, 181, NaN]) await expect(turn(invalid)).rejects.toMatchObject({ code: 'invalid_input' })
+    expect(await siteOverlayEditor(db, scope, siteId)).toMatchObject({
+      logoLayout, logo: { box: { left: 384, top: 160, width: 80, height: 200 } },
+    })
+    expect(await output()).toEqual([['blue', 'green'], ['blue', 'green']])
+    await turn(-180)
+    expect((await getSiteOverlay(db, scope, siteId)).logoLayout?.rotation).toBe(-180)
+    expect(await restampImages(db, mediaDir, admin, jobId)).toBe(2)
+    expect(await output()).toEqual([['green', 'blue'], ['green', 'blue']])
+  })
+
   it('dùng cả hai lớp cho từng loại ảnh, đóng lại từ bản gốc và giữ khung ở độ mờ 0%', async () => {
     const logoLayout = { left: 384, top: 480, size: 200, opacity: 100 }
     const { siteId, images, jobId } = await readyArticle(undefined, { cover: true, inline: 1 }, async id => {

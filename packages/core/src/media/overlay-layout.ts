@@ -15,36 +15,58 @@ export const logoMaxSide = 600
 export const logoMinSize = 16
 /** Mặc định ở góc trên bên trái. Lưu một cạnh để không làm méo logo khi điều chỉnh. */
 export const logoBox = { width: 0.22, height: 0.16, margin: 0.025 } as const
-/** opacity là phần trăm độ đậm của logo gốc. Cài đặt cũ mặc định giữ nguyên 100%. */
-export interface LogoLayout { left: number, top: number, size: number, opacity?: number }
+/** left/top là góc vùng bao sau khi xoay. size là cạnh dài của logo trước khi xoay.
+ * Góc dương theo chiều kim đồng hồ. Logo cũ có góc 0° và độ đậm mặc định 100%. */
+export interface LogoLayout { left: number, top: number, size: number, opacity?: number, rotation?: number }
 
 export function validLogoLayout(value: unknown): value is LogoLayout {
   if (!value || typeof value !== 'object') return false
-  const { left, top, size, opacity } = value as LogoLayout
+  const { left, top, size, opacity, rotation } = value as LogoLayout
   return Number.isInteger(left) && left >= 0 && left < frameSize.width
     && Number.isInteger(top) && top >= 0 && top < frameSize.height
     && Number.isInteger(size) && size >= logoMinSize && size <= logoMaxSide
     && (opacity === undefined || (Number.isInteger(opacity) && opacity >= 0 && opacity <= 100))
+    && (rotation === undefined || (Number.isInteger(rotation) && rotation >= -180 && rotation <= 180))
 }
 
-export function maxLogoSize(width: number, height: number) {
+function rotatedSize(width: number, height: number, rotation: number) {
+  const angle = rotation * Math.PI / 180
+  const cos = Math.abs(Math.cos(angle))
+  const sin = Math.abs(Math.sin(angle))
+  return { width: width * cos + height * sin, height: width * sin + height * cos }
+}
+
+export function maxLogoSize(width: number, height: number, rotation = 0, frame: { width: number, height: number } = frameSize) {
   const longest = Math.max(width, height)
-  return Math.min(logoMaxSide, longest, Math.floor(longest * frameSize.height / height))
+  const bounds = rotatedSize(width, height, rotation)
+  const fit = Math.min(frame.width / bounds.width, frame.height / bounds.height)
+  return Math.min(logoMaxSide, longest, Math.floor(longest * fit + 1e-9))
 }
 
-/** Vị trí logo trên ảnh mẫu. Giữ nguyên kích thước khi logo nhỏ hơn ô cho phép. */
-export function logoPlacement(width: number, height: number, layout?: LogoLayout | null): FrameWindow {
+/** Tính cả kích thước logo lẫn vùng bao để trình duyệt và bộ ghép ảnh cùng giới hạn vị trí. */
+export function logoGeometry(width: number, height: number, layout?: LogoLayout | null) {
   const margin = Math.round(frameSize.width * logoBox.margin)
+  const rotation = layout?.rotation ?? 0
+  const maxSize = maxLogoSize(width, height, rotation)
   const scale = layout
-    ? Math.min(maxLogoSize(width, height), Math.max(logoMinSize, Math.round(layout.size))) / Math.max(width, height)
+    ? Math.min(maxSize, Math.max(logoMinSize, Math.round(layout.size))) / Math.max(width, height)
     : Math.min(1, Math.round(frameSize.width * logoBox.width) / width, Math.round(frameSize.height * logoBox.height) / height)
   const w = Math.max(1, Math.round(width * scale))
   const h = Math.max(1, Math.round(height * scale))
+  const bounds = rotatedSize(w, h, rotation)
+  const boxWidth = Math.round(bounds.width)
+  const boxHeight = Math.round(bounds.height)
+  const left = Math.max(0, Math.min(frameSize.width - boxWidth, Math.round(layout?.left ?? margin)))
+  const top = Math.max(0, Math.min(frameSize.height - boxHeight, Math.round(layout?.top ?? margin)))
   return {
-    left: Math.max(0, Math.min(frameSize.width - w, Math.round(layout?.left ?? margin))),
-    top: Math.max(0, Math.min(frameSize.height - h, Math.round(layout?.top ?? margin))),
-    width: w, height: h,
+    width: w, height: h, maxSize,
+    box: { left, top, width: boxWidth, height: boxHeight },
+    layout: { left, top, size: Math.max(w, h), opacity: layout?.opacity ?? 100, rotation },
   }
+}
+
+export function logoPlacement(width: number, height: number, layout?: LogoLayout | null): FrameWindow {
+  return logoGeometry(width, height, layout).box
 }
 
 /** Pixel có alpha dưới mức này cần ảnh ở phía sau. */

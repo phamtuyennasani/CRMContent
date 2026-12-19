@@ -51,7 +51,7 @@ export async function getSiteOverlay(db: Database, scope: SiteScope, siteId: str
 export async function saveSiteOverlay(db: Database, scope: SiteScope, siteId: string, input: SiteOverlayInput): Promise<void> {
   if (!isMode(input.cover) || !isMode(input.inline)) throw new UserError('invalid_input', 'Chọn cách đóng ảnh hợp lệ.')
   const layout = input.logoLayout
-  if (layout != null && !validLogoLayout(layout)) throw new UserError('invalid_input', 'Vị trí, kích thước hoặc độ mờ logo không hợp lệ.')
+  if (layout != null && !validLogoLayout(layout)) throw new UserError('invalid_input', 'Vị trí, kích thước, góc xoay hoặc độ mờ logo không hợp lệ.')
   // Xử lý ảnh trước, ngoài transaction.
   const logo = input.logo ? await normalizeLogo(input.logo) : input.logo
   const frame = input.frame ? await normalizeFrame(input.frame) : input.frame
@@ -70,7 +70,7 @@ export async function saveSiteOverlay(db: Database, scope: SiteScope, siteId: st
       cover_mode: input.cover, inline_mode: input.inline,
       ...(logo !== undefined && { logo }),
       ...((logo !== undefined || layout !== undefined) && { logo_layout: layout
-        ? JSON.stringify({ left: layout.left, top: layout.top, size: layout.size, opacity: layout.opacity }) : null }),
+        ? JSON.stringify({ left: layout.left, top: layout.top, size: layout.size, opacity: layout.opacity, rotation: layout.rotation }) : null }),
       ...(frame !== undefined && { frame: frame?.png ?? null, frame_window: frame ? JSON.stringify(frame.window) : null }),
     }
     // Không dùng INSERT ... ON DUPLICATE KEY UPDATE: MySQL kiểm tra ràng buộc CHECK trên dòng định chèn (chưa có tệp) trước khi chuyển sang cập nhật.

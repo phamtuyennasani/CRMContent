@@ -1,6 +1,9 @@
 import sharp, { type OverlayOptions } from 'sharp'
 import { UserError } from '../errors.ts'
-import { findFrameWindow, frameSize, logoBox, logoMaxSide, logoPlacement, overlayFileBytes, type FrameWindow, type LogoLayout } from './overlay-layout.ts'
+import {
+  findFrameWindow, frameSize, logoBox, logoGeometry, logoMaxSide, logoPlacement, maxLogoSize,
+  overlayFileBytes, type FrameWindow, type LogoLayout,
+} from './overlay-layout.ts'
 
 export { frameSize, logoBox, logoMaxSide, overlayFileBytes, type FrameWindow, type LogoLayout }
 export { overlayModes, type OverlayMode } from './overlay-layout.ts'
@@ -72,16 +75,29 @@ export async function applyOverlay(original: Buffer, overlay: ImageOverlay): Pro
     layers.push({ input: photo, left, top }, { input: border, left: 0, top: 0 })
   }
   if (logo && logo.layout?.opacity !== 0) {
-    const { layout } = logo
+    const mark = sharp(logo.png)
+    let { layout } = logo
     const opacity = layout?.opacity ?? 100
     const margin = Math.max(1, Math.round(width * logoBox.margin))
     // Tọa độ tính trên ảnh mẫu 1024 × 576. Cỡ ảnh thật có thể nhỏ hơn và lệch một pixel khi cắt.
-    const side = layout && Math.max(1, Math.round(layout.size * Math.min(width / frameSize.width, height / frameSize.height)))
-    const { data, info } = await sharp(logo.png).resize({
-      width: side ? Math.min(width, side) : Math.max(1, Math.round(width * logoBox.width)),
-      height: side ? Math.min(height, side) : Math.max(1, Math.round(height * logoBox.height)),
-      fit: 'inside', withoutEnlargement: true,
-    }).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    const scale = Math.min(width / frameSize.width, height / frameSize.height)
+    let target: { width: number, height: number }
+    if (layout?.rotation) {
+      const source = await mark.metadata()
+      const limit = maxLogoSize(source.width, source.height, layout.rotation, { width, height })
+      layout = logoGeometry(source.width, source.height, layout).layout
+      const side = Math.max(1, Math.min(limit, Math.round(layout.size * scale)))
+      target = { width: side, height: side }
+    } else if (layout) {
+      const side = Math.max(1, Math.round(layout.size * scale))
+      target = { width: Math.min(width, side), height: Math.min(height, side) }
+    } else {
+      target = { width: Math.max(1, Math.round(width * logoBox.width)), height: Math.max(1, Math.round(height * logoBox.height)) }
+    }
+    const resized = mark.resize({ ...target, fit: 'inside', withoutEnlargement: true })
+    // Chỉ xoay logo, để trống bốn góc cho ảnh và khung bên dưới hiện qua.
+    if (layout?.rotation) resized.rotate(layout.rotation, { background: '#00000000' })
+    const { data, info } = await resized.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
     // Chỉ nhân kênh alpha sau khi thu ảnh, giữ nền trong suốt và các cạnh đã bán trong suốt.
     if (opacity < 100) {
       for (let i = 3; i < data.length; i += 4) data[i] = Math.round(data[i]! * opacity / 100)

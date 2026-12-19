@@ -1,14 +1,14 @@
 'use client'
 
 import { useRef, useState, type ReactNode } from 'react'
-import { logoBox, logoPlacement, overlayModes, usesLayer, type LogoLayout, type OverlayMode } from '@crm/core/overlay-layout'
+import { logoBox, logoGeometry, overlayModes, usesLayer, type LogoLayout, type OverlayMode } from '@crm/core/overlay-layout'
 import { Button } from '@/components/ui'
 import { Info18, Save, Trash15 } from '@/components/icons'
 import { Feedback, useMutation } from '@/components/customers/forms'
 import { saveOverlayAction } from '@/app/(app)/website/actions'
 import type { siteOverlay } from '@/server/sites'
 import { kinds, readLayer, type Kind, type Layer } from './overlay-file'
-import { LogoControls, LogoHandle, layoutOf, position } from './logo-editor'
+import { LogoControls, LogoHandle, position } from './logo-editor'
 import styles from './overlay.module.css'
 
 type Settings = Awaited<ReturnType<typeof siteOverlay>>
@@ -111,9 +111,9 @@ function Preview({ mode, onChange, logo, frame, children, editor }: {
   const canCombine = !!logo.layer && !!frame.layer
   const captions = {
     none: 'Ảnh mẫu gốc · 1024 × 576 px · 16:9',
-    logo: logo.layer ? 'Kéo logo để di chuyển. Kéo một góc để đổi kích thước.' : 'Logo mặc định nằm ở góc trên bên trái',
+    logo: logo.layer ? 'Kéo logo để di chuyển, kéo góc để đổi cỡ, kéo nút tròn để xoay.' : 'Logo mặc định nằm ở góc trên bên trái',
     frame: border ? 'Ảnh được cắt và thu vừa vùng trong suốt của khung' : 'Tải khung lên để xem ảnh nằm trong vùng trong suốt',
-    both: 'Logo nằm trên khung. Kéo để di chuyển, kéo góc để đổi cỡ.',
+    both: 'Logo nằm trên khung. Kéo góc để đổi cỡ, kéo nút tròn để xoay.',
   }
   const caption = asset?.selection && !asset.layer
     ? asset.selection.error ? 'Chọn tệp hợp lệ để xem trước' : 'Đang đọc ảnh…'
@@ -148,7 +148,7 @@ function Preview({ mode, onChange, logo, frame, children, editor }: {
           {editing && <span className="visually-hidden"> Dùng phím mũi tên để di chuyển, giữ Shift để đi nhanh hơn.</span>}
         </span>
         {editing && <button type="button" disabled={editing.disabled || !editing.layout} onClick={() => editing.onChange(null)}
-          title="Đặt lại vị trí, kích thước và độ mờ logo">Đặt lại</button>}
+          title="Đặt lại vị trí, kích thước, góc xoay và độ mờ logo">Đặt lại</button>}
       </figcaption>
     </figure>
     {editing && <LogoControls {...editing} />}
@@ -170,7 +170,8 @@ export function OverlayForm({ siteId, settings, children }: { siteId: string, se
   const [values, setValues] = useState({ cover: settings.cover, inline: settings.inline })
   const [showResult, setShowResult] = useState(false)
   const [layout, setLayout] = useState<LogoLayout | null>(settings.logoLayout)
-  const box = logo.layer && logoPlacement(logo.layer.width, logo.layer.height, layout)
+  const geometry = logo.layer && logoGeometry(logo.layer.width, logo.layer.height, layout)
+  const placed = geometry && layout ? geometry.layout : null
   // Gỡ tệp nào thì chỉ tắt lớp đó. Giữ lựa chọn ban đầu tới khi lưu để có thể hoàn tác.
   function available(mode: OverlayMode): OverlayMode {
     const hasLogo = usesLayer(mode, 'logo') && logo.layer
@@ -179,7 +180,7 @@ export function OverlayForm({ siteId, settings, children }: { siteId: string, se
   }
   const { pending, result, submit } = useMutation(saveOverlayAction.bind(null, siteId), () => {
     setValues({ cover: available(values.cover), inline: available(values.inline) })
-    setLayout(box && layout ? layoutOf(box, layout.opacity) : null)
+    setLayout(placed)
     logo.reset()
     frame.reset()
   })
@@ -194,12 +195,13 @@ export function OverlayForm({ siteId, settings, children }: { siteId: string, se
   }} onChange={() => setShowResult(false)}>
     <fieldset className={`card ${styles.settings}`} disabled={pending}>
       <legend className="visually-hidden">Logo và khung ảnh</legend>
-      {box && layout ? <>
-        <input type="hidden" name="logo-left" value={box.left} />
-        <input type="hidden" name="logo-top" value={box.top} />
-        <input type="hidden" name="logo-size" value={layoutOf(box).size} />
-        <input type="hidden" name="logo-opacity" value={layout.opacity ?? 100} />
-      </> : box && settings.logoLayout && <input type="hidden" name="reset-logo" value="1" />}
+      {placed ? <>
+        <input type="hidden" name="logo-left" value={placed.left} />
+        <input type="hidden" name="logo-top" value={placed.top} />
+        <input type="hidden" name="logo-size" value={placed.size} />
+        <input type="hidden" name="logo-opacity" value={placed.opacity} />
+        <input type="hidden" name="logo-rotation" value={placed.rotation} />
+      </> : geometry && settings.logoLayout && <input type="hidden" name="reset-logo" value="1" />}
       <header>
         <h2>Tệp nhận diện</h2>
         <span>Tối đa 2 MB mỗi tệp</span>
@@ -240,8 +242,8 @@ export function OverlayForm({ siteId, settings, children }: { siteId: string, se
       </footer>
     </fieldset>
     <Preview mode={preview === 'both' ? available(preview) : preview} logo={logo} frame={frame} onChange={setPreview}
-      editor={box && logo.layer ? {
-        logo: logo.layer, box, layout, disabled: pending,
+      editor={geometry && logo.layer ? {
+        logo: logo.layer, geometry, layout, disabled: pending,
         onChange: next => { setLayout(next); setShowResult(false) },
       } : null}>{children}</Preview>
   </form>

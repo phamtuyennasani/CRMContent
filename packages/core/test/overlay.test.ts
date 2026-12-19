@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import { expect, test } from 'vitest'
 import { applyOverlay, frameSize, normalizeFrame, normalizeLogo, overlayPreview } from '../src/media/overlay.ts'
-import { findFrameWindow, logoPlacement } from '../src/media/overlay-layout.ts'
+import { findFrameWindow, logoGeometry, logoPlacement } from '../src/media/overlay-layout.ts'
 
 const solid = (width: number, height: number, background: string, format: 'png' | 'webp' | 'jpeg' = 'png') =>
   sharp({ create: { width, height, channels: 4, background } })[format]().toBuffer()
@@ -82,6 +82,48 @@ test('kéo logo tới mép và đổi kích thước giữ tỉ lệ trên ảnh
     expect(near(await pixel(stamped, 1000 * scale, 560 * scale), [0, 0, 255])).toBe(true)
     expect(near(await pixel(stamped, 890 * scale, 560 * scale), [0, 170, 68])).toBe(true)
     expect(near(await pixel(stamped, 1000 * scale, 520 * scale), [0, 170, 68])).toBe(true)
+  }
+})
+
+test('vùng bao logo xoay nằm trọn trong ảnh và không đổi tỉ lệ', () => {
+  const layout = { left: 980, top: 560, size: 600 }
+  expect(logoPlacement(600, 200, { ...layout, rotation: 90 })).toEqual({ left: 832, top: 0, width: 192, height: 576 })
+  expect(logoGeometry(600, 600, { ...layout, rotation: -45 })).toMatchObject({
+    width: 407, height: 407, box: { left: 448, top: 0, width: 576, height: 576 },
+  })
+  for (let rotation = -180; rotation <= 180; rotation++) {
+    const box = logoPlacement(590, 512, { ...layout, rotation })
+    expect(box.left + box.width).toBeLessThanOrEqual(frameSize.width)
+    expect(box.top + box.height).toBeLessThanOrEqual(frameSize.height)
+  }
+})
+
+test('góc dương xoay theo chiều kim đồng hồ, giữ độ mờ và các góc trong suốt trên ảnh nhỏ', async () => {
+  const png = await normalizeLogo(await solid(200, 40, '#0000ff', 'jpeg'))
+  const layout = { left: 200, top: 100, size: 200, opacity: 50 }
+  for (const scale of [1, 0.5]) {
+    const photo = await solid(1024 * scale, 576 * scale, '#ffffff')
+    const stamp = (rotation?: number) => applyOverlay(photo, { kind: 'logo', png, layout: { ...layout, rotation } })
+    expect(await stamp(0)).toEqual(await stamp())
+    for (const rotation of [-45, 45]) {
+      const stamped = await stamp(rotation)
+      const at = (x: number, y: number) => pixel(stamped, x * scale, y * scale)
+      expect(near(await at(240, rotation > 0 ? 140 : 230), [128, 128, 255], 12)).toBe(true)
+      expect(near(await at(240, rotation > 0 ? 230 : 140), [255, 255, 255], 10)).toBe(true)
+    }
+  }
+})
+
+test('logo lớn xoay sát mép vẫn ghép được với khung, kể cả khi làm tròn trên ảnh nhỏ', async () => {
+  const png = await normalizeLogo(await solid(600, 600, '#0000ff'))
+  const frame = await normalizeFrame(await frameFile(frameSize, { left: 50, top: 40, width: 924, height: 496 }))
+  const layout = { left: 448, top: 0, size: 600, rotation: 45 }
+  for (const [width, height] of [[1024, 576], [512, 288], [96, 54]] as const) {
+    const photo = await solid(width, height, '#00aa44')
+    const stamped = await applyOverlay(photo, { kind: 'both', frame: { kind: 'frame', ...frame }, logo: { kind: 'logo', png, layout } })
+    expect(await sharp(stamped).metadata()).toMatchObject({ width, height })
+    expect(near(await pixel(stamped, Math.round(width * .72), Math.round(height / 2)), [0, 0, 255])).toBe(true)
+    expect(near(await pixel(stamped, 1, 1), [204, 0, 0])).toBe(true)
   }
 })
 

@@ -1,8 +1,7 @@
-import { useRef, type PointerEvent } from 'react'
-import {
-  frameSize, logoMinSize, logoPlacement, maxLogoSize, type FrameWindow, type LogoLayout,
-} from '@crm/core/overlay-layout'
+import { useRef, useState, type PointerEvent } from 'react'
+import { frameSize, logoMinSize, type FrameWindow, type LogoLayout } from '@crm/core/overlay-layout'
 import type { Layer } from './overlay-file'
+import { handleSide, resizedLogo, rotatedLogo, type Geometry } from './logo-transform'
 import styles from './overlay.module.css'
 
 export function position(box: FrameWindow) {
@@ -12,19 +11,16 @@ export function position(box: FrameWindow) {
   }
 }
 
-export function layoutOf(box: FrameWindow, opacity = 100): LogoLayout {
-  return { left: box.left, top: box.top, size: Math.max(box.width, box.height), opacity }
-}
-
 type EditorProps = {
   logo: Layer
-  box: FrameWindow
+  geometry: Geometry
   layout: LogoLayout | null
   onChange: (value: LogoLayout | null) => void
   disabled: boolean
 }
 type Drag = {
-  id: number, x: number, y: number, bounds: DOMRect, box: FrameWindow, before: LogoLayout | null, corner?: string
+  id: number, x: number, y: number, bounds: DOMRect, origin: Geometry, before: LogoLayout | null,
+  corner?: string, turning: boolean
 }
 
 const corners = ['nw', 'ne', 'sw', 'se']
@@ -32,88 +28,106 @@ const arrows: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 }
 
-export function LogoHandle({ logo, box, layout, onChange, disabled }: EditorProps) {
-  const drag = useRef<Drag | null>(null)
+function TurnIcon() {
+  return <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 3v5h5M3.5 8a6.8 6.8 0 1 1 .4 5" />
+  </svg>
+}
 
-  function update(next: LogoLayout) {
-    const placed = logoPlacement(logo.width, logo.height, next)
-    onChange(layoutOf(placed, layout?.opacity))
-  }
+export function LogoHandle({ logo, geometry, layout, onChange, disabled }: EditorProps) {
+  const drag = useRef<Drag | null>(null)
+  const [turnSide, setTurnSide] = useState<string>()
+  const { box, width, height, layout: placed } = geometry
+  const side = turnSide ?? handleSide(geometry)
 
   function start(event: PointerEvent<HTMLButtonElement>) {
     if (event.button !== 0 || !event.isPrimary || drag.current) return
     const target = event.currentTarget
+    const handle = (event.target as Element).closest('[data-corner], [data-turn]')
+    const turning = !!handle?.hasAttribute('data-turn')
+    if (turning) setTurnSide(side)
     target.setPointerCapture(event.pointerId)
     drag.current = {
-      id: event.pointerId, x: event.clientX, y: event.clientY, box, before: layout,
-      bounds: target.parentElement!.getBoundingClientRect(), corner: (event.target as HTMLElement).dataset.corner,
+      id: event.pointerId, x: event.clientX, y: event.clientY, origin: geometry, before: layout,
+      bounds: target.parentElement!.getBoundingClientRect(), corner: handle?.getAttribute('data-corner') ?? undefined, turning,
     }
   }
 
   function move(event: PointerEvent<HTMLButtonElement>) {
     const current = drag.current
     if (!current || current.id !== event.pointerId || disabled) return
-    const { bounds, corner, box: origin } = current
-    const dx = (event.clientX - current.x) * frameSize.width / bounds.width
-    const dy = (event.clientY - current.y) * frameSize.height / bounds.height
-    const { left, top, width, height } = origin
-    const longest = Math.max(width, height)
-    if (!corner) {
-      update({ left: left + dx, top: top + dy, size: longest })
+    const { bounds, corner, origin } = current
+    if (current.turning) {
+      const { box } = origin
+      const cx = bounds.left + (box.left + box.width / 2) * bounds.width / frameSize.width
+      const cy = bounds.top + (box.top + box.height / 2) * bounds.height / frameSize.height
+      const delta = Math.atan2(event.clientY - cy, event.clientX - cx) - Math.atan2(current.y - cy, current.x - cx)
+      const step = event.shiftKey ? 15 : 1
+      const angle = Math.round((origin.layout.rotation + delta * 180 / Math.PI) / step) * step
+      onChange(rotatedLogo(logo, origin, (angle + 540) % 360 - 180, current.before?.size))
       return
     }
-    // Chiếu chuyển động lên đường chéo để giữ tỉ lệ và giữ cố định góc đối diện.
-    const west = corner.endsWith('w')
-    const north = corner.startsWith('n')
-    const factor = 1 + ((west ? -dx : dx) * width + (north ? -dy : dy) * height) / (width ** 2 + height ** 2)
-    const limitX = (west ? left + width : frameSize.width - left) / width
-    const limitY = (north ? top + height : frameSize.height - top) / height
-    const size = Math.round(longest * Math.min(factor, limitX, limitY))
-    const next = logoPlacement(logo.width, logo.height, { left, top, size })
-    update({
-      left: west ? left + width - next.width : left,
-      top: north ? top + height - next.height : top, size,
-    })
+    const dx = (event.clientX - current.x) * frameSize.width / bounds.width
+    const dy = (event.clientY - current.y) * frameSize.height / bounds.height
+    if (corner) onChange(resizedLogo(logo, origin, corner, dx, dy))
+    else onChange({ ...origin.layout, left: origin.box.left + dx, top: origin.box.top + dy })
+  }
+
+  function finish() {
+    drag.current = null
+    setTurnSide(undefined)
   }
 
   function cancel() {
     if (drag.current) onChange(drag.current.before)
-    drag.current = null
+    finish()
   }
 
-  return <button type="button" data-drag-handle disabled={disabled} className={styles.mark} style={position(box)}
+  // Xoay quanh tâm vùng bao. Viền chọn và bốn góc cùng xoay với logo.
+  const style = position({
+    left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height,
+  })
+  return <button type="button" data-drag-handle disabled={disabled} className={styles.mark}
+    style={{ ...style, transform: `rotate(${placed.rotation}deg)` }}
     aria-label="Di chuyển logo" aria-describedby="logo-instructions"
-    onPointerDown={start} onPointerMove={move} onPointerCancel={cancel}
-    onLostPointerCapture={() => { drag.current = null }}
+    onPointerDown={start} onPointerMove={move} onPointerCancel={cancel} onLostPointerCapture={finish}
     onKeyDown={event => {
       if (event.key === 'Escape') { cancel(); return }
       const direction = arrows[event.key]
       if (!direction) return
       event.preventDefault()
       const step = event.shiftKey ? 10 : 1
-      update({ ...layoutOf(box), left: box.left + direction[0] * step, top: box.top + direction[1] * step })
+      onChange({ ...placed, left: box.left + direction[0] * step, top: box.top + direction[1] * step })
     }}>
-    <img src={logo.src} draggable={false} alt="" style={{ opacity: (layout?.opacity ?? 100) / 100 }} />
+    <img src={logo.src} draggable={false} alt="" style={{ opacity: placed.opacity / 100 }} />
     {corners.map(corner => <span key={corner} aria-hidden="true" data-corner={corner} />)}
+    <span data-turn={side} aria-hidden="true" title="Kéo để xoay logo. Giữ Shift để xoay từng 15°"><TurnIcon /></span>
   </button>
 }
 
-export function LogoControls({ logo, box, layout, onChange, disabled }: EditorProps) {
-  const { size } = layoutOf(box)
-  const opacity = layout?.opacity ?? 100
+export function LogoControls({ logo, geometry, layout, onChange, disabled }: EditorProps) {
+  const { width, height, maxSize, layout: placed } = geometry
+  const { size, opacity, rotation } = placed
+  const turn = (degrees: number) => onChange(rotatedLogo(logo, geometry, degrees, layout?.size))
   return <div className={styles.sizing}>
     <label htmlFor="logo-size">Kích thước</label>
-    <input id="logo-size" type="range" min={logoMinSize} max={maxLogoSize(logo.width, logo.height)}
-      value={size} disabled={disabled} aria-valuetext={`${box.width} × ${box.height} px`}
-      onChange={event => {
-        const next = { left: box.left, top: box.top, size: event.currentTarget.valueAsNumber }
-        onChange(layoutOf(logoPlacement(logo.width, logo.height, next), opacity))
-      }} />
-    <output htmlFor="logo-size">{box.width} × {box.height} px</output>
+    <input id="logo-size" type="range" min={logoMinSize} max={maxSize}
+      value={size} disabled={disabled} aria-valuetext={`${width} × ${height} px`}
+      onChange={event => onChange({ ...placed, size: event.currentTarget.valueAsNumber })} />
+    <output htmlFor="logo-size">{width} × {height} px</output>
     <label htmlFor="logo-opacity">Độ mờ</label>
     <input id="logo-opacity" type="range" min={0} max={100} value={opacity} disabled={disabled}
       aria-valuetext={`${opacity}%`} title="Kéo sang trái để làm mờ logo. 0% ẩn logo, 100% giữ nguyên."
-      onChange={event => onChange(layoutOf(box, event.currentTarget.valueAsNumber))} />
+      onChange={event => onChange({ ...placed, opacity: event.currentTarget.valueAsNumber })} />
     <output htmlFor="logo-opacity">{opacity}%</output>
+    <label htmlFor="logo-rotation">Góc xoay</label>
+    <input id="logo-rotation" type="range" min={-180} max={180} step={1} value={rotation} disabled={disabled}
+      aria-valuetext={`${rotation} độ`} onChange={event => turn(event.currentTarget.valueAsNumber)} />
+    <div className={styles.angle}>
+      <button type="button" disabled={disabled || rotation === 0} onClick={() => turn(0)}
+        title="Đưa logo về 0°" aria-label="Đặt lại góc xoay về 0 độ"><TurnIcon /></button>
+      <output htmlFor="logo-rotation">{rotation}°</output>
+    </div>
   </div>
 }
