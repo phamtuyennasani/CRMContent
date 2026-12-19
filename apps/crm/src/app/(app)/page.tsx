@@ -111,7 +111,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         {cumulative && <input type="hidden" name="chart" value="sum" />}
         {Object.entries(filters).map(([k, v]) => <input type="hidden" key={k} name={k} value={value(v)} />)}
         <Field label="Khoảng ngày"><DateRangePicker names={['from', 'to']} defaultValue={{ from: range.from, to: range.until }} required /></Field>
-        <Button type="submit">Áp dụng</Button>
+        <Button icon={<Check16 />} type="submit">Áp dụng</Button>
       </Form>}
     </div>
     <div className={styles.sections}>

@@ -16,7 +16,7 @@ export function ArticlePagination({ page, pageSize, total, params }: {
   const end = Math.min(page * pageSize, total)
   return <nav className={styles.pagination} aria-label="Phân trang bài viết">
     <span>{number(start)}–{number(end)} trên {number(total)} {value(params.group) === '1' ? 'nhóm bài' : 'bài viết'}</span>
-    <div className={styles.pages}>
+    <div className={styles.pages} data-button-group>
       {pageNumbers(page, Math.ceil(total / pageSize)).map((n, index) => n == null
         ? <span key={'gap' + index} aria-hidden="true">…</span>
         : n === page

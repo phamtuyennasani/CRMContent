@@ -1,7 +1,7 @@
 'use client'
 
 import { useActionState, useState } from 'react'
-import { ChevronLeft16, Mail26 } from '@/components/icons'
+import { ChevronLeft16, Mail26, SendBold } from '@/components/icons'
 import { Button, ButtonLink, Field, Notice, TextInput } from '@/components/ui'
 import styles from '@/styles/login.module.css'
 import { useElapsed } from '../login/otp-time'
@@ -51,7 +51,7 @@ export function RequestResetForm() {
               value={username} onChange={event => setUsername(event.target.value)}
               required minLength={3} maxLength={100} readOnly={pending} />
           </Field>
-          <Button type="submit" size={48} loading={pending}>
+          <Button icon={<SendBold />} type="submit" size={48} loading={pending}>
             {pending ? 'Đang gửi…' : 'Gửi mã và liên kết'}
           </Button>
         </>}

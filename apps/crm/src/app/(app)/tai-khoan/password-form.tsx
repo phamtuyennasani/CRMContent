@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { Check12 } from '@/components/icons'
+import { Check12, Key } from '@/components/icons'
 import { Button, Field, Notice, PasswordInput } from '@/components/ui'
 import { changePasswordAction } from './actions'
 import styles from './account.module.css'
@@ -56,7 +56,7 @@ export function PasswordForm() {
       </div>
       {result && ('error' in result ? <Notice tone="error">{result.error}</Notice>
         : <Notice>Đã đổi mật khẩu. Các thiết bị khác đã bị đăng xuất.</Notice>)}
-      <div><Button type="submit" disabled={mismatch} loading={pending}>Đổi mật khẩu</Button></div>
+      <div><Button icon={<Key />} type="submit" disabled={mismatch} loading={pending}>Đổi mật khẩu</Button></div>
     </form>
   )
 }

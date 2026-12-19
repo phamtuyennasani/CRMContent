@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useActionState, useState } from 'react'
-import { ArrowRight, ChevronLeft16, Clock14, Mail26, Monitor } from '@/components/icons'
+import { ArrowRight, Check16, ChevronLeft16, Clock14, Mail26, Monitor } from '@/components/icons'
 import { Button, Checkbox, Field, Notice, PasswordInput, TextInput } from '@/components/ui'
 import styles from '@/styles/login.module.css'
 import { LoginFrame } from './login-frame'
@@ -51,7 +51,7 @@ function PasswordStep({ state, action, pending, otpEnabled }: StepProps & { otpE
           Ghi nhớ đăng nhập<span className={styles.duration}>· tối đa 30 ngày</span>
         </Checkbox>
         <Button type="submit" size={48} loading={pending}>
-          {pending ? 'Đang đăng nhập…' : <>Đăng nhập <ArrowRight className={styles.arrow} /></>}
+          {pending ? 'Đang đăng nhập…' : <>Đăng nhập <ArrowRight /></>}
         </Button>
         {otpEnabled && <p>Trên thiết bị mới, bạn có thể cần nhập mã xác minh gửi qua email.</p>}
       </form>
@@ -96,7 +96,7 @@ function OtpStep({ state, action, pending, otp, trust, onTrustChange }: OtpProps
         <Checkbox name="trust" checked={trust} onChange={event => onTrustChange(event.target.checked)}>
           Không hỏi lại OTP trên thiết bị này trong 30 ngày
         </Checkbox>
-        <Button type="submit" size={48} disabled={pending || expiresIn === 0 || digits.includes('')}>
+        <Button icon={<Check16 />} type="submit" size={48} loading={pending} disabled={expiresIn === 0 || digits.includes('')}>
           {pending ? 'Đang kiểm tra…' : 'Xác minh'}
         </Button>
       </form>

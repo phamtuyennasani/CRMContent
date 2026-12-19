@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import type { EmailChallengeInfo } from '@crm/core'
-import { Check12, Mail } from '@/components/icons'
+import { Check12, Check16, Edit, Mail, Plus16, Save, SendBold, X } from '@/components/icons'
 import { Badge, Button, Dialog, Field, Notice, TextInput } from '@/components/ui'
 import { SecurityDialog } from '@/components/settings/security-dialog'
 import { confirmEmailChange, requestEmailChange, saveName } from './actions'
@@ -28,7 +28,7 @@ export function ProfileForm({ name, username }: { name: string, username: string
           <TextInput value={username} readOnly disabled autoComplete="username" />
         </Field>
         <div className={styles.save}>
-          <Button type="submit">Lưu thông tin</Button>
+          <Button icon={<Save saved={saved} />} type="submit">Lưu thông tin</Button>
           {saved && <span className={styles.match} role="status"><Check12 /> Đã lưu thông tin.</span>}
         </div>
       </form>
@@ -57,8 +57,8 @@ function VerifyEmail({ challenge, onClose, onSuccess }: {
     <Dialog open title="Xác minh email" width={440} onClose={onClose} dismissible={!pending}
       actions={(
         <>
-          <Button variant="secondary" onClick={onClose} disabled={pending}>Hủy</Button>
-          <Button type="submit" form="verify-email" loading={pending}>Xác minh</Button>
+          <Button icon={<X />} variant="secondary" onClick={onClose} disabled={pending}>Hủy</Button>
+          <Button icon={<Check16 />} type="submit" form="verify-email" loading={pending}>Xác minh</Button>
         </>
       )}>
       <form method="post" id="verify-email" className="stack" onSubmit={event => {
@@ -103,7 +103,7 @@ export function EmailForm({ email, verified }: { email: string | null, verified:
           <strong>{email || 'Chưa có email'}</strong>
           {verified ? <Badge status="success" icon={<Check12 />}>Đã xác minh</Badge> : <Badge>Chưa xác minh</Badge>}
         </div>
-        <Button size={32} variant="secondary" onClick={() => {
+        <Button icon={email ? <Edit /> : <Plus16 />} size={32} variant="secondary" onClick={() => {
           setDraft(!verified && email ? email : '')
           setSaved(false)
           setOpen(true)
@@ -113,7 +113,7 @@ export function EmailForm({ email, verified }: { email: string | null, verified:
         : 'Nhập mã gửi tới email mới để xác minh địa chỉ nhận OTP.'}</p>
       {saved && <Notice>Đã xác minh email nhận OTP.</Notice>}
       {open && (
-        <SecurityDialog submitLabel="Gửi mã" onClose={() => setOpen(false)} onConfirm={async password => {
+        <SecurityDialog submitLabel="Gửi mã" submitIcon={<SendBold />} onClose={() => setOpen(false)} onConfirm={async password => {
           const result = await requestEmailChange(draft, password)
           if ('error' in result) return result
           setChallenge(result.challenge)

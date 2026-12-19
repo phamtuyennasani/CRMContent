@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { logoBox, logoPlacement, overlayModes, usesLayer, type LogoLayout, type OverlayMode } from '@crm/core/overlay-layout'
 import { Button } from '@/components/ui'
-import { Info18, Trash15 } from '@/components/icons'
+import { Info18, Save, Trash15 } from '@/components/icons'
 import { Feedback, useMutation } from '@/components/customers/forms'
 import { saveOverlayAction } from '@/app/(app)/website/actions'
 import type { siteOverlay } from '@/server/sites'
@@ -83,7 +83,7 @@ function Asset({ asset, onPreview, onChoose, onEdit }: {
       </button>}
     </div>
     <label className={styles.upload}>
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+      <svg data-button-icon="upload" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M8 10V2m-3 3 3-3 3 3M2 10v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2" />
       </svg>
@@ -185,6 +185,7 @@ export function OverlayForm({ siteId, settings, children }: { siteId: string, se
   })
   const files = [logo, frame]
   const invalid = files.some(({ selection }) => selection && !selection.layer)
+  const saved = showResult && !pending && !result.error && !!result.message
 
   return <form className={styles.editor} onSubmit={event => {
     if (invalid) { event.preventDefault(); return }
@@ -230,10 +231,12 @@ export function OverlayForm({ siteId, settings, children }: { siteId: string, se
           </div>
         </div>)}
       </div>
-      {showResult && <Feedback result={result} />}
+      {showResult && result.error && <Feedback result={result} />}
       <footer>
-        <span>Dùng cho ảnh tạo sau khi lưu</span>
-        <Button type="submit" loading={pending} disabled={invalid}>Lưu cài đặt ảnh</Button>
+        <span role="status" className={saved ? styles.saved : undefined}>
+          {saved ? result.message : 'Dùng cho ảnh tạo sau khi lưu'}
+        </span>
+        <Button type="submit" loading={pending} disabled={invalid} icon={<Save saved={saved} />}>Lưu cài đặt ảnh</Button>
       </footer>
     </fieldset>
     <Preview mode={preview === 'both' ? available(preview) : preview} logo={logo} frame={frame} onChange={setPreview}

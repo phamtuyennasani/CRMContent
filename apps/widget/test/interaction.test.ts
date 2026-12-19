@@ -31,6 +31,39 @@ async function widgetPage() {
   return page
 }
 
+it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')('nút phản hồi khi rê và nhấp nhanh, tôn trọng chế độ giảm chuyển động', async () => {
+  const page = await widgetPage()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.route('**/v1/widget/models', route => route.fulfill({ json: {
+    crm_mode: 'single', service: { data: [{ model: '19', display_name: 'Model 19' }] },
+  } }))
+  await page.goto('https://widget.test/')
+  const launch = page.locator('.launch')
+  await launch.hover()
+  await expect.poll(() => launch.evaluate(el => Number(el.ownerDocument.defaultView.getComputedStyle(el).scale))).toBeGreaterThan(1)
+  const tilt = () => launch.locator('svg').evaluate(icon => {
+    const view = icon.ownerDocument.defaultView
+    return new view.DOMMatrix(view.getComputedStyle(icon).transform).b
+  })
+  await expect.poll(tilt).toBeLessThan(-.1)
+  await launch.click()
+  const plus = page.getByRole('button', { name: 'Tăng độ dài' })
+  await plus.waitFor()
+  const click = () => plus.evaluate(el => {
+    el.click()
+    for (const animation of el.getAnimations()) if (animation.transitionProperty === 'scale') return true
+    return false
+  })
+  expect(await click()).toBe(true)
+  expect(await page.locator('#ai-length').inputValue()).toBe('900')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await click()).toBe(false)
+  expect(await page.locator('#ai-length').inputValue()).toBe('1000')
+  await page.getByRole('button', { name: 'Đóng', exact: true }).click()
+  await launch.hover()
+  expect(await launch.locator('svg').evaluate(icon => icon.ownerDocument.defaultView.getComputedStyle(icon).transform)).toBe('none')
+})
+
 it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')('hoạt ảnh chạy theo bước viết và dừng khi bật giảm chuyển động', async () => {
   const page = await widgetPage()
   await page.emulateMedia({ reducedMotion: 'no-preference' })

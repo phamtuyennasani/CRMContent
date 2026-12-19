@@ -234,8 +234,6 @@
   }
   .formPanel :global(.ck) input:checked + span svg { animation: tick .22s var(--ease-out); }
   .password :global(.field):focus-within label { color: var(--accent); }
-  .arrow { transition: transform .22s var(--ease-out); }
-  .password button:is(:hover, :focus-visible) .arrow { transform: translateX(4px); }
   .textButton { position: relative; }
   .textButton::before {
     content: '';

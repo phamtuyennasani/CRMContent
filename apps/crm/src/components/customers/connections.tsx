@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react'
 import type { CustomerConnection } from '@crm/core'
-import { Plus16 } from '@/components/icons'
+import { ChevronLeft16, Key, Plus16, Save, Search17, X } from '@/components/icons'
 import { ImageSizeField } from '@/components/providers/image-size-field'
 import { Button, Checkbox, Dialog, Field, Notice, PasswordInput, Select, TextInput } from '@/components/ui'
 import { connectionAction, defaultAction, removeAction, testAction } from '@/app/(app)/goi-va-api-key/actions'
@@ -20,9 +20,9 @@ function KeyForm({ connection, close }: { connection: CustomerConnection | undef
   const ready = !!models.length
   return <Dialog open title={connection ? 'Thay API key hoặc model' : 'Thêm API key'} width={500} dismissible={!pending}
     onClose={close} actions={<>
-      <Button variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
-      {ready && <Button variant="secondary" disabled={pending} onClick={() => setModels([])}>Quay lại</Button>}
-      <Button type="submit" form={form} loading={pending}>{ready ? 'Lưu API key' : 'Kết nối'}</Button>
+      <Button icon={<X />} variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
+      {ready && <Button icon={<ChevronLeft16 />} variant="secondary" disabled={pending} onClick={() => setModels([])}>Quay lại</Button>}
+      <Button icon={ready ? <Save /> : <Key />} type="submit" form={form} loading={pending}>{ready ? 'Lưu API key' : 'Kết nối'}</Button>
     </>}>
     <form className="stack" id={form} onSubmit={submit}>
       {connection && <Notice tone="warning">Nhập lại API key để chọn model. Sau khi lưu, bạn cần cấp lại quyền cho widget.</Notice>}
@@ -69,8 +69,8 @@ function Test({ connection, close }: { connection: CustomerConnection, close: ()
   const id = useId()
   const { pending, result, submit } = useMutation(testAction.bind(null, connection.id))
   return <Dialog open title="Kiểm tra API key" width={440} dismissible={!pending} onClose={close} actions={<>
-    <Button disabled={pending} variant="secondary" onClick={close}>{result.message ? 'Đóng' : 'Hủy'}</Button>
-    {!result.message && <Button type="submit" form={id} loading={pending}>Kiểm tra</Button>}
+    <Button icon={<X />} disabled={pending} variant="secondary" onClick={close}>{result.message ? 'Đóng' : 'Hủy'}</Button>
+    {!result.message && <Button icon={<Search17 />} type="submit" form={id} loading={pending}>Kiểm tra</Button>}
   </>}>
     <form className="stack" id={id} onSubmit={submit}>
       {!result.message && <Checkbox name="confirm" required>

@@ -70,7 +70,7 @@ export async function saveOverlayAction(id: string, data: FormData) {
     return formError(error)
   }
   refreshSite(id)
-  return { message: 'Đã lưu. Ảnh tạo từ bây giờ dùng cài đặt này.' }
+  return { message: 'Đã lưu. Áp dụng cho ảnh mới.' }
 }
 
 export async function deleteSiteAction(id: string) {

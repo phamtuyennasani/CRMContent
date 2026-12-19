@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { DayPicker, type Matcher } from 'react-day-picker'
 import { vi } from 'react-day-picker/locale'
 import 'react-day-picker/style.css'
-import { Calendar, X } from '@/components/icons'
+import { Calendar, Check16, X } from '@/components/icons'
 import { focusInvalidControl } from './validation'
 
 /**
@@ -173,7 +173,7 @@ export function DatePicker({
           onSelect={(_, day) => { set(compose(day)); if (!time) close() }} />
         {time && <div className="date-time">
           <label>Giờ <input type="time" value={clock} step={300} onChange={event => set(compose(date ?? new Date(), event.target.value || clock))} /></label>
-          <button type="button" className="btn btn-p btn-32" onClick={close}>Xong</button>
+          <button type="button" className="btn btn-p btn-32" onClick={close}><Check16 />Xong</button>
         </div>}
       </>}
     </Popover>
@@ -214,7 +214,7 @@ export function DateRangePicker({
           }} />
         <div className="date-time">
           <span role="status">{from && !to ? 'Chọn ngày kết thúc' : 'Chọn ngày bắt đầu và ngày kết thúc'}</span>
-          <button type="button" className="btn btn-s btn-32" onClick={close}>Xong</button>
+          <button type="button" className="btn btn-s btn-32" onClick={close}><Check16 />Xong</button>
         </div>
       </>}
     </Popover>

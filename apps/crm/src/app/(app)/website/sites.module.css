@@ -117,6 +117,13 @@
   font: var(--type-label);
   cursor: pointer;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .file:enabled::file-selector-button { transition: background-color .15s ease-out, scale .18s var(--ease-out); }
+  .file:enabled:active::file-selector-button { scale: .97; transition-duration: .06s; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .file:enabled:hover::file-selector-button { background: var(--bg-subtle); }
+}
 .part { display: grid; gap: 12px; }
 .part p { color: var(--ink-2); }
 .options { display: grid; gap: 0; margin: 12px 0; border-top: 1px solid var(--line-subtle); }

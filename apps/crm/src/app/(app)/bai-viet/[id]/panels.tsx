@@ -401,7 +401,7 @@ export function Technical({ data, pricing, errorsOnly, companyAdmin }: Props & {
     </Section>
     <Section id="goi-ai" title="Lần gọi AI" description={[`${number(calls.length)} lần gọi`, `${number(tokens)} token`,
       pricing && data.cost != null && `${number(Math.round(Number(data.cost)))} ₫`].filter(Boolean).join(' · ')}
-      actions={calls.length > 0 && <nav className={styles.segmented} aria-label="Lọc lần gọi">
+      actions={calls.length > 0 && <nav className={styles.segmented} aria-label="Lọc lần gọi" data-button-group>
         <Link href={path} scroll={false} replace aria-current={!errorsOnly ? 'true' : undefined}>Tất cả<span>{rows.length}</span></Link>
         <Link href={path + '&calls=error'} scroll={false} replace aria-current={errorsOnly ? 'true' : undefined}>Lỗi<span>{failed}</span></Link>
       </nav>}>

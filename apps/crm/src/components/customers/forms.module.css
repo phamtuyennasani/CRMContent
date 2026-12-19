@@ -39,4 +39,5 @@
 }
 @media (width < 480px) {
   .pair, .trio, .choices { grid-template-columns: 1fr; }
+  .extra { flex-basis: 100%; }
 }

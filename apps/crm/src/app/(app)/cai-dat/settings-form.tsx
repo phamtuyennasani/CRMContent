@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
+import { Save } from '@/components/icons'
 import { Button, Notice } from '@/components/ui'
 import { SecurityDialog } from '@/components/settings/security-dialog'
 import { number } from '@/components/settings/format'
@@ -89,7 +90,7 @@ export function SettingsForm({ children, count, change, onDefaults, onUndo, summ
                   setError('')
                   onUndo()
                 }}>Hoàn tác</Button>
-                <Button size={32} type="submit">Lưu thay đổi</Button>
+                <Button icon={<Save />} size={32} type="submit">Lưu thay đổi</Button>
               </div>
             </div>
           </div>

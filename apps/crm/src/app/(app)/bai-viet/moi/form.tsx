@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState, useTransition } from 'react'
-import { ArrowRight, Check15, Minus, Plus16 } from '@/components/icons'
+import { ArrowRight, Check15, Minus, Plus16, Refresh } from '@/components/icons'
 import { Button, Card, Checkbox, Chip, DatePicker, Field, Meter, Notice, PageHeader, PasswordInput, Select, Switch, Textarea, TextInput, Topbar } from '@/components/ui'
 import { credit, date, language, number, stamp, time } from '@/components/articles/format'
 import { ProgressDialog } from '@/components/articles/progress-dialog'
@@ -351,7 +351,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
               onChange={e => { setBaseUrl(e.target.value); setModels([]); clear('baseUrl') }} /></Field>
             <Field label="API key cho bài này" required error={fields.apiKey ?? fieldError(/key|api|kết nối/i)}><PasswordInput name="apiKey" value={apiKey} autoComplete="off"
               onChange={e => { setApiKey(e.target.value); setModels([]); clear('apiKey') }} /></Field>
-            <Button loading={testing} disabled={!baseUrl || !apiKey} onClick={() => test(async () => {
+            <Button icon={<Refresh />} loading={testing} disabled={!baseUrl || !apiKey} onClick={() => test(async () => {
               try {
                 const result = await checkKey(baseUrl, apiKey)
                 setModels(result.models ?? []); setError(result.error ?? '')

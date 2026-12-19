@@ -31,7 +31,7 @@ export function Nav({ groups, errors, onNavigate }: {
   return (
     <nav aria-label="Menu chính" className={styles.nav}>
       {groups.map((group, index) => (
-        <div className={styles.group} key={group.label ?? index}>
+        <div className={styles.group} key={group.label ?? index} data-button-group>
           {group.label && <div className={styles.groupLabel}>{group.label}</div>}
           {group.items.map(({ href, feature, label }) => {
             const active = pathname === href || (href !== '/' && pathname.startsWith(`${href}/`))

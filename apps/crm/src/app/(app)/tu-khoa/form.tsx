@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useRef, useState, useTransition, type FormEvent } from 'react'
 import type { KeywordInput, KeywordKind, KeywordSettings } from '@crm/core'
+import { Search17 } from '@/components/icons'
 import { number } from '@/components/articles/format'
 import { Button, ButtonLink, Checkbox, Field, Notice, Select, Switch, Textarea, TextInput } from '@/components/ui'
 import { analyze } from './actions'
@@ -121,6 +122,6 @@ export function AnalysisForm({ sites, hasCustomer, models, markets, languages, k
     </div>
     {error && <Notice tone="error">{error}</Notice>}
     {reused && reused === selected && <Notice>Đã mở lại lượt phân tích trùng khớp. Không trừ thêm lượt.</Notice>}
-    <Button type="submit" loading={pending} disabled={!seed.trim()} size={48}>Phân tích từ khóa</Button>
+    <Button icon={<Search17 />} type="submit" loading={pending} disabled={!seed.trim()} size={48}>Phân tích từ khóa</Button>
   </form>
 }

@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import type { PriceListItem } from '@crm/core'
 import { routes } from '@crm/core/mode'
-import { Plus, Search17, Tag } from '@/components/icons'
+import { Plus, Search17, Tag, X } from '@/components/icons'
 import { Button, Checkbox, Dialog, EmptyState, Notice, PageHeader, Select, StatusBadge, Table, TextInput } from '@/components/ui'
 import { money, number, priceDate } from '@/components/providers/format'
 import { useOperation } from '@/components/providers/use-operation'
@@ -112,7 +112,7 @@ export function PriceList({ data, initial }: { data: PricingData, initial: strin
       {drawer && <PriceDrawer data={data} copy={drawer === 'new' ? null : drawer} initial={initial} provider={provider}
         close={close} saved={() => { setSelected([]); setMessage('Đã lưu phiên bản giá.'); close() }} />}
       {confirm && <Dialog open title="Xóa phiên bản giá" onClose={() => setConfirm(false)} dismissible={!pending} width={420} actions={<>
-        <Button variant="secondary" disabled={pending} onClick={() => setConfirm(false)}>Hủy</Button>
+        <Button icon={<X />} variant="secondary" disabled={pending} onClick={() => setConfirm(false)}>Hủy</Button>
         <Button variant="danger" loading={pending} onClick={() => run(() => removePrices(selected), count => {
           setMessage('Đã xóa ' + number(count) + ' phiên bản giá.')
           setSelected([])

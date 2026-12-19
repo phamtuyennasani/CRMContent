@@ -29,6 +29,8 @@
 }
 
 .btn-icon { width: var(--control-height); padding: 0; }
+.btn > :is([data-button-icon], .btn-spinner) { width: 18px; height: 18px; }
+.btn-32 > :is([data-button-icon], .btn-spinner) { width: 16px; height: 16px; }
 .btn-p, .button-primary {
   color: var(--ink-on-accent);
   background: var(--accent);
@@ -43,9 +45,9 @@
 .btn-s, .button-quiet, .chip { background: var(--bg-card); color: var(--ink); border-color: var(--line-strong); }
 .btn-d { background: var(--bg-card); color: var(--bg-danger); border-color: var(--line-danger); }
 .btn-g { background: transparent; color: var(--ink-2); }
-.btn-g:hover, .btn-s:not(:disabled):hover, .button-quiet:hover { background: var(--bg-subtle); }
-.btn-d:hover { background: var(--status-error-bg); }
-.btn-p:not(:disabled):hover, .button-primary:not(:disabled):hover { filter: brightness(.94); }
+:is(.btn-g, .btn-s, .button-quiet):not(:disabled, [aria-disabled=true]):hover { background: var(--bg-subtle); }
+.btn-d:not(:disabled, [aria-disabled=true]):hover { background: var(--status-error-bg); }
+:is(.btn-p, .button-primary):not(:disabled, [aria-disabled=true]):hover { filter: brightness(.94); }
 .btn:disabled:not([aria-busy=true]), .button:disabled {
   background: var(--bg-disabled);
   color: var(--ink-disabled);
@@ -65,7 +67,7 @@
   @keyframes button-progress { to { transform: translateX(150%); } }
 }
 .chip { min-height: 36px; padding-inline: 12px; border-radius: var(--radius-8); font-weight: 500; }
-.chip:hover { border-color: var(--accent); }
+.chip:not(:disabled, [aria-disabled=true]):hover { border-color: var(--accent); }
 .chip[aria-pressed=true] { color: var(--ink-on-accent); background: var(--accent); border-color: var(--accent); }
 
 /* Trường dữ liệu */
@@ -644,11 +646,13 @@ body:has(.overlay[open]) { overflow: hidden; }
 @media (width < 380px) {
   :is(.action-list, .action-delete) > .btn { gap: 8px; padding-inline: 6px; }
   .action-list > .btn small { font-size: 12px; }
+  .overlay-inner > footer .btn { gap: 6px; padding-inline: 10px; }
 }
 
 @media (width < 600px) {
   .drawer > .overlay-inner > :is(.overlay-content, header, footer) { padding-inline: 16px; }
   .drawer > .overlay-inner > footer { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .overlay-inner > footer.ui-actions { justify-content: flex-end; }
   .overlay-inner > footer .btn { max-width: 100%; white-space: normal; padding-block: 8px; }
   .overlay-inner > footer .btn > span { min-width: 0; }
   .card { padding: var(--space-4); }

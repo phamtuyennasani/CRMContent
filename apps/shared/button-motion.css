@@ -1,0 +1,77 @@
+/* Dùng chung cho CRM và widget. Khi rê chuột, giữ mép dưới cố định để nút không trượt khỏi con trỏ. */
+@media (prefers-reduced-motion: no-preference) {
+  :is(
+    button, summary, [role="button"], input:is([type="button"], [type="submit"], [type="reset"]),
+    .btn, .button, .chip, .tabs a, [data-button-group] > a,
+    label:has(> input:is([type="file"], [type="radio"].visually-hidden))
+  ):not(:disabled, [aria-disabled="true"], [aria-busy="true"], [data-drag-handle], :has(> input:disabled)) {
+    --button-ease: cubic-bezier(.22, 1, .36, 1);
+    --button-press: .97;
+    --button-hover: 1.015;
+    --icon-active: 0;
+    transform-origin: center bottom;
+    transition:
+      translate .18s var(--button-ease), scale .2s cubic-bezier(.2, 1.4, .4, 1),
+      box-shadow .18s var(--button-ease), filter .15s ease-out,
+      color .15s ease-out, background-color .15s ease-out, border-color .15s ease-out, opacity .15s ease-out;
+
+    &:is(.btn-icon, .icon-button) { --button-press: .92; }
+    &:is(summary, [aria-expanded], .date-trigger, [data-button-group] > a) {
+      --button-hover: 1.008;
+      --button-press: .99;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      &:hover { scale: var(--button-hover); --icon-active: 1; }
+      &:where(.btn-p, .button-primary, .primary):hover:where(:not(:active, [data-button-pressed])) {
+        scale: 1.025;
+        box-shadow: inset 0 1px 0 #ffffff24, 0 4px 10px #143f3229;
+      }
+    }
+
+    &:focus-visible, &:has(> input:focus-visible) { scale: var(--button-hover); }
+    &:is(:focus-visible, :active, [data-button-pressed], :has(> input:focus-visible)) { --icon-active: 1; }
+    &:active { filter: brightness(.9); transition-duration: .06s; }
+    &[data-button-pressed] {
+      translate: 0 1px;
+      scale: var(--button-press);
+      transition-duration: .06s;
+      transition-timing-function: ease-out;
+    }
+
+    /* Các biểu tượng nhiều phần giữ nguyên đường viền khi nét bên trong chuyển động. */
+    & > [data-button-icon], & > [data-button-icon] > [data-moving-part] {
+      transition: transform .32s var(--button-ease), fill-opacity .2s ease;
+      transform-origin: center;
+    }
+    & > [data-button-icon="save"] > [data-moving-part] {
+      transform-origin: center 2.5px;
+      transform: scaleY(calc(1 + .45 * var(--icon-active)));
+      fill-opacity: calc(.24 + .48 * var(--icon-active));
+    }
+    & > [data-button-icon="exit"] > [data-moving-part] { transform: translateX(calc(2.5px * var(--icon-active))); }
+    & > [data-button-icon="delete"] > [data-moving-part] {
+      transform-origin: 3px 4.375px;
+      transform: rotate(calc(-14deg * var(--icon-active)));
+    }
+    & > [data-button-icon="forward"] { transform: translateX(calc(3px * var(--icon-active))); }
+    & > [data-button-icon="back"] { transform: translateX(calc(-3px * var(--icon-active))); }
+    & > [data-button-icon="upload"] { transform: translateY(calc(-2px * var(--icon-active))); }
+    & > [data-button-icon="download"] { transform: translateY(calc(2px * var(--icon-active))); }
+    & > [data-button-icon="send"] { transform: translate(calc(2px * var(--icon-active)), calc(-2px * var(--icon-active))); }
+    & > [data-button-icon="write"] { transform: rotate(calc(-14deg * var(--icon-active))); }
+    & > [data-button-icon="key"] { transform: rotate(calc(18deg * var(--icon-active))); }
+    & > :is([data-button-icon="close"], [data-button-icon="add"]) { transform: rotate(calc(90deg * var(--icon-active))); }
+    & > [data-button-icon="refresh"] { transform: rotate(calc(180deg * var(--icon-active))); }
+    & > :is([data-button-icon="search"], [data-button-icon="generate"], [data-button-icon="check"]) {
+      transform: scale(calc(1 + .15 * var(--icon-active)));
+    }
+
+    & > [data-button-icon="saved"] path {
+      stroke-dasharray: 1;
+      animation: button-saved .38s ease-out;
+    }
+  }
+
+  @keyframes button-saved { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+}

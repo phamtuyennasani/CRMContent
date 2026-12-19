@@ -4,7 +4,7 @@ import Form from 'next/form'
 import { useEffect, useRef, useState } from 'react'
 import type { DeliveryStatus } from '@crm/core'
 import { routes } from '@crm/core/mode'
-import { Filter, Search17 } from '@/components/icons'
+import { Check16, Filter, Search17 } from '@/components/icons'
 import { Button, ButtonLink, Chip, DateRangePicker, Field, Select, TextInput } from '@/components/ui'
 import { number } from '@/components/providers/format'
 import type { DeliveryData } from '@/server/deliveries'
@@ -72,7 +72,7 @@ export function DeliveryFilters({ filters, sites, customers, counts }: Pick<Deli
           <Field label="Khoảng ngày"><DateRangePicker names={['tu', 'den']} defaultValue={{ from: filters.tu, to: filters.den }} /></Field>
           <div className="ui-actions">
             <ButtonLink variant="secondary" href={routes.deliveries}>Xóa bộ lọc</ButtonLink>
-            <Button type="submit" name="status" value={filters.status}>Áp dụng</Button>
+            <Button icon={<Check16 />} type="submit" name="status" value={filters.status}>Áp dụng</Button>
           </div>
         </div>
       </div>

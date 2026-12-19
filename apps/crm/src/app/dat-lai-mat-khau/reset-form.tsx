@@ -1,7 +1,7 @@
 'use client'
 
 import { useActionState, useEffect, useState } from 'react'
-import { Check20, ChevronLeft16, Clock14, Lock } from '@/components/icons'
+import { Check20, ChevronLeft16, Clock14, Key, Lock, Refresh } from '@/components/icons'
 import { Button, ButtonLink, Field, Notice, PasswordInput } from '@/components/ui'
 import styles from '@/styles/login.module.css'
 import { emptyDigits, OtpDigits } from '../login/otp-digits'
@@ -66,7 +66,7 @@ function PasswordFields({ token, seconds }: { token: string, seconds: number }) 
           required readOnly={pending} value={confirm} onChange={event => setConfirm(event.target.value)} />
       </Field>
       {state.error && <Notice tone="error">{state.error}</Notice>}
-      <Button type="submit" size={48} disabled={digits.includes('') || mismatch || !remaining} loading={pending}>
+      <Button icon={<Key />} type="submit" size={48} disabled={digits.includes('') || mismatch || !remaining} loading={pending}>
         {pending ? 'Đang cập nhật…' : 'Cập nhật mật khẩu'}
       </Button>
     </form>
@@ -107,7 +107,7 @@ export function ResetForm() {
         : link === 'error' ? <>
           <h1>Chưa kiểm tra được liên kết</h1>
           <p role="alert">Hãy kiểm tra kết nối rồi tải lại trang.</p>
-          <Button size={48} onClick={() => window.location.reload()}>Tải lại</Button>
+          <Button icon={<Refresh />} size={48} onClick={() => window.location.reload()}>Tải lại</Button>
         </> : <PasswordFields token={link.token} seconds={link.seconds} />}
     </div>
   )

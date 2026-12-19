@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from 'react'
 import { signingAction } from '@/app/(app)/website/actions'
 import { Feedback, useMutation, type FieldErrors } from '@/components/customers/forms'
-import { Download15, Key } from '@/components/icons'
+import { Download15, Key, X } from '@/components/icons'
 import { Button, Dialog, Field, Notice, Textarea } from '@/components/ui'
 import { generateSigningKey } from './signing-key'
 import styles from '@/app/(app)/website/sites.module.css'
@@ -54,8 +54,8 @@ function SigningDialog({ id, domain, fingerprint, required, close }: Props & { c
 
   return <Dialog open width={510} title={expected ? 'Thay khóa ký API' : 'Tạo khóa ký API'} onClose={close} dismissible={!pending}
     actions={<>
-      <Button variant="secondary" onClick={close} disabled={pending}>Hủy</Button>
-      <Button type="submit" form={form} loading={pending} disabled={!manual && (!file || !downloaded)}>
+      <Button icon={<X />} variant="secondary" onClick={close} disabled={pending}>Hủy</Button>
+      <Button icon={<Key />} type="submit" form={form} loading={pending} disabled={!manual && (!file || !downloaded)}>
         {manual ? (expected ? 'Xác nhận thay khóa' : 'Đăng ký khóa') : (expected ? 'Đã lưu, thay khóa' : 'Đã lưu, kích hoạt')}
       </Button>
     </>}>

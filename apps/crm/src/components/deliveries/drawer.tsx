@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { routes } from '@crm/core/mode'
+import { ChevronLeft16, Refresh, X } from '@/components/icons'
 import { Button, ButtonLink, Dialog, Drawer, Notice } from '@/components/ui'
 import { dateTime, number } from '@/components/providers/format'
 import { useOperation } from '@/components/providers/use-operation'
@@ -30,7 +31,7 @@ export function DeliveryDrawer({ item, max, returnTo, retry }: Props) {
           <ButtonLink variant="secondary" href={routes.articles + '/' + encodeURIComponent(item.jobId)}>Mở bài viết</ButtonLink>
           {cancelable ? <Button variant="danger" onClick={() => setAction('cancel')}>Hủy lịch đăng</Button>
             : <Button variant="danger" disabled title="Chưa hỗ trợ xóa riêng lịch sử giao">Xóa lượt giao</Button>}
-          <Button disabled={!canRetry(item)} onClick={() => setAction('retry')}>Gửi lại</Button>
+          <Button icon={<Refresh />} disabled={!canRetry(item)} onClick={() => setAction('retry')}>Gửi lại</Button>
         </>}>
         <div className={styles.content}>
           {item.errorMessage && <Notice tone="error">
@@ -71,8 +72,8 @@ export function DeliveryDrawer({ item, max, returnTo, retry }: Props) {
       </Drawer>
       {action && <Dialog open width={420} dismissible={!pending} title={action === 'retry' ? 'Gửi lại bài viết' : 'Hủy lịch đăng'}
         onClose={dismiss} actions={<>
-          <Button variant="secondary" disabled={pending} onClick={dismiss}>Quay lại</Button>
-          <Button loading={pending} variant={action === 'retry' ? 'primary' : 'danger'} onClick={() => {
+          <Button icon={<ChevronLeft16 />} variant="secondary" disabled={pending} onClick={dismiss}>Quay lại</Button>
+          <Button icon={action === 'retry' ? <Refresh /> : <X />} loading={pending} variant={action === 'retry' ? 'primary' : 'danger'} onClick={() => {
             run(() => changeDelivery(item.id, action), () => {
               const separator = returnTo.includes('?') ? '&' : '?'
               router.replace(returnTo + separator + 'xong=' + (action === 'retry' ? 'gui' : 'huy'), { scroll: false })

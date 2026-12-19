@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import type { Purpose } from '@crm/core'
 import { routes } from '@crm/core/mode'
-import { Article, Edit, Image32, Plus16 } from '@/components/icons'
+import { Article, Edit, Image32, Plus16, Save, X } from '@/components/icons'
 import { Badge, Button, ButtonLink, Card, Dialog, Notice, Select, Switch } from '@/components/ui'
 import { edit, makeDefault, setEnabled } from '@/app/(app)/nha-cung-cap-api/actions'
 import type { ModelChoice, ProviderConnection } from '@/server/providers'
@@ -41,8 +41,8 @@ function Connection({ provider: p, active }: { provider: ProviderConnection, act
     {saved && <span role="status" className={styles.success}>Đã cập nhật API {task}.</span>}
     {!editing && error && <Notice tone="error">{error}</Notice>}
     {editing && <Dialog open title={title} width={500} onClose={close} dismissible={!pending} actions={<>
-      <Button variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
-      <Button type="submit" form={'edit-' + p.code} loading={pending}>Lưu thay đổi</Button>
+      <Button icon={<X />} variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
+      <Button icon={<Save />} type="submit" form={'edit-' + p.code} loading={pending}>Lưu thay đổi</Button>
     </>}>
       <form className="stack" id={'edit-' + p.code} onSubmit={event => {
         event.preventDefault()
@@ -82,7 +82,7 @@ export function ApiGroup({ purpose, connections, choices, addHref, activeCode }:
           {choices.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
         </Select>
         {(selected.code !== current?.code || !current?.isDefault) &&
-          <Button loading={pending} onClick={() => run(() => makeDefault(selected.code), () => setDraft(''))}>Lưu mặc định</Button>}
+          <Button icon={<Save />} loading={pending} onClick={() => run(() => makeDefault(selected.code), () => setDraft(''))}>Lưu mặc định</Button>}
       </div>
       {selected.missing && <Notice tone="warning">Nhà cung cấp không còn liệt kê model này. Mở Quản lý model để chọn model khác.</Notice>}
       {error && <Notice tone="error">{error}</Notice>}

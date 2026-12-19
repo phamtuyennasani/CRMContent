@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import type { Currency, PriceListItem, PricingMode } from '@crm/core'
 import { routes } from '@crm/core/mode'
-import { Calculator } from '@/components/icons'
+import { Calculator, Save, X } from '@/components/icons'
 import { Button, ButtonLink, DatePicker, Drawer, Field, Notice, Select, TextInput } from '@/components/ui'
 import { decimal, localInput, number } from '@/components/providers/format'
 import { useOperation } from '@/components/providers/use-operation'
@@ -61,8 +61,8 @@ export function PriceDrawer({ data, initial, copy, provider, close, saved }: Pro
   return (
     <div className={drawer.panel + ' ' + styles.panel}>
       <Drawer open width={480} title="Thêm phiên bản giá" onClose={close} dismissible={!pending} actions={<>
-        <Button variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
-        <Button type="submit" form="new-price" disabled={!code} loading={pending}>Lưu phiên bản giá</Button>
+        <Button icon={<X />} variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
+        <Button icon={<Save />} type="submit" form="new-price" disabled={!code} loading={pending}>Lưu phiên bản giá</Button>
       </>}>
         {!data.models.length ? <div className="stack">
           <Notice>Chọn model ở trang Nhà cung cấp API trước khi thêm giá.</Notice>

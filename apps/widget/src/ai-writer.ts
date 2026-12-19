@@ -18,6 +18,8 @@ import { WIDGET_REQUEST_BODY_LIMIT } from './shared/widget-limits.ts';
 import { searchableSelect } from './searchable-select.ts';
 import { articleFocusKeyword } from '../../../packages/core/src/writing/article-keyword.ts';
 import styles from './styles.css';
+import buttonMotion from '../../shared/button-motion.css';
+import { installButtonMotion } from '../../shared/button-motion.ts'
 import writingMotion from './writing-visual.css';
 import { languageConfig, languageTag, type LanguageConfig } from './shared/language-config.ts';
 
@@ -548,8 +550,9 @@ function mount(config: Config) {
   slot.append(host);
   const root = host.attachShadow({ mode: 'open' });
   const css = document.createElement('style');
-  css.textContent = styles + writingMotion;
+  css.textContent = styles + buttonMotion + writingMotion;
   root.append(css);
+  const removeButtonMotion = installButtonMotion(root)
   const ui = document.createElement('template');
   ui.innerHTML = view
   root.append(ui.content);
@@ -795,7 +798,7 @@ function mount(config: Config) {
     heading('Viết bài AI', 'Kiểm tra kết nối với CRM', false, true)
     select('.access strong').textContent = title
     select('.access p').textContent = message
-    accessAction.textContent = action
+    select('.access-action span').textContent = action
     accessAction.onclick = () => {
       showRequest()
       void refreshRequest()
@@ -1034,7 +1037,7 @@ function mount(config: Config) {
     select<HTMLButtonElement>('.rewrite').disabled = busy || Boolean(pending?.unconfirmedCredit)
     const retry = select<HTMLButtonElement>('.retry')
     retry.disabled = blocked || Boolean(catalogRequest)
-    retry.textContent = wait ? countdown : pending?.unconfirmedCredit || pending?.jobId ? 'Thử lại' : 'Viết lại'
+    select('.retry span').textContent = wait ? countdown : pending?.unconfirmedCredit || pending?.jobId ? 'Thử lại' : 'Viết lại'
     select<HTMLButtonElement>('.edit').disabled = Boolean(catalogRequest || pending?.conflict)
     accept.disabled = busy || !drafts.has(sourceLocale) || Boolean(translationRequested && languages?.targets.some(locale => !drafts.has(locale)));
     translate.disabled = busy || blocked
@@ -1852,6 +1855,7 @@ function mount(config: Config) {
   showRequest()
   displayLength()
   return { destroy() {
+    removeButtonMotion()
     window.clearTimeout(retryTimer)
     releaseScroll?.()
     releaseScroll = undefined

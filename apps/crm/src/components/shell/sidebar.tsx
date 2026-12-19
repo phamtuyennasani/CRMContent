@@ -7,7 +7,7 @@ import { routes, type NavGroup } from '@crm/core/mode'
 import { readShell, type ShellData } from '@/server/shell'
 import { logoutAction } from '@/app/login/actions'
 import { Nav } from '@/app/(app)/nav'
-import { ChevronDown16, Logo } from '@/components/icons'
+import { ChevronDown16, Lock, LogOut, Logo, User } from '@/components/icons'
 import { Avatar } from '@/components/ui'
 import { SidebarArt } from './sidebar-art'
 import styles from './shell.module.css'
@@ -90,10 +90,10 @@ function AccountMenu({ name, role, onNavigate }: { name: string, role: string, o
         <span className={styles.identity}><strong>{name}</strong><small>{role}</small></span>
         <ChevronDown16 />
       </summary>
-      <div className={styles.menu}>
-        <Link href={routes.account} onNavigate={navigate}>Tài khoản</Link>
-        <Link href={`${routes.account}#mat-khau`} onNavigate={navigate}>Đổi mật khẩu</Link>
-        <form action={logoutAction} onSubmit={close}><button type="submit">Đăng xuất</button></form>
+      <div className={styles.menu} data-button-group>
+        <Link href={routes.account} onNavigate={navigate}><User />Tài khoản</Link>
+        <Link href={`${routes.account}#mat-khau`} onNavigate={navigate}><Lock />Đổi mật khẩu</Link>
+        <form action={logoutAction} onSubmit={close}><button type="submit"><LogOut />Đăng xuất</button></form>
       </div>
     </details>
   )

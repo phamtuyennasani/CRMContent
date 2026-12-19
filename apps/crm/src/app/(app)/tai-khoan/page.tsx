@@ -1,5 +1,6 @@
 import { loginOtpEnabled } from '@crm/core'
 import { homePath, roleLabel } from '@crm/core/mode'
+import { LogOut } from '@/components/icons'
 import { Avatar, Button, Card, PageHeader, Topbar } from '@/components/ui'
 import { Devices } from '@/components/settings/devices'
 import { featureMetadata, requirePage } from '@/server/session'
@@ -17,7 +18,7 @@ export default async function AccountPage() {
   return (
     <div className={styles.account}>
       <Topbar items={[{ label: 'Bàn biên tập', href: homePath(env.mode, session.role) }, { label: 'Tài khoản' }]}
-        actions={<form action={logoutAction}><Button type="submit" variant="secondary">Đăng xuất</Button></form>} />
+        actions={<form action={logoutAction}><Button icon={<LogOut />} type="submit" variant="secondary">Đăng xuất</Button></form>} />
       <div className={styles.content}>
         <div className={styles.identity}>
           <Avatar name={session.displayName} size={60} />

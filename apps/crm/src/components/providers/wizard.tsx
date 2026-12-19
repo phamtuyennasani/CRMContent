@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import type { ListedModel, Purpose } from '@crm/core'
 import { routes } from '@crm/core/mode'
-import { Check16Bold, Check13, Search17 } from '@/components/icons'
+import { Check13, Check16, Check16Bold, Key, Plus, Search17, X } from '@/components/icons'
 import { Button, Checkbox, Dialog, Field, Notice, PasswordInput, TextInput } from '@/components/ui'
 import { connect, saveModels } from '@/app/(app)/nha-cung-cap-api/actions'
 import type { ProviderConnection } from '@/server/providers'
@@ -58,8 +58,8 @@ export function NewProvider({ returnTo, purpose }: { returnTo: string, purpose: 
   return (
     <div className={styles.wizard}>
       <Dialog open width={620} title={title} onClose={close} dismissible={!pending} actions={<>
-        <Button variant="ghost" disabled={pending} onClick={close}>Hủy</Button>
-        <Button type="submit" form="connect-provider" loading={pending}>Kết nối</Button>
+        <Button icon={<X />} variant="ghost" disabled={pending} onClick={close}>Hủy</Button>
+        <Button icon={<Key />} type="submit" form="connect-provider" loading={pending}>Kết nối</Button>
       </>}>
         <Steps step={0} purpose={purpose} />
         <form id="connect-provider" className="stack" onSubmit={event => {
@@ -93,8 +93,8 @@ export function ModelPicker({ source, purpose, close, connecting }: {
     <div className={styles.wizard}>
       <Dialog open width={620} title={'Chọn model ' + group}
         onClose={close} dismissible={!pending} actions={<>
-          <Button variant="ghost" disabled={pending} onClick={close}>{connecting ? 'Chọn sau' : 'Hủy'}</Button>
-          <Button disabled={!selected.length} loading={pending} onClick={() =>
+          <Button icon={!connecting && <X />} variant="ghost" disabled={pending} onClick={close}>{connecting ? 'Chọn sau' : 'Hủy'}</Button>
+          <Button icon={connecting ? <Check16 /> : <Plus />} disabled={!selected.length} loading={pending} onClick={() =>
             run(() => saveModels(source.code, purpose, selected, size), close)}>
             {connecting ? 'Hoàn tất' : 'Thêm model'}
           </Button>

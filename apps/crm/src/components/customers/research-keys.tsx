@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { Save } from '@/components/icons'
 import { Button, Card, Field, Notice, PasswordInput, StatusBadge } from '@/components/ui'
 import { researchKeysAction } from '@/app/(app)/goi-va-api-key/actions'
 import styles from '@/app/(app)/goi-va-api-key/plan.module.css'
@@ -42,7 +43,7 @@ export function ResearchKeys({ keys, companyAllowed, enabled }: { keys: Record<N
       </Field>)}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       <div className={styles.actions}>
-        <Button type="submit" size={32} loading={pending} disabled={!values.tavily && !values.brave}>Lưu key tìm kiếm</Button>
+        <Button icon={<Save />} type="submit" size={32} loading={pending} disabled={!values.tavily && !values.brave}>Lưu key tìm kiếm</Button>
       </div>
     </form>
   </Card>

@@ -81,7 +81,7 @@ export function LogoHandle({ logo, box, layout, onChange, disabled }: EditorProp
     drag.current = null
   }
 
-  return <button type="button" disabled={disabled} className={styles.mark} style={position(box)}
+  return <button type="button" data-drag-handle disabled={disabled} className={styles.mark} style={position(box)}
     aria-label="Di chuyển logo" aria-describedby="logo-instructions"
     onPointerDown={start} onPointerMove={move} onPointerCancel={cancel}
     onLostPointerCapture={() => { drag.current = null }}

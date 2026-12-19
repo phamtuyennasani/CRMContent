@@ -6,8 +6,8 @@ import { defaultImageSize } from '@crm/core/image-size'
 import { routes } from '@crm/core/mode'
 import { outlineTokenLimit, outlineTokenRange } from '@crm/core/outline-limit'
 import {
-  Activity, Alert16, Article, Check16Bold, Check20, ChevronDown, ChevronRight16, Clock16,
-  Edit, Image32, More, Sparkles20, Tag, Trash15,
+  Activity, Alert16, Article, Check16Bold, Check20, ChevronDown, ChevronRight16, Clock16, Edit,
+  Image32, More, Save, Sparkles20, Tag, Trash15, X,
 } from '@/components/icons'
 import { ActionDialog, Badge, Button, ButtonLink, Card, Dialog, Field, Notice, Switch, Table, TextInput } from '@/components/ui'
 import type { Model, Provider } from '@/server/providers'
@@ -83,7 +83,7 @@ function Limits({ provider }: { provider: Provider }) {
         {error && <Notice tone="error">{error}</Notice>}
         <div className="ui-actions">
           {saved && <span role="status">Đã lưu giới hạn</span>}
-          <Button type="submit" size={32} variant="secondary" loading={pending}>Lưu giới hạn</Button>
+          <Button icon={<Save saved={saved && !error} />} type="submit" size={32} variant="secondary" loading={pending}>Lưu giới hạn</Button>
         </div>
       </form>
     </details>
@@ -238,8 +238,9 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
       </ActionDialog>}
       {modal && <Dialog open title={titles[modal]} width={452} onClose={close} dismissible={!pending}
         actions={<>
-          <Button variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
-          <Button loading={pending} form="provider-edit" type="submit" variant={deleting ? 'danger' : 'primary'}>
+          <Button icon={<X />} variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
+          <Button icon={deleting ? <Trash15 /> : modal === 'test' ? <Sparkles20 /> : <Save />}
+            loading={pending} form="provider-edit" type="submit" variant={deleting ? 'danger' : 'primary'}>
             {deleting ? 'Xóa' : modal === 'test' ? 'Thử tạo ảnh' : 'Lưu thay đổi'}
           </Button>
         </>}>

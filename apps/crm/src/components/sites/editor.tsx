@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import type { SiteDetail } from '@crm/core'
-import { Plus } from '@/components/icons'
+import { Edit, Plus } from '@/components/icons'
 import { Button, ButtonLink, Field, Notice, Select, TextInput } from '@/components/ui'
 import { Confirm, OverlayForm } from '@/components/customers/forms'
 import { deleteSiteAction, saveSiteAction } from '@/app/(app)/website/actions'
@@ -20,7 +20,7 @@ export function SiteEditor({ site, customers, customerId, companyAdmin, focus }:
   const [open, setOpen] = useState(false)
   const label = focus === 'webhook' ? 'Sửa URL' : focus === 'catalog' ? 'Thêm URL danh mục' : site ? 'Sửa thông tin' : 'Thêm website'
   return <>
-    <Button icon={!site && <Plus />} variant={site ? 'secondary' : 'primary'} size={focus ? 32 : 40}
+    <Button icon={site ? <Edit /> : <Plus />} variant={site ? 'secondary' : 'primary'} size={focus ? 32 : 40}
       onClick={() => setOpen(true)}>{label}</Button>
     {open && <OverlayForm title={site ? 'Sửa thông tin website' : label} save="Lưu website" drawer
       onClose={() => setOpen(false)} action={saveSiteAction.bind(null, site?.id ?? null)}

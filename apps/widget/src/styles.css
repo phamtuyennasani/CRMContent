@@ -61,7 +61,6 @@ button {
   padding: 0;
   cursor: pointer;
   font-weight: 600;
-  transition: color .16s var(--ease), background-color .16s var(--ease), border-color .16s var(--ease);
 }
 button:disabled, input:disabled { cursor: not-allowed; }
 .primary, .secondary {

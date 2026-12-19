@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, useState, useTransition } from 'react'
-import { Download15, Pen14, Refresh, Trash15 } from '@/components/icons'
+import { ChevronLeft16, Download15, Pen14, Refresh, Save, Trash15, X } from '@/components/icons'
 import { Button, Dialog, Field, Notice, Textarea } from '@/components/ui'
 import { changeImage, restampAction, type ImageChange } from './actions'
 import styles from './tabs.module.css'
@@ -47,8 +47,8 @@ export function ImageAlt({ jobId, imageId, alt, locked }: { jobId: string, image
       onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); close() } }} />
     <div className={styles.altFoot}>
       <small>{value.length}/{altMax}</small>
-      <Button size={32} variant="ghost" disabled={pending} onClick={close}>Hủy</Button>
-      <Button size={32} type="submit" loading={pending} disabled={!trimmed || trimmed === alt}>Lưu</Button>
+      <Button icon={<X />} size={32} variant="ghost" disabled={pending} onClick={close}>Hủy</Button>
+      <Button icon={<Save />} size={32} type="submit" loading={pending} disabled={!trimmed || trimmed === alt}>Lưu</Button>
     </div>
     {error && <p className={styles.imageError} role="alert">{error}</p>}
   </form>
@@ -67,8 +67,8 @@ export function RestampButton({ jobId, locked }: { jobId: string, locked: string
       onClick={() => { setDone(null); setOpen(true) }}>Đóng lại logo, khung</Button>
     {open && <Dialog open width={480} onClose={close} dismissible={!pending} title="Đóng lại logo, khung cho ảnh của bài"
       actions={<>
-        <Button variant="secondary" disabled={pending} onClick={close}>Quay lại</Button>
-        <Button loading={pending} onClick={() => start(async () => {
+        <Button icon={<ChevronLeft16 />} variant="secondary" disabled={pending} onClick={close}>Quay lại</Button>
+        <Button icon={<Refresh />} loading={pending} onClick={() => start(async () => {
           const result = await restampAction(jobId)
           if (result.error) setError(result.error)
           else { setDone(result.changed ?? 0); setOpen(false) }
@@ -145,7 +145,7 @@ export function ImageActions(props: ImageActionProps) {
 
     {dialog === 'regenerate' && <Dialog open width={520} onClose={close} dismissible={!pending} title={`Sửa mô tả và tạo lại ${lower}`}
       actions={<>
-        <Button variant="secondary" disabled={pending} onClick={close}>Quay lại</Button>
+        <Button icon={<ChevronLeft16 />} variant="secondary" disabled={pending} onClick={close}>Quay lại</Button>
         <Button type="submit" form={promptId + 'f'} icon={<Refresh />} loading={pending}
           disabled={length < promptLimit.min || length > promptLimit.max}>Tạo lại ảnh</Button>
       </>}>
@@ -169,7 +169,7 @@ export function ImageActions(props: ImageActionProps) {
 
     {dialog === 'remove' && <Dialog open width={450} onClose={close} dismissible={!pending} title={`Bỏ ${lower} khỏi bài`}
       actions={<>
-        <Button variant="secondary" disabled={pending} onClick={close}>Quay lại</Button>
+        <Button icon={<ChevronLeft16 />} variant="secondary" disabled={pending} onClick={close}>Quay lại</Button>
         <Button variant="danger" loading={pending} onClick={() => run({ kind: 'remove' }, () => setDialog(null))}>Bỏ ảnh</Button>
       </>}>
       <div className="stack">

@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import type { TrustedDevice } from '@crm/core'
 import { removeDevice } from '@/app/(app)/tai-khoan/actions'
-import { Clock12, Laptop, Phone, Search17 } from '@/components/icons'
+import { Clock12, Laptop, Phone, Search17, Trash15 } from '@/components/icons'
 import { Badge, Button, Card, EmptyState, Notice, Select, Table, TextInput } from '@/components/ui'
 import type { adminDevices } from '@/server/settings'
 import { date, dateTime } from './format'
@@ -132,7 +132,7 @@ export function Devices(props: Props) {
         </footer>
       )}
       {target && (
-        <SecurityDialog submitLabel={target === 'all' ? `${verb} tất cả` : verb}
+        <SecurityDialog submitIcon={<Trash15 />} submitLabel={target === 'all' ? `${verb} tất cả` : verb}
           onClose={() => setTarget(undefined)} onConfirm={async password => {
             const result = await removeDevice(target === 'all' ? 'all' : target.id, password)
             if ('done' in result) {

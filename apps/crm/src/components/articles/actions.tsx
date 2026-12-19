@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useId, useState, useTransition, type ReactNode } from 'react'
 import { manageArticles, previewRewrite, type Operation } from '@/app/(app)/bai-viet/actions'
-import { Alert16, Check, Copy, Refresh, SendBold } from '@/components/icons'
+import { Alert16, Check, ChevronLeft16, Copy, Refresh, SendBold, Trash15, X } from '@/components/icons'
 import { Button, ButtonLink, Checkbox, Dialog, Field, Notice, Textarea, type ButtonProps } from '@/components/ui'
 import type { ArticleRow } from '@/server/articles'
 import { useAppRouter } from '@/components/shell/navigation'
@@ -11,6 +11,9 @@ import { credit, number } from './format'
 
 const labels = {
   cancel: 'Hủy bài', unpublish: 'Hủy đăng', rewrite: 'Viết lại', delete: 'Xóa', send: 'Gửi bài', retry: 'Gửi lại', copy: 'Sao chép HTML',
+}
+const actionIcons = {
+  cancel: X, unpublish: X, rewrite: Refresh, delete: Trash15, send: SendBold, retry: Refresh, copy: Copy,
 }
 const messages = {
   cancel: 'Dừng yêu cầu viết và hoàn lại hạn mức chưa dùng.',
@@ -50,6 +53,7 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
   const formId = useId()
   const danger = ['delete', 'cancel', 'unpublish'].includes(operation)
   const title = label ?? labels[operation]
+  const Icon = actionIcons[operation]
   const close = () => { setErrors([]); setOpen(false); setDone('') }
 
   function loadQuote(withImages: boolean) {
@@ -101,14 +105,14 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
   }
 
   return <>
-    <Button variant={danger ? 'danger' : 'secondary'} {...props} loading={pending || (quoting && !open)}
-      onClick={begin}>
+    <Button icon={props.variant === 'primary' && <Icon />} variant={danger ? 'danger' : 'secondary'} {...props}
+      loading={pending || (quoting && !open)} onClick={begin}>
       {!open && done ? done : children ?? title}
     </Button>
     {open && <Dialog width={450} open onClose={close} title={title} dismissible={!pending}
       actions={<>
-        <Button variant="secondary" disabled={pending} onClick={close}>{errors.length ? 'Đóng' : 'Quay lại'}</Button>
-        {!errors.length && <Button type="submit" form={formId} variant={danger ? 'danger' : 'primary'} loading={pending}
+        <Button icon={errors.length ? <X /> : <ChevronLeft16 />} variant="secondary" disabled={pending} onClick={close}>{errors.length ? 'Đóng' : 'Quay lại'}</Button>
+        {!errors.length && <Button icon={<Icon />} type="submit" form={formId} variant={danger ? 'danger' : 'primary'} loading={pending}
           disabled={operation === 'rewrite' && (quoting || !quote)}>{title}</Button>}
       </>}>
       <form id={formId} className="stack" onSubmit={e => { e.preventDefault(); run(new FormData(e.currentTarget)) }}>
@@ -172,8 +176,7 @@ export function MainAction({ row, large = false, admin }: { row: Omit<ArticleRow
   const retry = row.delivery === 'failed'
   return <>
     {(!row.webhook || (large && retry)) && <ButtonLink href={`/website/${row.site_id}#webhook`} variant="secondary" size={props.size}>Cấu hình webhook</ButtonLink>}
-    {!!row.webhook && <ArticleAction {...props} operation={retry ? 'retry' : 'send'} variant={large ? 'primary' : 'secondary'}
-      icon={large && (retry ? <Refresh /> : <SendBold />)} />}
+    {!!row.webhook && <ArticleAction {...props} operation={retry ? 'retry' : 'send'} variant={large ? 'primary' : 'secondary'} />}
   </>
 }
 

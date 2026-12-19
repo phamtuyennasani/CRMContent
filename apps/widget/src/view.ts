@@ -121,7 +121,7 @@ export const view = `
       <div class="scroll">
         <div class="alert" role="alert">${icons.error}<div><strong></strong><p></p></div></div>
       </div>
-      <footer><button type="button" class="primary access-action"></button></footer>
+      <footer><button type="button" class="primary access-action">${icons.refresh}<span></span></button></footer>
     </section>
     <section class="failure" hidden>
       <div class="scroll">
@@ -131,7 +131,7 @@ export const view = `
       <footer>
         <small></small>
         <button type="button" class="secondary edit"></button>
-        <button type="button" class="primary retry"></button>
+        <button type="button" class="primary retry">${icons.refresh}<span></span></button>
       </footer>
     </section>
     <section class="preview" aria-label="Xem trước bài viết" hidden>
@@ -177,7 +177,7 @@ export const view = `
       </div>
       <footer>
         <small>Kiểm tra dữ kiện trong bản nháp AI trước khi đăng</small>
-        <button type="button" class="secondary rewrite">Viết lại</button>
+        <button type="button" class="secondary rewrite">${icons.refresh}Viết lại</button>
         <button type="button" class="primary accept" aria-describedby="translation-hint">${icons.check}Điền bản nháp</button>
       </footer>
     </section>
@@ -187,15 +187,15 @@ export const view = `
       <p id="confirm-hint"></p>
       <div>
         <button type="button" class="secondary keep" autofocus>Giữ nội dung cũ</button>
-        <button type="button" class="primary overwrite">Ghi đè</button>
+        <button type="button" class="primary overwrite">${icons.launch}Ghi đè</button>
       </div>
     </dialog>
   </dialog>
-  <div class="pill" hidden><strong></strong><span></span><button type="button" class="primary reopen">Mở</button></div>
+  <div class="pill" hidden><strong></strong><span></span><button type="button" class="primary reopen">Mở${icons.next}</button></div>
   <div class="toast" hidden>
     <span class="tile">${icons.success}</span>
     <div role="status"><strong>Đã điền bản nháp vào bài viết</strong><p></p>
-      <button type="button" class="secondary download-images" hidden>Tải ảnh của bài</button></div>
+      <button type="button" class="secondary download-images" hidden>${icons.download}Tải ảnh của bài</button></div>
     <button type="button" class="icon-button dismiss" aria-label="Đóng thông báo">${icons.close}</button>
   </div>
 </div>`

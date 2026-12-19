@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import type { ComponentProps, ReactNode } from 'react'
-import { Spinner } from '@/components/icons'
+import { ArrowRight, Spinner } from '@/components/icons'
 
 type Appearance = {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'disabled' | undefined
@@ -33,11 +33,12 @@ type ButtonLinkProps = ComponentProps<typeof Link> & Omit<Appearance, 'variant'>
   variant?: Exclude<Appearance['variant'], 'disabled'>
 }
 
-export function ButtonLink({ variant, size, className, icon, children, ...props }: ButtonLinkProps) {
+export function ButtonLink({ variant = 'primary', size, className, icon, children, ...props }: ButtonLinkProps) {
   return (
     <Link {...props} className={buttonClass({ variant, size, className, children })}>
       {icon}
       {children}
+      {variant === 'primary' && icon == null && children != null && <ArrowRight />}
     </Link>
   )
 }

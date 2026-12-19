@@ -2,6 +2,7 @@
 
 import { useId, useState, useTransition } from 'react'
 import type { ReceiverFile } from '@crm/core'
+import { Check16, Key, X } from '@/components/icons'
 import { Button, CopyButton, Dialog, Notice } from '@/components/ui'
 import { Confirm, Feedback, useMutation } from '@/components/customers/forms'
 import { catalogAction, issueSecretAction, receiverCodeAction, revokeAction } from '@/app/(app)/website/actions'
@@ -14,9 +15,9 @@ function IssueDialog({ id, kind, close }: { id: string, kind: 'token' | 'webhook
   const secret = result.secret
   return <Dialog open width={460} dismissible={!pending && !secret} onClose={close}
     title={token ? 'Cấp token website' : 'Cấp khóa webhook'}
-    actions={secret ? <><CopyButton value={secret} size={40} /><Button onClick={close}>Đã lưu</Button></> : <>
-      <Button variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
-      <Button type="submit" form={form} loading={pending}>{token ? 'Cấp token' : 'Cấp khóa webhook'}</Button>
+    actions={secret ? <><CopyButton value={secret} size={40} /><Button icon={<Check16 />} onClick={close}>Đã lưu</Button></> : <>
+      <Button icon={<X />} variant="secondary" disabled={pending} onClick={close}>Hủy</Button>
+      <Button icon={<Key />} type="submit" form={form} loading={pending}>{token ? 'Cấp token' : 'Cấp khóa webhook'}</Button>
     </>}>
     {secret ? <div className="stack">
       {token ? <>
@@ -38,7 +39,7 @@ export function SecretButtons({ id, kind, issued = false }: { id: string, kind: 
   const [open, setOpen] = useState(false)
   const token = kind === 'token'
   return <>
-    <Button variant={token && !issued ? 'primary' : 'secondary'} size={32} onClick={() => setOpen(true)}>
+    <Button icon={!issued && <Key />} variant={token && !issued ? 'primary' : 'secondary'} size={32} onClick={() => setOpen(true)}>
       {token ? (issued ? 'Đổi' : 'Cấp token') : issued ? 'Cấp lại khóa' : 'Cấp khóa webhook'}
     </Button>
     {token && issued && <Confirm title="Thu hồi token?" label="Thu hồi" action={revokeAction.bind(null, id)}>
@@ -71,7 +72,7 @@ export function ReceiverCodeButton({ id }: { id: string }) {
   return <>
     <Button variant="secondary" size={32} loading={pending && !open} onClick={show}>Code nhận bài</Button>
     {open && <Dialog open width={760} onClose={() => setOpen(false)} title="Code nhận bài"
-      actions={<>{kit === 'php' && result.php && <CopyButton value={result.php} size={40} />}<Button onClick={() => setOpen(false)}>Đóng</Button></>}>
+      actions={<>{kit === 'php' && result.php && <CopyButton value={result.php} size={40} />}<Button icon={<X />} onClick={() => setOpen(false)}>Đóng</Button></>}>
       <div className="stack">
         <div className={styles.kits} role="group" aria-label="Nền tảng">
           {(['php', 'laravel'] as const).map(value => <Button key={value} size={32} variant={kit === value ? 'primary' : 'secondary'}

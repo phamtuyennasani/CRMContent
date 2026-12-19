@@ -155,7 +155,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
     </div>}
     {job.status === 'failed' && <Notice tone="error">{job.errorMessage || 'Không viết được bài. Hãy kiểm tra cấu hình model và viết lại.'}</Notice>}
     {row.delivery === 'pending' && ready?.nextAttemptAt && <Notice>Dự kiến gửi về {row.domain} lúc {stamp(ready.nextAttemptAt)}.</Notice>}
-    <nav className={styles.tabs} aria-label="Chi tiết bài">
+    <nav className={styles.tabs} aria-label="Chi tiết bài" data-button-group>
       {tabs.map(t => <Link key={t.id} scroll={false} aria-current={t.id === tab ? 'page' : undefined}
         href={path + (t.id ? '?tab=' + t.id : '')}>{t.label}
         {t.id === 'delivery' && attempts > 0 && <Badge status={failed ? 'error' : 'neutral'}>{number(attempts)} lần</Badge>}

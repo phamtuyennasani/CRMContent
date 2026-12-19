@@ -141,7 +141,7 @@ export function CustomerEditor(props: EditorProps) {
   const { customer } = props
   const [open, setOpen] = useState(false)
   return <>
-    <Button variant={customer ? 'secondary' : 'primary'} icon={!customer && <Plus />} onClick={() => setOpen(true)}>
+    <Button variant={customer ? 'secondary' : 'primary'} icon={customer ? <Edit /> : <Plus />} onClick={() => setOpen(true)}>
       {customer ? 'Sửa' : 'Thêm khách hàng'}
     </Button>
     {open && <OverlayForm title={customer ? 'Sửa khách hàng' : 'Thêm khách hàng'} save="Lưu khách hàng" drawer

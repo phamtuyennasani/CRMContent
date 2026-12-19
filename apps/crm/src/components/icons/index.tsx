@@ -2,6 +2,32 @@ import type { SVGProps } from 'react'
 
 export type IconProps = SVGProps<SVGSVGElement>
 
+export function Save({ saved, ...props }: IconProps & { saved?: boolean }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-button-icon={saved ? 'saved' : 'save'} {...props}>
+      {saved ? <>
+        <circle cx="10" cy="10" r="7.75" fill="currentColor" fillOpacity=".12" />
+        <path pathLength="1" d="m6.5 10 2.4 2.5 4.8-5" />
+      </> : <>
+        <path d="M4 2.5h9.5l4 4V16a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V4A1.5 1.5 0 0 1 4 2.5Z" />
+        <path d="M6 17.5V12h8v5.5" fill="currentColor" fillOpacity=".16" />
+        <path data-moving-part="" d="M6.5 2.5V7H12V2.5" fill="currentColor" fillOpacity=".24" />
+      </>}
+    </svg>
+  )
+}
+
+export function LogOut(props: IconProps) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-button-icon="exit" {...props}>
+      <path d="M9 2.5H4A1.5 1.5 0 0 0 2.5 4v12A1.5 1.5 0 0 0 4 17.5h5" />
+      <path data-moving-part="" d="M7.5 10h9m-3.75-3.75L16.5 10l-3.75 3.75" />
+    </svg>
+  )
+}
+
 export function ChevronRight(props: IconProps) {
   return (
     <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true" {...props}>
@@ -116,7 +142,7 @@ export function Home(props: IconProps) {
 
 export function ArrowRight(props: IconProps) {
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="forward" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" {...props}>
       <path d="M3.75 9H14.25M9.75 13.5L14.25 9L9.75 4.5" strokeWidth="1.5" strokeLinecap="round" stroke="currentColor" />
     </svg>
   )
@@ -204,7 +230,7 @@ export function ChevronDown14(props: IconProps) {
 
 export function Refresh(props: IconProps) {
   return (
-    <svg width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="refresh" width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true" {...props}>
       <path d="M14.875 8.5C14.8715 9.77109 14.4881 11.0121 13.774 12.0637C13.0599 13.1152 12.0478 13.9293 10.8676 14.4014C9.68746 14.8735 8.39311 14.982 7.15081 14.7129C5.90851 14.4439 4.77499 13.8097 3.89583 12.8917L2.125 11.3333M5.66667 11.3333H2.125V14.875M2.125 8.5C2.12852 7.22891 2.51193 5.9879 3.226 4.93634C3.94007 3.88477 4.95218 3.07068 6.13236 2.59861C7.31254 2.12654 8.60689 2.01804 9.84919 2.28706C11.0915 2.55607 12.225 3.19032 13.1042 4.10833L14.875 5.66667M11.3333 5.66667H14.875V2.125" strokeWidth="1.41667" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" />
     </svg>
   )
@@ -212,7 +238,7 @@ export function Refresh(props: IconProps) {
 
 export function SendBold(props: IconProps) {
   return (
-    <svg width="19" height="19" viewBox="0 0 19 19" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="send" width="19" height="19" viewBox="0 0 19 19" fill="none" aria-hidden="true" {...props}>
       <path d="M17.4167 1.58333L8.70833 10.2917M8.70833 10.2917L1.58333 7.125L17.4167 1.58333L11.875 17.4167L8.70833 10.2917Z" strokeWidth="1.58333" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" />
     </svg>
   )
@@ -284,7 +310,7 @@ export function ScoreArc(props: IconProps) {
 
 export function Plus(props: IconProps) {
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="add" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" {...props}>
       <path d="M9 3.75V14.25M3.75 9H14.25" strokeWidth="1.5" strokeLinecap="round" stroke="currentColor" />
     </svg>
   )
@@ -300,7 +326,7 @@ export function Filter(props: IconProps) {
 
 export function Search17(props: IconProps) {
   return (
-    <svg width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="search" width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true" {...props}>
       <path d="M14.875 14.875L11.8292 11.8292M7.79167 13.4583C9.29456 13.4583 10.7359 12.8613 11.7986 11.7986C12.8613 10.7359 13.4583 9.29456 13.4583 7.79167C13.4583 6.28877 12.8613 4.84743 11.7986 3.78473C10.7359 2.72202 9.29456 2.125 7.79167 2.125C6.28877 2.125 4.84743 2.72202 3.78473 3.78473C2.72202 4.84743 2.125 6.28877 2.125 7.79167C2.125 9.29456 2.72202 10.7359 3.78473 11.7986C4.84743 12.8613 6.28877 13.4583 7.79167 13.4583Z" strokeWidth="1.41667" strokeLinecap="round" stroke="currentColor" />
     </svg>
   )
@@ -388,7 +414,7 @@ export function Clock16(props: IconProps) {
 
 export function Edit(props: IconProps) {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="write" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
       <path d="M8 13.3333H14M11 2.33333C11.2652 2.06812 11.6249 1.91912 12 1.91912C12.3751 1.91912 12.7348 2.06812 13 2.33333C13.2652 2.59855 13.4142 2.95826 13.4142 3.33333C13.4142 3.70841 13.2652 4.06812 13 4.33333L4.66667 12.6667L2 13.3333L2.66667 10.6667L11 2.33333Z" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" />
     </svg>
   )
@@ -396,7 +422,7 @@ export function Edit(props: IconProps) {
 
 export function Check16(props: IconProps) {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="check" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
       <path d="M13.3333 4L6 11.3333L2.66667 8" strokeWidth="1.46667" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" />
     </svg>
   )
@@ -436,7 +462,7 @@ export function Check(props: IconProps) {
 
 export function Key(props: IconProps) {
   return (
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="key" width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" {...props}>
       <path d="M10.4167 9.58333L3.33333 16.6667M5.83333 14.1667L7.5 15.8333M4.16667 15.8333L5.83333 17.5M12.5 5.83333C13.163 5.83333 13.7989 6.09673 14.2678 6.56557C14.7366 7.03441 15 7.67029 15 8.33333C15 8.99637 14.7366 9.63226 14.2678 10.1011C13.7989 10.5699 13.163 10.8333 12.5 10.8333C11.837 10.8333 11.2011 10.5699 10.7322 10.1011C10.2634 9.63226 10 8.99637 10 8.33333C10 7.67029 10.2634 7.03441 10.7322 6.56557C11.2011 6.09673 11.837 5.83333 12.5 5.83333Z" strokeWidth="1.58333" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" />
     </svg>
   )
@@ -564,7 +590,7 @@ export function Plan(props: IconProps) {
 
 export function Plus16(props: IconProps) {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="add" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
       <path d="M8 3.33333V12.6667M3.33333 8H12.6667" strokeWidth="1.33333" strokeLinecap="round" stroke="currentColor" />
     </svg>
   )
@@ -572,7 +598,7 @@ export function Plus16(props: IconProps) {
 
 export function X(props: IconProps) {
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="close" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" {...props}>
       <path d="M13.5 4.5L4.5 13.5M4.5 4.5L13.5 13.5" strokeWidth="1.5" strokeLinecap="round" stroke="currentColor" />
     </svg>
   )
@@ -796,7 +822,7 @@ export function Monitor(props: IconProps) {
 
 export function ChevronLeft16(props: IconProps) {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="back" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
       <path d="M10 12L6 8L10 4" strokeWidth="1.33333" strokeLinecap="round" stroke="currentColor" />
     </svg>
   )
@@ -861,7 +887,7 @@ export function Globe26(props: IconProps) {
 // Modal tạo bài: lấy từ khung "Modal tạo bài · thành phần" trong Figma.
 export function Sparkles20(props: IconProps) {
   return (
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="generate" width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" {...props}>
       <path d="M10 2.5L11.5833 6.75L15.8333 8.33333L11.5833 9.91667L10 14.1667L8.41667 9.91667L4.16667 8.33333L8.41667 6.75L10 2.5ZM15.8333 12.5L16.5 14.3333L18.3333 15L16.5 15.6667L15.8333 17.5L15.1667 15.6667L13.3333 15L15.1667 14.3333L15.8333 12.5Z" strokeWidth="1.58333" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" />
     </svg>
   )
@@ -901,7 +927,7 @@ export function AlertCircle20(props: IconProps) {
 
 export function Refresh16(props: IconProps) {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="refresh" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
       <path d="M2 8C2.00331 6.80368 2.36417 5.63567 3.03623 4.64596C3.7083 3.65626 4.66088 2.89005 5.77163 2.44575C6.88239 2.00145 8.10061 1.89933 9.26983 2.15253C10.439 2.40572 11.5059 3.00265 12.3333 3.86667L14 5.33333M10.6667 5.33333H14V2M14 8C13.9967 9.19632 13.6358 10.3643 12.9638 11.354C12.2917 12.3437 11.3391 13.1099 10.2284 13.5543C9.11761 13.9986 7.89939 14.1007 6.73017 13.8475C5.56095 13.5943 4.49411 12.9973 3.66667 12.1333L2 10.6667M5.33333 10.6667H2V14" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" />
     </svg>
   )
@@ -998,7 +1024,7 @@ export function Pause22(props: IconProps) {
 
 export function Download15(props: IconProps) {
   return (
-    <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true" {...props}>
+    <svg data-button-icon="download" width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true" {...props}>
       <path d="M7.5 2.5V9.375M10.625 6.25L7.5 9.375L4.375 6.25M3.125 12.5H11.875" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" />
     </svg>
   )
@@ -1006,8 +1032,10 @@ export function Download15(props: IconProps) {
 
 export function Trash15(props: IconProps) {
   return (
-    <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true" {...props}>
-      <path d="M2.5 4.375H12.5M6.25 6.875V10.625M8.75 6.875V10.625M3.75 4.375L4.375 12.5H10.625L11.25 4.375M5.625 4.375V2.5H9.375V4.375" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" />
+    <svg data-button-icon="delete" width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true"
+      strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" {...props}>
+      <path d="M6.25 6.875V10.625M8.75 6.875V10.625M3.75 4.375L4.375 12.5H10.625L11.25 4.375" />
+      <path data-moving-part="" d="M2.5 4.375H12.5M5.625 4.375V2.5H9.375V4.375" />
     </svg>
   )
 }

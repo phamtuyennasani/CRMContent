@@ -3,6 +3,7 @@
 import {
   createContext, useContext, useEffect, useId, useRef, useState, useTransition, type ComponentProps, type ReactNode, type SubmitEvent,
 } from 'react'
+import { Save, X } from '@/components/icons'
 import { Button, Dialog, Drawer, Notice, TextInput, type ButtonProps } from '@/components/ui'
 import { number } from './format'
 import styles from './forms.module.css'
@@ -98,8 +99,8 @@ export function OverlayForm({ title, save, action, onClose, children, drawer, da
   return (
     <Overlay open title={title} width={drawer ? 540 : 460} onClose={onClose} dismissible={!pending} actions={<>
       {extra && <div className={styles.extra}>{extra}</div>}
-      <Button variant="secondary" disabled={pending} onClick={onClose}>Hủy</Button>
-      <Button type="submit" form={id} variant={danger ? 'danger' : 'primary'} loading={pending}>{save}</Button>
+      <Button icon={<X />} variant="secondary" disabled={pending} onClick={onClose}>Hủy</Button>
+      <Button icon={!danger && <Save />} type="submit" form={id} variant={danger ? 'danger' : 'primary'} loading={pending}>{save}</Button>
     </>}>
       <Errors value={errors}>
         <form className={styles.form} id={id} ref={form} noValidate={!!prepare} onSubmit={submit}

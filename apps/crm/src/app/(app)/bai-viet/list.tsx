@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { ChevronRight16, Filter, Logo22, Search17, X13 } from '@/components/icons'
+import { Check16, ChevronRight16, Filter, Logo22, Search17, X13 } from '@/components/icons'
 import { Button, Checkbox, DateRangePicker, Dialog, Drawer, Field, Select, StatusBadge, Table, TextInput } from '@/components/ui'
 import { ArticleAction, MainAction } from '@/components/articles/actions'
 import { credit, date, dateLabel, delivery, elapsed, href, language, number, sendState, shortId, source, stages, stalled, stamp, time, value, writeState, writing, type Params } from '@/components/articles/format'
@@ -69,13 +69,13 @@ export function Filters({ scope, params, counts, now }: {
       </nav>
       <Button variant="secondary" icon={<Filter />} onClick={() => { setCustomer(value(params.customer)); setOpen(true) }}>Bộ lọc{used.length > 0 && <span>{used.length}</span>}</Button>
     </div>
-    {(used.length > 0 || params.q) && <div className={styles.chips}>
+    {(used.length > 0 || params.q) && <div className={styles.chips} data-button-group>
       {used.map(([label, update], i) => <Link key={i} href={link(update)} aria-label={'Bỏ lọc ' + label}>{label}<X13 /></Link>)}
       <Link href={href(path, { group: params.group })}>Xóa lọc</Link>
     </div>}
     {open && <Drawer title="Bộ lọc thêm" open onClose={() => setOpen(false)}
       actions={<><Button variant="secondary" onClick={() => { setOpen(false); router.push(href(path, { group: params.group })) }}>Xóa lọc</Button>
-        <Button type="submit" form="filters">Áp dụng</Button></>}>
+        <Button icon={<Check16 />} type="submit" form="filters">Áp dụng</Button></>}>
       <form id="filters" className="stack" onSubmit={e => { e.preventDefault(); applyFilters(e.currentTarget) }}>
         {scope.companyAdmin && <Field label="Khách hàng"><Select name="customer" value={customer} onChange={e => setCustomer(e.target.value)}>
           <option value="">Tất cả khách hàng</option>

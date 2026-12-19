@@ -41,11 +41,9 @@
 @media (prefers-reduced-motion: no-preference) {
   .page-loading { animation: fade-in .3s ease .1s both; }
 
-  /* Phản hồi khi rê và bấm. */
-  a, .btn, .button, .chip, .tabs a, .control, .ck, .breadcrumb a {
+  a, .control, .ck {
     transition: color .15s var(--ease-out), background-color .15s var(--ease-out), border-color .15s var(--ease-out), box-shadow .15s var(--ease-out), transform .12s var(--ease-out), opacity .15s var(--ease-out);
   }
-  .btn:active:not(:disabled), .button:active:not(:disabled), .chip:active:not(:disabled) { transform: translateY(1px) scale(.985); }
 
   /* Hộp thoại: phóng nhẹ và mờ dần. Ngăn bên: trượt từ phải vào. */
   .overlay {

@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Clock, Exclamation, Minus, X } from '@/components/icons'
+import { Check16, Clock, Exclamation, Minus, X } from '@/components/icons'
 import { Badge, Button, Card, EmptyState, Field, Notice, Table, TextInput } from '@/components/ui'
 import { reconcileAction } from '@/app/(app)/khach-hang/actions'
 import type { LedgerRow } from '@/server/customers'
@@ -77,8 +77,8 @@ function Reconcile({ row, customerId, close }: { row: LedgerRow, customerId: str
         <p className={common.error}>Chỉ chốt được một lần. Kiểm tra số tiền trên trang nhà cung cấp trước khi chốt.</p>
         <Feedback result={result} />
         <div className="ui-actions">
-          <Button variant="secondary" onClick={close} disabled={pending}>Hủy</Button>
-          <Button type="submit" loading={pending}>Chốt chi phí</Button>
+          <Button icon={<X />} variant="secondary" onClick={close} disabled={pending}>Hủy</Button>
+          <Button icon={<Check16 />} type="submit" loading={pending}>Chốt chi phí</Button>
         </div>
       </form>
     </Card>
