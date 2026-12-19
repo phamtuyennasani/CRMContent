@@ -47,7 +47,7 @@ CRM gửi `model`, `prompt`, `n: 1` và `size`. Khi nhà cung cấp từ chối 
 Vị trí 0 dành cho ảnh đại diện. Các vị trí 1–5 dành cho ảnh trong bài, kể cả khi không có ảnh đại diện. **CRM chọn vị trí chèn lại theo nội dung hiện tại** mỗi lần xem trước hoặc xuất bài.
 
 1. Chỉ xét đoạn văn `p` có nội dung ở cấp ngoài cùng. Bỏ qua đoạn trước H2 đầu tiên, mục hỏi đáp, kết luận, lời kêu gọi hành động và lời dẫn kết thúc bằng dấu hai chấm ngay trước bảng hoặc danh sách. Không đặt ảnh bên trong bảng, danh sách hay trích dẫn.
-2. Ưu tiên đoạn chứa câu mà ảnh minh họa. Sau đó đối chiếu mô tả ảnh và tiêu đề phần lúc soạn ảnh với H2, tiêu đề phụ và nội dung từng đoạn. Chèn ngay sau đoạn đã chọn. Khi bài được sửa sau đó, ảnh đi theo đoạn còn giống câu cũ nhất.
+2. Ưu tiên đoạn chứa câu mà ảnh minh họa. Sau đó đối chiếu mô tả ảnh và tiêu đề phần lúc soạn ảnh với H2, tiêu đề phụ và nội dung từng đoạn. Chèn ngay sau đoạn đã chọn. Riêng đoạn khép lại bài thì ảnh nằm ngay trên đoạn, để bài không kết thúc bằng ảnh. Khi bài được sửa sau đó, ảnh đi theo đoạn còn giống câu cũ nhất.
 3. Khi thiếu căn cứ, ưu tiên phần cùng thứ tự H2. Nếu bài không có H2 và thiếu dấu hiệu về nội dung, phân bố ảnh đều theo số đoạn hợp lệ.
 4. Ưu tiên các phần riêng. Khi nhiều ảnh cùng phù hợp với một phần, dành phần đó cho ảnh khó chuyển sang vị trí khác hơn. Mỗi đoạn nhận tối đa một ảnh. Nếu thiếu đoạn phù hợp, một số ảnh có thể không được chèn. Ảnh đại diện nằm riêng trong trường `Image`.
 5. Tab **Biên tập** hiển thị số phần theo bài hiện tại. CRM giữ nguyên chỉ mục lúc soạn ảnh và HTML gốc trong cơ sở dữ liệu.
@@ -69,9 +69,9 @@ CRM giữ thẻ `figcaption` khi xuất bài và bỏ ảnh, chú thích do AI t
 
 ### 3.1 Chọn cảnh từ bài đã viết
 
-Mô tả ảnh được soạn **sau khi bài đã viết và sửa SEO xong**, bằng một lần gọi model viết bài (`imagePlanTask` trong [prompts.ts](../packages/core/src/writing/prompts.ts)). CRM gửi tiêu đề, tóm tắt, mở bài và nội dung từng phần H2, mỗi phần tối đa 3.000 ký tự, bỏ mục hỏi đáp và kết luận. AI đọc nội dung thật nên cảnh bám đúng điều bài viết, không phải dàn ý dự kiến.
+Mô tả ảnh được soạn **sau khi bài đã viết và sửa SEO xong**, bằng một lần gọi model viết bài (`imagePlanTask` trong [prompts.ts](../packages/core/src/writing/prompts.ts)). CRM gửi tiêu đề, tóm tắt, mở bài và nội dung từng phần H2, mỗi phần tối đa 3.000 ký tự, bỏ mục hỏi đáp và kết luận. Phần H2 cuối cùng của bài cũng không được gửi khi các phần còn lại vẫn đủ cho mỗi ảnh một phần, để ảnh không dồn xuống cuối bài. AI đọc nội dung thật nên cảnh bám đúng điều bài viết, không phải dàn ý dự kiến.
 
-- Với mỗi ảnh trong bài, AI chọn một phần, tìm một câu tả thao tác, vật thể, đặc điểm hoặc tình huống nhìn thấy được và chép nguyên văn vào `quote`. Sau đó mới viết prompt tả đúng điều câu đó nói. CRM dùng câu này để đặt ảnh ngay sau đoạn chứa nó.
+- Với mỗi ảnh trong bài, AI chọn một phần, tìm một câu tả thao tác, vật thể, đặc điểm hoặc tình huống nhìn thấy được và chép nguyên văn vào `quote`. Sau đó mới viết prompt tả đúng điều câu đó nói. CRM dùng câu này để đặt ảnh ngay sau đoạn chứa nó. AI được dặn không lấy những câu cuối của phần cuối cùng.
 - Prompt phải gọi đúng tên vật thể, dụng cụ, món ăn, thiết bị hoặc địa điểm bài nêu, kèm chi tiết nhận dạng bài đã tả. Không thêm vật thể, thao tác hoặc dữ kiện bài không có.
 - Ảnh đại diện dựa vào tiêu đề, từ khóa chính và mở bài, giúp người đọc nhận ra chủ đề ngay cả khi thu nhỏ và khác cảnh của các ảnh trong bài.
 - Ảnh trong bài ưu tiên các phần cách xa nhau và thay đổi góc máy để tránh lặp cảnh.

@@ -6,7 +6,7 @@ export interface InlineImage {
   sectionIndex: number
   /** Tiêu đề phần lúc soạn mô tả ảnh. Không có (bài cũ) thì lấy theo sectionIndex trong headings. */
   heading?: string
-  /** Câu trong bài mà ảnh minh họa: ảnh nằm ngay sau đoạn chứa câu này. */
+  /** Câu trong bài mà ảnh minh họa: ảnh nằm ngay sau đoạn chứa câu này (ngay trên đoạn, nếu đó là đoạn khép lại bài). */
   anchor?: string
   purpose?: string
   url: string
@@ -63,6 +63,8 @@ export interface ArticleSection {
   heading: string
   /** Chữ của cả phần, gồm tiêu đề phụ, danh sách và bảng. */
   text: string
+  /** Phần khép lại bài: sau H2 này bài không còn phần nào. */
+  closing?: true
 }
 
 const tidy = (value: string) => value.replace(/\s+/g, ' ').trim()
@@ -83,8 +85,20 @@ export function articleSections(html: string): { intro: string, sections: Articl
     else intro += (intro ? ' ' : '') + text
   }
   const sections = all.filter(section => section.text && !extraSection.test(foldSearchText(section.heading)))
+  // Bài kết bằng hỏi đáp hoặc kết luận thì phần nội dung cuối vẫn còn chữ phía sau, không tính là phần khép lại bài.
+  const closing = sections.at(-1)
+  if (closing && closing === all.at(-1)) closing.closing = true
   if (sections.length) return { intro, sections }
   return { intro: '', sections: intro ? [{ index: 1, heading: '', text: intro }] : [] }
+}
+
+/**
+ * Các phần được nhận ảnh. Bỏ phần khép lại bài khi các phần còn lại vẫn đủ cho mỗi ảnh một phần,
+ * để ảnh không dồn xuống cuối bài.
+ */
+export function imageSections(sections: readonly ArticleSection[], inlineImages: number): readonly ArticleSection[] {
+  const open = sections.filter(section => !section.closing)
+  return open.length && open.length >= inlineImages ? open : sections
 }
 
 interface Paragraph {
@@ -99,6 +113,7 @@ interface Paragraph {
 function imageParagraphs(html: string) {
   const blocks = topLevelBlocks(html)
   const hasHeadings = blocks.some(block => block.tag === 'h2')
+  const last = blocks.findLastIndex(block => tidy(block.text))
   const paragraphs: Paragraph[] = []
   let section = 0
   let heading = ''
@@ -116,7 +131,9 @@ function imageParagraphs(html: string) {
       if (!text || callToAction.test(text)) continue
       // Không tách lời dẫn khỏi bảng hoặc danh sách ngay sau nó.
       if (/[:：]\s*$/.test(block.text) && ['table', 'ol', 'ul'].includes(blocks[index + 1]?.tag ?? '')) continue
-      paragraphs.push({ at: block.end + 1, section, heading, subheading, text })
+      // Ảnh nằm ngay sau đoạn. Riêng đoạn khép lại bài thì ảnh nằm ngay trên đoạn, để bài không kết thúc bằng ảnh.
+      const at = index === last && index > 0 ? blocks[index - 1]!.end + 1 : block.end + 1
+      paragraphs.push({ at, section, heading, subheading, text })
     }
   }
   return paragraphs

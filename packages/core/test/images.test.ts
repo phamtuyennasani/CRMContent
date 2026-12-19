@@ -40,7 +40,7 @@ const plan = {
     cover: { prompt: 'A wooden acoustic guitar resting on a stand in a bright, calm music room with soft daylight', alt: 'Cây đàn guitar gỗ trên giá' },
     inline: [
       { sectionIndex: 2, prompt: 'Close-up of hands changing steel strings on an acoustic guitar on a wooden table', alt: 'Thay dây đàn', caption: 'Kiểm tra chốt giữ dây.' },
-      { sectionIndex: 4, prompt: 'An acoustic guitar inside an open padded case next to a small humidity pack', alt: 'Đàn trong hộp', caption: 'Hộp có đệm bảo vệ đàn.' },
+      { sectionIndex: 3, prompt: 'An acoustic guitar inside an open padded case next to a small humidity pack', alt: 'Đàn trong hộp', caption: 'Hộp có đệm bảo vệ đàn.' },
     ],
   },
 }

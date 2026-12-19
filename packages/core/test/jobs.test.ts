@@ -60,7 +60,7 @@ const imageReply = {
       { sectionIndex: 2, quote: 'Khi chọn đàn guitar cho người mới, Chọn dây đàn là điều cần xem kỹ.',
         prompt: 'Close-up of hands changing steel strings on an acoustic guitar on a wooden table, soft daylight',
         subject: 'Thay dây đàn guitar tại nhà', alt: 'Thay dây đàn', caption: 'Kiểm tra chốt giữ dây trước khi lên dây đàn.' },
-      { sectionIndex: 4, quote: 'Khi chọn đàn guitar cho người mới, Bảo quản đàn là điều cần xem kỹ.',
+      { sectionIndex: 3, quote: 'Khi chọn đàn guitar cho người mới, Thử đàn tại cửa hàng là điều cần xem kỹ.',
         prompt: 'An acoustic guitar inside an open padded case next to a small humidity pack, soft daylight',
         alt: 'Đàn trong hộp', caption: 'Hộp có đệm giúp bảo vệ đàn khi di chuyển.' },
     ],
@@ -159,13 +159,14 @@ describeDb('viết bài', () => {
     const read = JSON.parse(planning.messages[1]!.content)
     expect(read.tiêu_đề).toBe('Cách chọn đàn guitar cho người mới bắt đầu học')
     expect(read.các_phần.map((part: { sectionIndex: number, heading: string }) => [part.sectionIndex, part.heading]))
-      .toEqual(outlineReply.sections.map((section, index) => [index + 1, section.heading]))
+      // Phần khép lại bài không gửi đi, để ảnh không rơi xuống cuối bài.
+      .toEqual(outlineReply.sections.slice(0, -1).map((section, index) => [index + 1, section.heading]))
     expect(read.các_phần[1].nội_dung).toContain('Chọn dây đàn là điều cần xem kỹ.')
     const stored = await db.selectFrom('job_progress').select('outline').where('job_id', '=', jobId).executeTakeFirstOrThrow()
     expect((stored.outline as { images: unknown[] }).images).toMatchObject([
       { slot: 0, sectionIndex: null },
       { slot: 1, sectionIndex: 2, heading: 'Chọn dây đàn', anchor: imageReply.images.inline[0]!.quote },
-      { slot: 2, sectionIndex: 4, heading: 'Bảo quản đàn', anchor: imageReply.images.inline[1]!.quote },
+      { slot: 2, sectionIndex: 3, heading: 'Thử đàn tại cửa hàng', anchor: imageReply.images.inline[1]!.quote },
     ])
     expect(chats[0]!.response_format).toEqual({ type: 'json_object' })
 
@@ -274,13 +275,15 @@ describeDb('viết bài', () => {
     const detail = await getJob(db, admin, jobId, publicUrl)
     expect(detail.images.map(image => image.sectionIndex)).toEqual([null, 2, 1])
     expect(detail.article?.Content).toContain('Đặt đàn trong hộp.</p><figure><img src="' + detail.images[2]!.url + '"')
-    expect(detail.article?.Content).toContain('Thay dây đàn đúng cách.</p><figure><img src="' + detail.images[1]!.url + '"')
+    // Đoạn khớp là đoạn khép lại bài: ảnh nằm ngay trên đoạn, bài không kết thúc bằng ảnh.
+    expect(detail.article?.Content).toContain('Quan sát dây.</p><figure><img src="' + detail.images[1]!.url + '"')
+    expect(detail.article?.Content.endsWith('</figure><p>Thay dây đàn đúng cách.</p>')).toBe(true)
     expect(detail.article?.Content).toContain('<figcaption>Hộp có đệm giúp bảo vệ đàn khi di chuyển.</figcaption></figure><h2>Khi dây bị mòn')
     expect(detail.article?.Content).toContain('<figcaption>Thay dây đàn</figcaption></figure>')
     expect(detail.article?.Image?.Url).toBe(detail.images[0]!.url)
     expect((await composeArticle(db, jobId, publicUrl))?.article.Content).toBe(detail.article?.Content)
     const saved = await db.selectFrom('article_images').select('section_index').where('job_id', '=', jobId).orderBy('slot').execute()
-    expect(saved.map(row => row.section_index)).toEqual([null, 2, 4])
+    expect(saved.map(row => row.section_index)).toEqual([null, 2, 3])
   })
 
   it('single dùng hai API và key độc lập, giữ nhà cung cấp ảnh đã chọn khi xếp bài', async () => {

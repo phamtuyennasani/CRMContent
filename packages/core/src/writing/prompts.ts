@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { defaultImageOptions, imageCount, imagePlanTokenLimit, outlineTokenLimit, outputTokenLimit, type ImageOptions } from '../customers/quota.ts'
 import { foldSearchText } from '../sites/urls.ts'
 import { articleFocusKeyword } from './article-keyword.ts'
-import type { ArticleSection } from './compose.ts'
+import { imageSections, type ArticleSection } from './compose.ts'
 import type { ResearchSource } from './research.ts'
 import { SEO_LIMITS, evaluateSeo, seoPromptGuidance, seoWordRange, visibleText, type SeoFinding } from './seo.ts'
 
@@ -99,6 +99,7 @@ export function imagePlanPrompt(options: ImageOptions = defaultImageOptions): st
       'Với mỗi ảnh inline, làm lần lượt: chọn một phần trong các_phần, tìm trong nội_dung của phần đó một câu tả thao tác, vật thể, đặc điểm hoặc tình huống nhìn thấy được, chép câu đó vào quote, rồi viết prompt tả đúng điều câu đó nói. Người đọc xem ảnh ngay dưới câu này phải thấy đúng thứ vừa đọc.'
         + (inline === 2 ? ' Chọn hai phần khác nhau, cách xa nhau.' : inline > 2 ? ` Chọn ${inline} phần khác nhau, trải đều trong bài.` : ''),
       '- quote là một câu chép nguyên văn từ nội_dung, không sửa chữ, không ghép nhiều câu và không lấy từ heading. Bỏ qua câu chỉ có số liệu, nhận định chung hoặc lời khuyên không gợi ra hình ảnh.',
+      '- Ảnh được chèn ngay dưới đoạn chứa quote, nên sau câu được chọn bài phải còn nội dung để đọc tiếp. Không lấy quote từ những câu cuối của phần cuối cùng trong các_phần, để ảnh không nằm ở cuối bài.',
     ] : []),
     '- Gọi đúng tên vật thể, dụng cụ, món ăn, loài cây, thiết bị hoặc địa điểm mà bài nêu, kèm chi tiết nhận dạng bài đã tả như chất liệu, màu, kích cỡ, số lượng. Không thay bằng từ chung chung như "a tool" hay "a device". Không thêm vật thể, thao tác hoặc dữ kiện bài không có.',
     ...(cover ? ['- Với cover, dựa vào tiêu_đề, từ_khóa_chính và mở_bài. Chọn một cảnh thể hiện ngay chủ đề chính và nhu cầu của người đọc. Chủ thể phải dễ nhận ra cả khi thu nhỏ'
@@ -316,10 +317,13 @@ export function normalizeImagePlans(value: unknown, article: ImageArticle, optio
   const images = record(record(value).images)
   const cover = record(images.cover)
   const inline = Array.isArray(images.inline) ? images.inline.map(record) : []
-  const sections = new Map(article.sections.map(section => [section.index, section]))
-  const searchable = article.sections.map(section => ({ index: section.index, text: ` ${foldSearchText(section.text)} ` }))
+  const total = Math.max(0, Math.floor(options.inline))
+  // Chỉ xét các phần AI được đọc: phần khép lại bài không nhận ảnh khi còn đủ phần khác.
+  const open = imageSections(article.sections, total)
+  const sections = new Map(open.map(section => [section.index, section]))
+  const searchable = open.map(section => ({ index: section.index, text: ` ${foldSearchText(section.text)} ` }))
   // Bài không có đoạn nào dùng được: vẫn lập đủ ảnh theo tiêu đề bài.
-  const indexes = article.sections.length ? article.sections.map(section => section.index) : [1]
+  const indexes = open.length ? open.map(section => section.index) : [1]
   const count = indexes.length
   const used = new Set<string>()
 
@@ -359,8 +363,8 @@ export function normalizeImagePlans(value: unknown, article: ImageArticle, optio
   }
 
   // Phần nên có ảnh: bỏ phần đầu và phần cuối khi bài đủ dài, trải đều các ảnh (hai ảnh thì ở hai đầu).
-  const total = Math.max(0, Math.floor(options.inline))
-  const pool = count >= 4 ? indexes.slice(1, -1) : indexes
+  const ends = article.sections.length >= 4 ? [article.sections[0]!.index, article.sections.at(-1)!.index] : []
+  const pool = indexes.filter(index => !ends.includes(index))
   const defaults = Array.from({ length: total }, (_, i) =>
     pool[total === 1 ? Math.floor((pool.length - 1) / 2) : Math.round(i * (pool.length - 1) / (total - 1))]!)
   const located = Array.from({ length: total }, (_, i) => inline[i] ? locate(inline[i]) : null)
@@ -456,7 +460,8 @@ export function imagePlanTask(input: WritingInput, article: Pick<Article, 'Title
       tiêu_đề: article.Title,
       tóm_tắt: article.Desc,
       mở_bài: cut(body.intro, 1_200),
-      các_phần: body.sections.map(section => ({ sectionIndex: section.index, heading: section.heading, nội_dung: cut(section.text, imageSectionChars) })),
+      // Phần khép lại bài không gửi đi khi còn đủ phần khác, để AI không đặt ảnh xuống cuối bài.
+      các_phần: imageSections(body.sections, options.inline).map(section => ({ sectionIndex: section.index, heading: section.heading, nội_dung: cut(section.text, imageSectionChars) })),
     }),
     maxTokens: imagePlanTokenLimit(imageCount(options)),
   }

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { sanitizeArticleContent } from '../src/writing/article-html.ts'
 import { cleanArticle, linkResolver, linksOf, urlsInText } from '../src/writing/article.ts'
-import { articleSections, composeInlineImages, figureHtml, insertImages } from '../src/writing/compose.ts'
+import { articleSections, composeInlineImages, figureHtml, imageSections, insertImages } from '../src/writing/compose.ts'
 import {
   articleTask, imagePlanPrompt, imagePlanTask, imagePromptSuffix, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson,
   type ImageArticle, type WritingInput,
@@ -51,6 +51,7 @@ test('mô tả ảnh soạn từ bài đã viết, không còn nằm trong yêu 
   const task = imagePlanTask(input, { Title: 'Cách chọn đàn', Desc: 'Tóm tắt' }, body)
   expect(task.system).toContain(imagePlanPrompt())
   expect(task.system).toContain('chép câu đó vào quote')
+  expect(task.system).toContain('để ảnh không nằm ở cuối bài')
   expect(task.system).toContain('Gọi đúng tên vật thể')
   expect(task.system).toContain('ảnh chụp đời thực')
   expect(task.system).toContain('Bố cục ngang 16:9')
@@ -250,6 +251,32 @@ test('tách bài đã viết thành các phần H2, bỏ hỏi đáp và kết l
   expect(articleSections('')).toEqual({ intro: '', sections: [] })
 })
 
+test('phần khép lại bài không nhận ảnh khi các phần còn lại vẫn đủ cho mỗi ảnh một phần', () => {
+  const html = '<h2>Một</h2><p>Lau đàn bằng khăn mềm sau mỗi buổi tập.</p><h2>Hai</h2><p>B</p><h2>Ba</h2><p>Đặt túi hút ẩm trong hộp đàn khi trời nồm.</p>'
+  const body = articleSections(html)
+  expect(body.sections.map(section => section.closing)).toEqual([undefined, undefined, true])
+  const indexes = (inline: number, sections = body.sections) => imageSections(sections, inline).map(section => section.index)
+  expect(indexes(2)).toEqual([1, 2])
+  // Không đủ phần cho từng ảnh thì giữ cả phần cuối.
+  expect(indexes(3)).toEqual([1, 2, 3])
+  // Bài kết bằng kết luận: phần nội dung cuối vẫn còn chữ phía sau nên được giữ.
+  expect(indexes(2, articleSections(html + '<h2>Kết luận</h2><p>Hết.</p>').sections)).toEqual([1, 2, 3])
+
+  // AI không được đọc phần khép lại bài, và không ảnh nào được xếp vào đó.
+  const sent = JSON.parse(imagePlanTask(input, { Title: 'T', Desc: 'D' }, body).prompt).các_phần
+  expect(sent.map((part: { sectionIndex: number }) => part.sectionIndex)).toEqual([1, 2])
+  const article = { title: 'Chăm sóc đàn', summary: 'Tóm tắt', sections: body.sections }
+  const scene = 'Close-up of a small humidity pack inside an open guitar case on a table at home in Vietnam.'
+  const plans = normalizeImagePlans({ images: { inline: [
+    { sectionIndex: 3, quote: 'Đặt túi hút ẩm trong hộp đàn khi trời nồm.', prompt: scene, alt: 'Túi hút ẩm' },
+  ] } }, article)
+  expect(plans.slice(1).map(plan => plan.sectionIndex).sort()).toEqual([1, 2])
+  expect(plans.every(plan => !plan.anchor)).toBe(true)
+  // Bài 4 phần: ảnh dự phòng nằm ở hai phần giữa.
+  const four = articleSections(html.replace('<h2>Ba</h2>', '<h2>Ba</h2><p>C</p><h2>Bốn</h2>')).sections
+  expect(normalizeImagePlans({}, { ...article, sections: four }).slice(1).map(plan => plan.sectionIndex)).toEqual([2, 3])
+})
+
 test('ảnh nằm ngay sau đoạn chứa câu được minh họa, kể cả khi alt khớp đoạn khác', () => {
   const html = '<h2>Thay dây</h2><p>Chuẩn bị bộ dây mới và kìm cắt.</p><p>Luồn đầu dây qua chốt rồi <em>kéo căng</em> trước khi lên dây.</p>' +
     '<h2>Cất đàn</h2><p>Bộ dây mới để trong hộp.</p>'
@@ -271,7 +298,9 @@ test('ảnh đi theo đoạn giải thích đúng cảnh khi các mục đổi t
   const result = composeInlineImages(html, photos, original)
   expect(result.sections).toEqual([2, 1])
   expect(result.html).toContain('trong hộp đàn.</p><figure><img src="u2"')
-  expect(result.html).toContain('và giữ chặt.</p><figure><img src="u1"')
+  // Đoạn được chọn là đoạn khép lại bài: ảnh nằm ngay trên đoạn, không nằm ở cuối bài.
+  expect(result.html).toContain('<h3>Lắp dây</h3><figure><img src="u1"')
+  expect(result.html.endsWith('và giữ chặt.</p>')).toBe(true)
   expect(result.html.replace(/<figure>.*?<\/figure>/g, '')).toBe(html)
 })
 
@@ -307,12 +336,28 @@ test('khi thiếu chi tiết phân biệt, chèn sau đoạn đầu của phần
   const image = (sectionIndex: number, url: string) => ({ sectionIndex, url, alt: 'a "b"', width: 10, height: 5 })
   const result = insertImages(html, [image(1, 'u1'), image(3, 'u3')], ['Một', 'Hai', 'Ba'])
   const expected = (src: string) => '<figure><img src="' + src + '" alt="a &quot;b&quot;" width="10" height="5" loading="lazy"><figcaption>a &quot;b&quot;</figcaption></figure>'
-  expect(result).toBe(html.replace('<p>A1</p>', '<p>A1</p>' + expected('u1')) + expected('u3'))
+  // Ảnh của phần cuối nằm trên đoạn khép lại bài.
+  expect(result).toBe(html.replace('<p>A1</p>', '<p>A1</p>' + expected('u1')).replace('<p>C1</p>', expected('u3') + '<p>C1</p>'))
   // Hai ảnh cùng một phần: ảnh thứ hai chuyển sang phần khác.
   const same = insertImages(html, [image(2, 'x'), image(2, 'y')], ['Một', 'Hai', 'Ba'])
   expect(same.indexOf('src="x"')).toBeGreaterThan(same.indexOf('B1'))
   expect(same.indexOf('src="y"')).toBeLessThan(same.indexOf('<h2>Hai'))
   expect(insertImages('<h2>X</h2>', [image(1, 'u')], ['X'])).toBe('<h2>X</h2>')
+})
+
+test('bài không kết thúc bằng ảnh: đoạn cuối bài nhận ảnh ở phía trên, kể cả khi sau nó chỉ còn khối trống', () => {
+  const figure = /<figure>.*?<\/figure>/
+  const html = '<h2>Lau đàn</h2><p>Dùng khăn mềm lau dọc thớ gỗ.</p><h2>Cất đàn</h2><p>Nới dây trước khi cất.</p><p>Đặt túi hút ẩm trong hộp đàn.</p>'
+  const image = { ...photo(2, 'Túi hút ẩm'), heading: 'Cất đàn', anchor: 'Đặt túi hút ẩm trong hộp đàn' }
+  expect(insertImages(html, [image], [])).toMatch(/trước khi cất\.<\/p><figure>.*<\/figure><p>Đặt túi hút ẩm trong hộp đàn\.<\/p>$/)
+  expect(insertImages(html + '<p>&nbsp;</p><hr>', [image], [])).toMatch(/<\/figure><p>Đặt túi hút ẩm trong hộp đàn\.<\/p><p>&nbsp;<\/p><hr>$/)
+  // Hai ảnh không chồng lên nhau quanh đoạn cuối.
+  const two = insertImages(html, [image, { ...photo(2, 'Nới dây'), heading: 'Cất đàn', anchor: 'Nới dây trước khi cất' }], [])
+  expect(two.split(figure)).toHaveLength(3)
+  expect(two).not.toMatch(/<\/figure><figure>/)
+  expect(two.endsWith('</figure>')).toBe(false)
+  // Sau đoạn được chọn còn kết luận thì ảnh vẫn nằm ngay sau đoạn.
+  expect(insertImages(html + '<h2>Kết luận</h2><p>Hết.</p>', [image], [])).toContain('trong hộp đàn.</p><figure>')
 })
 
 test('kiểm tra SEO: độ dài theo phần Google hiển thị, nhận từ khóa diễn đạt tự nhiên, không nhắc hệ thống cũ', async () => {
