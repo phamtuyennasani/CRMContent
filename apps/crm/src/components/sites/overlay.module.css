@@ -238,7 +238,7 @@ button.thumb:hover { border-color: var(--accent); }
   color: var(--ink-2);
   font: var(--type-caption-medium);
 }
-.sizing input {
+.sizing > input {
   width: 100%;
   min-width: 0;
   height: 32px;
@@ -249,7 +249,20 @@ button.thumb:hover { border-color: var(--accent); }
 }
 .sizing output { min-width: 92px; text-align: end; color: var(--ink); }
 .angle { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.angle output { min-width: 44px; }
+.degrees { position: relative; color: var(--ink); }
+.degrees input {
+  width: 64px;
+  height: 32px;
+  padding: 0 16px 0 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-8);
+  background: var(--bg-card);
+  text-align: right;
+  appearance: textfield;
+}
+.degrees input::-webkit-inner-spin-button { appearance: none; }
+.degrees input:enabled:is(:hover, :focus) { border-color: var(--accent); }
+.degrees span { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .angle button { display: grid; place-items: center; width: 32px; height: 32px; color: var(--accent); border-radius: 8px; }
 .angle button:disabled { color: var(--ink-disabled); }
 .angle button:enabled:hover { background: var(--accent-tint); }
@@ -290,10 +303,11 @@ button.thumb:hover { border-color: var(--accent); }
 }
 @container (width < 368px) {
   .sizing { grid-template-columns: 1fr auto; gap: 4px 12px; margin-top: 12px; }
-  .sizing input { grid-column: 1 / -1; height: 40px; outline-offset: 0; border-radius: var(--radius-8); }
-  .sizing input:nth-of-type(1) { grid-row: 2; }
-  .sizing input:nth-of-type(2) { grid-row: 4; }
-  .sizing input:nth-of-type(3) { grid-row: 6; }
+  .sizing > input { grid-column: 1 / -1; height: 40px; outline-offset: 0; border-radius: var(--radius-8); }
+  .sizing > input:nth-of-type(1) { grid-row: 2; }
+  .sizing > input:nth-of-type(2) { grid-row: 4; }
+  .sizing > input:nth-of-type(3) { grid-row: 6; }
+  .degrees input { width: 72px; height: 40px; font-size: 16px; }
   .settings footer { flex-direction: column; align-items: start; }
   .settings footer :global(.btn), .preview .samples { width: 100%; }
   .samples button { flex: 1 0 auto; padding-inline: 4px; min-height: 40px; }

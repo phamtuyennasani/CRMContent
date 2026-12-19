@@ -106,7 +106,41 @@ export function LogoHandle({ logo, geometry, layout, onChange, disabled }: Edito
   </button>
 }
 
-export function LogoControls({ logo, geometry, layout, onChange, disabled }: EditorProps) {
+const angleRange = { min: -180, max: 180, step: 1 }
+
+function AngleField({ logo, geometry, layout, onChange, disabled }: EditorProps) {
+  const [draft, setDraft] = useState<string>()
+  const start = useRef({ geometry, layout })
+
+  return <span className={styles.degrees}>
+    <input type="number" {...angleRange} aria-label="Góc xoay logo (độ)" title="Nhập số nguyên từ −180 đến 180"
+      value={draft ?? geometry.layout.rotation} disabled={disabled}
+      onFocus={event => {
+        start.current = { geometry, layout }
+        event.currentTarget.select()
+      }}
+      onChange={event => {
+        const { value, valueAsNumber, validity } = event.currentTarget
+        // Cho phép xóa số cũ và gõ dấu trừ trước khi nhập góc âm.
+        if (!Number.isFinite(valueAsNumber)) { setDraft(value); return }
+        const degrees = Math.max(angleRange.min, Math.min(angleRange.max, Math.round(valueAsNumber)))
+        setDraft(validity.rangeOverflow || validity.rangeUnderflow ? String(degrees) : value)
+        const origin = start.current
+        onChange(rotatedLogo(logo, origin.geometry, degrees, origin.layout?.size))
+      }}
+      onBlur={() => setDraft(undefined)}
+      onKeyDown={event => {
+        if (event.key !== 'Enter' && event.key !== 'Escape') return
+        event.preventDefault()
+        if (event.key === 'Escape' && draft !== undefined) onChange(start.current.layout)
+        event.currentTarget.blur()
+      }} />
+    <span aria-hidden="true">°</span>
+  </span>
+}
+
+export function LogoControls(props: EditorProps) {
+  const { logo, geometry, layout, onChange, disabled } = props
   const { width, height, maxSize, layout: placed } = geometry
   const { size, opacity, rotation } = placed
   const turn = (degrees: number) => onChange(rotatedLogo(logo, geometry, degrees, layout?.size))
@@ -122,12 +156,12 @@ export function LogoControls({ logo, geometry, layout, onChange, disabled }: Edi
       onChange={event => onChange({ ...placed, opacity: event.currentTarget.valueAsNumber })} />
     <output htmlFor="logo-opacity">{opacity}%</output>
     <label htmlFor="logo-rotation">Góc xoay</label>
-    <input id="logo-rotation" type="range" min={-180} max={180} step={1} value={rotation} disabled={disabled}
+    <input id="logo-rotation" type="range" {...angleRange} value={rotation} disabled={disabled}
       aria-valuetext={`${rotation} độ`} onChange={event => turn(event.currentTarget.valueAsNumber)} />
     <div className={styles.angle}>
       <button type="button" disabled={disabled || rotation === 0} onClick={() => turn(0)}
         title="Đưa logo về 0°" aria-label="Đặt lại góc xoay về 0 độ"><TurnIcon /></button>
-      <output htmlFor="logo-rotation">{rotation}°</output>
+      <AngleField {...props} />
     </div>
   </div>
 }
