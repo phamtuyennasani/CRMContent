@@ -33,6 +33,11 @@ function SeoPanel({ data }: { data: ArticleDetail }) {
         </div>
       </div>)}
     </Card>
+    <Card className={styles.info} title="Kiểm tra nội dung">
+      <div><strong>AEO</strong> · {seo.aeo.direct ? 'Mở bài có câu trả lời' : 'Xem lại mở bài'}</div>
+      <div><strong>GEO</strong> · {seo.geo.sources} nguồn · {seo.geo.warningCount} cảnh báo</div>
+      <Link href={'/bai-viet/' + job.id + '?tab=edit#aeo'}>Đối chiếu câu trả lời và nguồn</Link>
+    </Card>
     <div className={styles.reminder}><Alert16 />Bài được tạo với hỗ trợ AI. Hãy đối chiếu dữ kiện, tiêu đề và liên kết trước khi xuất bản.</div>
   </>
 }
@@ -147,6 +152,9 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
         <MainAction row={row} large admin={ctx.companyAdmin} />
       </div>
     </div>
+    {seo?.reviewRequired && !row.delivery && !job.publicationCanceled && !job.deliveryHistoryRemoved && <Notice>
+      {row.autoHeld ? 'CRM đã tạm dừng tự gửi. ' : ''}Cần đối chiếu các khẳng định quan trọng trước khi gửi bài. <Link href={path + '?tab=edit#geo'}>Xem cảnh báo GEO</Link>
+    </Notice>}
     {failed && <div className={styles.failure} role="alert">
       <span><SendBold /></span><div>
         <strong>{failed.httpStatus ? 'Website trả về HTTP ' + failed.httpStatus : 'Không giao được bài'} sau {number(failed.attemptCount)} lần gửi, lần cuối lúc {time(failed.updatedAt)}</strong>

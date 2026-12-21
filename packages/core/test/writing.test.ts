@@ -360,7 +360,7 @@ test('bài không kết thúc bằng ảnh: đoạn cuối bài nhận ảnh ở
   expect(insertImages(html + '<h2>Kết luận</h2><p>Hết.</p>', [image], [])).toContain('trong hộp đàn.</p><figure>')
 })
 
-test('kiểm tra SEO: độ dài theo phần Google hiển thị, nhận từ khóa diễn đạt tự nhiên, không nhắc hệ thống cũ', async () => {
+test('kiểm tra SEO: mốc ký tự chỉ để tham khảo, nhận từ khóa diễn đạt tự nhiên', async () => {
   const { evaluateSeoFields } = await import('../src/writing/seo.ts')
   const base = {
     keyword: 'công nghệ làm web 2027', title: 'Làm web 2027: công nghệ nào đáng học cho người mới?',
@@ -370,15 +370,16 @@ test('kiểm tra SEO: độ dài theo phần Google hiển thị, nhận từ kh
   }
   const byKey = (report: ReturnType<typeof evaluateSeoFields>) => Object.fromEntries(report.findings.map(f => [f.key, f]))
   const report = byKey(evaluateSeoFields(base))
-  expect(report.lengthMetaDescription).toMatchObject({ applicable: true, passed: true })
-  expect(report.lengthTitle).toMatchObject({ applicable: true, passed: true })
+  expect(report.lengthMetaDescription).toMatchObject({ applicable: false, advisory: true, passed: true, repairable: false })
+  expect(report.lengthTitle).toMatchObject({ applicable: false, advisory: true, passed: true, repairable: false })
   // Đủ các từ theo thứ tự khác vẫn tính là có từ khóa.
   expect(report.keywordInTitle).toMatchObject({ passed: true })
   expect(report.keywordInTitle!.message).toContain('diễn đạt tự nhiên')
   expect(report.keywordInPermalink!.passed).toBe(true)
   const long = byKey(evaluateSeoFields({ ...base, title: 'Tiêu đề '.repeat(12), description: 'Mô tả ngắn.' }))
-  expect(long.lengthTitle).toMatchObject({ passed: false, repairable: true })
-  expect(long.lengthTitle!.message).toContain('tối đa 60')
+  expect(long.lengthTitle).toMatchObject({ passed: false, advisory: true, repairable: false })
+  expect(long.lengthTitle!.message).toContain('30–60')
+  expect(long.lengthMetaDescription).toMatchObject({ passed: false, advisory: true, repairable: false })
   expect(long.lengthMetaDescription!.message).toContain('120–160')
   expect(long.keywordInTitle!.passed).toBe(false)
   const all = [...Object.values(report), ...Object.values(long)].map(f => f.message).join(' ')

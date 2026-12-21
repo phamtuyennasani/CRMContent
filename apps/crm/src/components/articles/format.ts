@@ -74,15 +74,17 @@ export function writeState(job: { status: JobStatus, writing_stage: string | nul
   const stage = stages[job.writing_stage ?? '']
   return job.status === 'writing' && stage ? ['running', stage[1]] : writing[job.status]
 }
-export function sendState(job: { delivery: DeliveryStatus | null, publication_canceled_at: Date | boolean | null, delivery_history_removed_at?: Date | boolean | null }): State {
+export function sendState(job: { needsReview?: boolean, delivery: DeliveryStatus | null, publication_canceled_at: Date | boolean | null, delivery_history_removed_at?: Date | boolean | null }): State {
   if (job.publication_canceled_at) return ['neutral', 'Đã hủy đăng']
   if (job.delivery_history_removed_at) return ['neutral', 'Đã xóa lịch sử giao']
+  if (!job.delivery && job.needsReview) return ['attention', 'Cần duyệt']
   return job.delivery ? delivery[job.delivery] : ['neutral', 'Chưa gửi']
 }
 
-export function deliveryDescription(data: Pick<Progress, 'delivery' | 'autoDeliver' | 'publicationCanceled' | 'deliveryHistoryRemoved'>) {
+export function deliveryDescription(data: Pick<Progress, 'delivery' | 'autoDeliver' | 'publicationCanceled' | 'deliveryHistoryRemoved' | 'reviewRequired'>) {
   if (data.publicationCanceled) return 'Đã hủy lịch đăng bài.'
   if (data.deliveryHistoryRemoved) return 'Lịch sử giao bài đã được xóa.'
+  if (!data.delivery && data.reviewRequired) return 'Bài đang được giữ trong CRM. Mở Biên tập để kiểm tra căn cứ trước khi gửi.'
   switch (data.delivery) {
     case 'pending': return 'Bài đang chờ gửi về website.'
     case 'sending': return 'Đang gửi bài về website.'

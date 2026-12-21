@@ -1,8 +1,8 @@
 import { Parser } from 'htmlparser2'
+import { reviewEditorial, preservesReview, type EditorialContext, type EditorialReview, type Passage } from './editorial.ts'
 import { articleFocusKeyword } from './article-keyword.ts'
 
-// Ngưỡng kiểm tra SEO của CRM. Độ dài tiêu đề và mô tả theo phần Google thường hiển thị trên kết quả tìm kiếm
-// (khoảng 600px cho tiêu đề, 920px cho mô tả trên máy tính); quá giới hạn thì bị cắt bằng dấu "…".
+// Các mốc độ dài tiêu đề và mô tả chỉ là gợi ý biên tập. Kết quả hiển thị tùy truy vấn và thiết bị.
 export const SEO_LIMITS = {
   title: { min: 30, max: 60 },
   metaDescription: { min: 120, max: 160 },
@@ -28,7 +28,9 @@ export const SEO_CRITERIA = {
   lengthContent: 'Độ dài nội dung',
   linksHasInternal: 'Liên kết nội bộ',
   keywordInSubheadings: 'Từ khóa chính trong tiêu đề phụ',
-  keywordInImageAlt: 'Từ khóa chính trong văn bản thay thế của ảnh',
+  keywordInImageAlt: 'Văn bản thay thế của ảnh',
+  imageCaptions: 'Chú thích ảnh trong bài',
+  keywordSpelling: 'Đối chiếu chính tả từ khóa',
   keywordDensity: 'Mật độ từ khóa chính',
   contentHasShortParagraphs: 'Các đoạn văn ngắn',
   contentHasAssets: 'Ảnh minh họa',
@@ -50,8 +52,9 @@ export interface SeoFinding {
   advisory?: boolean
 }
 
-export interface SeoReport {
+export interface SeoReport extends EditorialReview {
   version?: number
+  autoDeliveryHeld?: boolean
   score: number
   passed: number
   applicable: number
@@ -74,8 +77,9 @@ export interface SeoReport {
   }
 }
 
-type SeoArticle = { Title: string; SeoTitle?: string; FocusKeyword?: string; Description: string; Slug: string; Content: string; Keywords?: string[] }
-export interface SeoInput {
+type SeoArticle = { Desc?: string; Title: string; SeoTitle?: string; FocusKeyword?: string | null; Description: string; Slug: string; Content: string; Keywords?: string[] }
+export interface SeoInput extends EditorialContext {
+  coverAlt?: string | null
   keyword: string
   title: string
   articleTitle?: string
@@ -97,15 +101,21 @@ export function seoWordRange(targetWords?: number): { min: number; max: number }
   return { min: Math.max(limits.min, Math.ceil(target * 85 / 100)), max: Math.min(limits.max, Math.floor(target * 115 / 100)) }
 }
 
-export function seoPromptGuidance(length: number): string[] {
+/** Các câu dặn AI phải khớp với tiêu chí tính điểm ở evaluateSeoFields, để bản nháp đầu không tốn lượt sửa. */
+export function seoPromptGuidance(length: number, locale?: string): string[] {
   const { title, metaDescription, paragraphMaxWords, slugMax } = SEO_LIMITS
   const budget = seoWordRange(length)
+  // Tiếng không tách từ bằng khoảng trắng: bộ chấm chỉ nhận nguyên cụm từ khóa.
+  const keywordRule = /^(ja|zh|th|lo|km|my)(-|$)/i.test(locale ?? '')
+    ? 'SeoTitle và Description đều cần chứa nguyên cụm từ khóa chính, đặt trong câu tự nhiên.'
+    : 'SeoTitle và Description đều cần chứa từ khóa chính: nguyên cụm, hoặc đủ các từ của cụm theo trật tự khác khi nguyên cụm làm câu gượng.'
   return [
     'Ưu tiên trả lời đúng nhu cầu và ý định tìm kiếm của người đọc bằng nội dung chính xác, liên quan và có giá trị bổ sung; không viết chỉ để đạt điểm SEO hoặc thu hút lượt tìm kiếm.',
     'Title mô tả trung thực nội dung, rõ ràng, riêng biệt và không giật tít. SeoTitle là tiêu đề SEO cho thẻ HTML title, được biên tập riêng với Title là tên bài viết/H1; không thêm lời hứa ngoài nội dung. Desc tóm tắt hữu ích cho người đọc. Description tóm tắt chính xác câu trả lời hoặc lợi ích thực tế có trong bài, viết trọn câu và khác Title.',
-    'SeoTitle dài ' + title.min + '–' + title.max + ' ký tự để hiển thị trọn trên kết quả tìm kiếm, đặt ý chính và từ khóa chính (hoặc đủ các từ của nó) ở nửa đầu. Description dài ' + metaDescription.min + '–' + metaDescription.max + ' ký tự, chứa từ khóa chính một cách tự nhiên. Viết câu trọn ý trong giới hạn, không thêm chữ đệm hay cắt giữa câu.',
+    'Mốc tham khảo cho SeoTitle là ' + title.min + '–' + title.max + ' ký tự, đưa ý chính lên trước nếu tự nhiên. Mốc tham khảo cho Description là ' + metaDescription.min + '–' + metaDescription.max + ' ký tự. Viết chủ đề chính tự nhiên, ưu tiên đúng nghĩa và câu trọn ý. Có thể vượt mốc khi cần. Không thêm chữ đệm, lặp lỗi chính tả hay cắt giữa câu.',
     'Ngân sách TOÀN BỘ Content là ' + length + ' từ; phạm vi chấp nhận ' + budget.min + '–' + budget.max + ' từ, bao gồm mở bài, đề mục, bảng, danh sách và kết luận. Đếm từng đơn vị chữ/số cách nhau bằng khoảng trắng hoặc dấu câu; tiếng Việt “tên miền” được tính là 2 từ. Bám ngân sách từng phần của dàn ý, không nhân ngân sách cho từng H3. Giữ giải thích và ví dụ cụ thể, rút phần lặp nếu quá dài; bổ sung hướng dẫn hữu ích nếu quá ngắn. Không thêm câu cho đủ số từ hoặc cắt mất ý chính. Chia thành ít nhất hai đoạn p, mỗi đoạn không quá ' + paragraphMaxWords + ' từ.',
-    'Dùng từ khóa chính như chủ đề và nhu cầu cần giải đáp. Dùng cách gọi và biến thể tự nhiên đúng ngôn ngữ của người đọc; không bắt buộc lặp nguyên cụm trong Title, Description, slug, 10% đầu bài hoặc tiêu đề phụ. Mở bài trả lời câu hỏi chính ngay bằng 1–3 câu có ích, thay cho lời dẫn chung chung. Không nhồi từ khóa hoặc viết để đạt mật độ cố định.',
+    'Đề mục trong Content đi đúng cấp: đề mục đầu tiên là h2, h3 chỉ nằm dưới h2 và h4 chỉ nằm dưới h3, không nhảy cấp. Mỗi đề mục có tên riêng, không lặp lại tên đề mục khác trong bài.',
+    'Dùng từ khóa chính như chủ đề và nhu cầu cần giải đáp. ' + keywordRule + ' Ngoại lệ: không lặp lỗi gõ rõ ràng của từ khóa, và bỏ năm, số liệu hay lời khẳng định trong từ khóa mà bài không có căn cứ. Ở Title, slug, 10% đầu bài và tiêu đề phụ, dùng cách gọi và biến thể tự nhiên đúng ngôn ngữ của người đọc; không bắt buộc lặp nguyên cụm. Mở bài trả lời câu hỏi chính ngay bằng 1–3 câu có ích, thay cho lời dẫn chung chung. Không nhồi từ khóa hoặc viết để đạt mật độ cố định.',
     'Slug ngắn gọn, tối đa ' + slugMax + ' ký tự, chứa các từ của từ khóa chính, mô tả đúng chủ đề, viết thường và ngăn cách từ bằng dấu gạch ngang. Không nhét cả truy vấn dài vào slug. Chỉ chèn liên kết nội bộ có thật, liên quan và giúp người đọc tìm hiểu thêm; dùng văn bản liên kết mô tả rõ trang đích. Không có URL phù hợp được cung cấp thì không tự tạo liên kết để lấy điểm.',
     'Tự kiểm tra metadata khớp nội dung, tổng số từ theo yêu cầu, đề mục rõ nghĩa và không lặp đoạn trước khi trả JSON. Ngân sách từ là lựa chọn của người đặt bài, không phải số từ Google ưu tiên. Điểm chỉ phản ánh kiểm tra hình thức, không đo mức hữu ích hoặc kiểm chứng sự thật. Nội dung và metadata cần được người biên tập kiểm tra tính chính xác trước khi xuất bản.',
   ]
@@ -140,6 +150,20 @@ function inspectHtml(html: string) {
   const headingLevels: number[] = []
   const links: string[] = []
   const sections: { tag: string; text: string[] }[] = []
+  const passages: Passage[] = []
+  const alts: string[] = []
+  const captions: string[] = []
+  let caption: string[] | null = null
+  let tagName = ''
+  let heading = ''
+  let pending: string[] = []
+  const flush = () => {
+    const value = pending.join('').replace(/\s+/g, ' ').trim()
+    pending = []
+    if (!value) return
+    passages.push({ tag: tagName, text: value, heading })
+    if (/^h[1-6]$/.test(tagName)) heading = value
+  }
   let hiddenDepth = 0
 
   function append(value: string) {
@@ -149,24 +173,34 @@ function inspectHtml(html: string) {
 
   new Parser({
     onopentag(tag, attrs) {
-      if (hiddenDepth || invisibleTags.has(tag) || Object.hasOwn(attrs, 'hidden')) {
+      if (!hiddenDepth && tag === 'figcaption') caption = []
+      if (hiddenDepth || tag === 'figcaption' || invisibleTags.has(tag) || Object.hasOwn(attrs, 'hidden')) {
         hiddenDepth += 1
         if (hiddenDepth === 1 && blockTags.has(tag)) append(' ')
         return
       }
       if (blockTags.has(tag)) append(' ')
+      if (tag === 'img' && attrs.src) alts.push(attrs.alt?.trim() ?? '')
+      if (blockTags.has(tag) && tag !== 'br') { flush(); tagName = tag }
+      if (tag === 'br') pending.push(' ')
       if (/^h[1-6]$/.test(tag)) headingLevels.push(Number(tag[1]))
       if (tag === 'a' && attrs.href) links.push(attrs.href)
       if (tag === 'p' || isHeading(tag)) sections.push({ tag, text: [] })
     },
     ontext(value) {
-      if (!hiddenDepth) append(value)
+      if (caption) caption.push(value)
+      if (!hiddenDepth) { append(value); pending.push(value) }
     },
     onclosetag(tag) {
       if (hiddenDepth) {
+        if (tag === 'figcaption' && caption) {
+          captions.push(caption.join('').trim())
+          caption = null
+        }
         hiddenDepth -= 1
         return
       }
+      if (blockTags.has(tag) && tag !== 'br') { flush(); tagName = '' }
       if (tag === 'p' || isHeading(tag)) {
         const section = sections.pop()
         if (section) (tag === 'p' ? paragraphs : headings).push(section.text.join(''))
@@ -175,7 +209,8 @@ function inspectHtml(html: string) {
     },
   }).end(html)
 
-  return { text: text.join('').replace(/\s+/g, ' ').trim(), paragraphs, headings, headingLevels, links }
+  flush()
+  return { text: text.join('').replace(/\s+/g, ' ').trim(), paragraphs, headings, headingLevels, links, passages, alts, captions }
 }
 
 export function visibleText(html: string): string {
@@ -191,6 +226,10 @@ function* words(text: string, locale = 'vi'): Generator<{ index: number }> {
     for (const match of text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)) yield { index: match.index }
   }
 }
+export function countArticleWords(html: string, locale?: string) {
+  return Array.from(words(visibleText(html), locale)).length
+}
+
 /** Số thập phân kiểu Việt Nam trong lời nhắn: 0,75. */
 const decimal = (value: number) => String(value).replace('.', ',')
 const size = (text: string) => Array.from(text.trim().normalize('NFC')).length
@@ -265,8 +304,32 @@ function reference(key: SeoCriterion, observed: boolean, message: string): SeoFi
   return { key, label: SEO_CRITERIA[key], passed: observed, applicable: false, repairable: false, advisory: true, message }
 }
 
+/** Chỉ gợi ý khi cả tiêu đề lẫn slug cùng dùng một cụm khác đúng một chữ. Giữ nguyên từ khóa đã nhập. */
+function possibleTypo(keyword: string, title: string, slug: string) {
+  if (!keyword || !title || !slug) return null
+  const tokens = keyword.match(/[\p{L}\p{N}]+/gu) ?? []
+  const candidates = title.match(/[\p{L}\p{N}]+/gu) ?? []
+  if (tokens.length < 2 || title.includes(keyword)) return null
+  for (let start = 0; start + tokens.length <= candidates.length; start++) {
+    const slice = candidates.slice(start, start + tokens.length)
+    const differences = tokens.flatMap((t, i) => t === slice[i] ? [] : [i])
+    if (differences.length !== 1) continue
+    const index = differences[0]!
+    const a = tokens[index]!, b = slice[index]!
+    if (a.length < 4 || a.length !== b.length || /\d/.test(a + b) || [...a].filter((char, i) => char !== b[i]).length !== 1) continue
+    const phrase = slice.join(' ')
+    if (('-' + slug + '-').includes('-' + slugify(phrase) + '-')) return phrase
+  }
+  return null
+}
+
+export function preservesEditorialContent(before: SeoReport, after: SeoReport, draft: SeoArticle, changed: SeoArticle) {
+  const parts = (a: SeoArticle) => [a.Title, a.SeoTitle ?? '', a.Description, a.Desc ?? '', ...inspectHtml(a.Content).passages.map(p => p.text)]
+  return preservesReview(before, after, parts(draft), parts(changed))
+}
+
 /** Tăng khi đổi tiêu chí: báo cáo lưu với phiên bản cũ được chấm lại khi mở bài. */
-export const seoReportVersion = 4
+export const seoReportVersion = 5
 
 export function evaluateSeoFields(input: SeoInput): SeoReport {
   const { locale, title, description, slug: rawSlug } = input
@@ -277,6 +340,8 @@ export function evaluateSeoFields(input: SeoInput): SeoReport {
   const pattern = keywordPattern(keyword)
   const matches = (value: string) => pattern ? Array.from(value.matchAll(pattern)) : []
   const html = inspectHtml(input.contentHtml)
+  const alts = input.coverAlt == null ? html.alts : [input.coverAlt.trim(), ...html.alts]
+  const editorial = reviewEditorial(input, html.passages, [...alts, ...html.captions])
   const content = normalize(html.text, locale)
   const contentTokens = Array.from(words(content, locale))
   const openingEnd = contentTokens[Math.ceil(contentTokens.length * openingFraction)]?.index ?? content.length
@@ -366,30 +431,37 @@ export function evaluateSeoFields(input: SeoInput): SeoReport {
   const headingCovered = html.headings.some(heading => keywordCoverage(normalize(heading, locale), keyword, pattern, locale))
   const covered = (value: 'exact' | 'words' | null, where: string) => value === 'exact' ? 'Có nguyên cụm từ khóa chính trong ' + where + '.'
     : value === 'words' ? 'Có đủ các từ của từ khóa chính trong ' + where + ', theo cách diễn đạt tự nhiên.' : ''
-  const length = (count: number, bounds: { min: number, max: number }, what: string, short: string, long: string) =>
-    count < bounds.min ? what + ' có ' + count + ' ký tự, ' + short + ' Nên dài ' + bounds.min + '–' + bounds.max + ' ký tự.'
-      : count > bounds.max ? what + ' có ' + count + ' ký tự, ' + long + ' Rút gọn còn tối đa ' + bounds.max + ' ký tự, giữ ý chính ở đầu.'
-      : what + ' có ' + count + ' ký tự, nằm trong khoảng ' + bounds.min + '–' + bounds.max + ' nên hiển thị trọn trên kết quả tìm kiếm.'
-
+  const length = (count: number, bounds: { min: number, max: number }, what: string) =>
+    `${what} có ${count} ký tự. Mốc gợi ý là ${bounds.min}–${bounds.max} ký tự. Ưu tiên câu trọn ý, phần hiển thị tùy truy vấn và thiết bị.`
+  const spelling = possibleTypo(keyword, normalizedTitle, normalizedSlug)
+  const keywordFinding = (key: SeoCriterion, passed: boolean, message: string) =>
+    spelling ? reference(key, passed, passed ? message : 'Kiểm tra chính tả từ khóa trước khi điều chỉnh nội dung.') : finding(key, passed, message)
+  const described = alts.filter(alt => alt && !/^(?:ảnh|hình|image|photo)(?: minh họa)?\s*\d*$/i.test(alt)).length
+  const distinct = new Set(alts.map(alt => normalize(alt, locale))).size
+  const withCaption = html.captions.filter((c, i) => c && normalize(c, locale) !== normalize(html.alts[i] ?? '', locale)).length
   const findings = [
     finding('titlePresent', Boolean((input.articleTitle ?? title).trim()), 'Viết tiêu đề ngắn gọn, mô tả đúng câu trả lời và nội dung bài viết.'),
     finding('descriptionPresent', Boolean(description.trim()), 'Viết mô tả riêng cho bài, tóm tắt trung thực nội dung người đọc sẽ nhận được.'),
-    finding('headingStructure', headingsValid, headingsValid ? 'Đề mục đi đúng cấp H2 → H3, không trùng nhau.' : 'Dùng đề mục H2 rồi H3 theo cấp, tránh nhảy cấp hoặc lặp đề mục. Tên bài hiển thị riêng nên nội dung không cần H1.', true, html.headingLevels.length > 0),
+    finding('headingStructure', headingsValid && html.headingLevels.length > 0, headingsValid && html.headingLevels.length ? 'Đề mục đi đúng cấp H2 → H3, không trùng nhau.' : 'Dùng đề mục H2 rồi H3 theo cấp, tránh nhảy cấp hoặc lặp đề mục. Tên bài hiển thị riêng nên nội dung không cần H1.', true, html.headingLevels.length > 0 || metrics.words >= SEO_LIMITS.contentWords.min),
     finding('distinctParagraphs', repeatedParagraphs === 0, repeatedParagraphs ? 'Có ' + repeatedParagraphs + ' đoạn lặp nguyên nội dung. Gộp ý trùng, giữ ví dụ hoặc hướng dẫn hữu ích.' : 'Không có đoạn văn nào lặp nguyên nội dung.'),
     reference('keywordNotUsed', keywordPresent, keywordPresent ? 'Đã có từ khóa chính.' : 'Nhập từ khóa chính để kiểm tra và tối ưu bài viết.'),
-    finding('keywordInTitle', Boolean(titleCoverage), covered(titleCoverage, 'tiêu đề SEO') || 'Tiêu đề SEO chưa có từ khóa chính. Người tìm kiếm thường bấm vào kết quả có tiêu đề khớp với điều họ gõ; đưa từ khóa (hoặc đủ các từ của nó) vào tiêu đề một cách tự nhiên.'),
+    ...(spelling ? [reference('keywordSpelling', false, 'Kiểm tra từ khóa “' + input.keyword + '”. Tiêu đề và slug cùng dùng “' + spelling + '”. Giữ cách viết đúng khi duyệt bài.')] : []),
+    keywordFinding('keywordInTitle', Boolean(titleCoverage), covered(titleCoverage, 'tiêu đề SEO') || 'Tiêu đề SEO chưa có từ khóa chính. Người tìm kiếm thường bấm vào kết quả có tiêu đề khớp với điều họ gõ; đưa từ khóa (hoặc đủ các từ của nó) vào tiêu đề một cách tự nhiên.'),
     reference('titleStartWithKeyword', titleKeywordIndex >= 0 && titleKeywordIndex < titleKeywordCutoff, titleKeywordIndex >= 0 && titleKeywordIndex < titleKeywordCutoff ? 'Từ khóa nằm ở phần đầu tiêu đề, vẫn đọc được khi tiêu đề bị cắt.' : 'Đưa từ khóa lên phần đầu tiêu đề nếu câu vẫn tự nhiên, để không bị mất khi tiêu đề hiển thị bị cắt.'),
-    finding('lengthTitle', inRange(metrics.titleCharacters, titleLimit), length(metrics.titleCharacters, titleLimit, 'Tiêu đề SEO', 'hơi ngắn nên chưa nói đủ nội dung bài.', 'dài hơn phần Google thường hiển thị nên dễ bị cắt.')),
-    finding('keywordInMetaDescription', Boolean(descriptionCoverage), covered(descriptionCoverage, 'mô tả SEO') || 'Mô tả SEO chưa có từ khóa chính. Google in đậm phần khớp với từ khóa trong mô tả, giúp kết quả nổi bật hơn.'),
-    finding('lengthMetaDescription', inRange(metrics.metaDescriptionCharacters, metaDescription), length(metrics.metaDescriptionCharacters, metaDescription, 'Mô tả SEO', 'ngắn nên Google dễ tự lấy đoạn khác trong bài để hiển thị thay.', 'dài hơn phần Google thường hiển thị nên phần cuối bị cắt.')),
-    finding('keywordInPermalink', slugCovered, slugCovered ? 'Slug chứa các từ của từ khóa chính.' : 'Slug chưa chứa từ khóa chính. Dùng các từ của từ khóa để người đọc nhìn đường dẫn là biết bài nói về gì.'),
+    reference('lengthTitle', inRange(metrics.titleCharacters, titleLimit), length(metrics.titleCharacters, titleLimit, 'Tiêu đề SEO')),
+    keywordFinding('keywordInMetaDescription', Boolean(descriptionCoverage), covered(descriptionCoverage, 'mô tả SEO') || 'Kiểm tra mô tả SEO có diễn đạt đúng chủ đề, giữ cách viết tự nhiên.'),
+    reference('lengthMetaDescription', inRange(metrics.metaDescriptionCharacters, metaDescription), length(metrics.metaDescriptionCharacters, metaDescription, 'Mô tả SEO')),
+    keywordFinding('keywordInPermalink', slugCovered, slugCovered ? 'Slug chứa các từ của từ khóa chính.' : 'Slug chưa chứa từ khóa chính. Dùng các từ của từ khóa để người đọc nhìn đường dẫn là biết bài nói về gì.'),
     finding('lengthPermalink', hasValidSlugFormat && metrics.slugCharacters <= slugMax, !hasValidSlugFormat ? 'Slug cần viết thường, không dấu, ngăn các từ bằng dấu gạch ngang.' : metrics.slugCharacters > slugMax ? 'Slug có ' + metrics.slugCharacters + ' ký tự, dài quá ' + slugMax + ' ký tự. Bỏ các từ phụ để đường dẫn gọn, dễ chia sẻ.' : 'Slug có ' + metrics.slugCharacters + ' ký tự, đúng định dạng.'),
-    reference('keywordIn10Percent', Boolean(openingCovered), openingCovered ? 'Mở bài đã nhắc đến từ khóa chính, người đọc biết ngay bài trả lời điều gì.' : 'Mở bài (' + (openingFraction * 100) + '% đầu) chưa nhắc đến từ khóa chính. Nên trả lời câu hỏi chính ngay trong vài câu đầu.'),
-    finding('keywordInContent', Boolean(contentCoverage), contentCoverage ? 'Nội dung có nhắc đến từ khóa chính.' : 'Nội dung chưa nhắc đến từ khóa chính. Kiểm tra lại bài có đúng chủ đề người đọc tìm hay không.'),
+    reference('keywordIn10Percent', Boolean(openingCovered), openingCovered ? 'Mở bài đã nhắc chủ đề. Xem mục AEO để kiểm tra câu trả lời.' : 'Mở bài (' + (openingFraction * 100) + '% đầu) chưa nhắc đến từ khóa chính. Nên trả lời câu hỏi chính ngay trong vài câu đầu.'),
+    keywordFinding('keywordInContent', Boolean(contentCoverage), contentCoverage ? 'Nội dung có nhắc đến từ khóa chính.' : 'Nội dung chưa nhắc đến từ khóa chính. Kiểm tra lại bài có đúng chủ đề người đọc tìm hay không.'),
     finding('lengthContent', inRange(metrics.words, contentWords), 'Nội dung có ' + metrics.words + ' từ' + (input.targetWords ? ', yêu cầu ' + input.targetWords + ' từ (chấp nhận ' : ' (khuyến nghị ') + contentWords.min + '–' + contentWords.max + ' từ).' + (inRange(metrics.words, contentWords) ? '' : metrics.words < contentWords.min ? ' Bổ sung giải thích hoặc ví dụ còn thiếu, không thêm câu đệm.' : ' Rút bớt phần lặp ý, giữ hướng dẫn và ví dụ hữu ích.')),
     reference('linksHasInternal', hasInternalLink, hasInternalLink ? 'Có liên kết đến trang khác trên cùng website. Kiểm tra trang đích còn hoạt động trước khi đăng.' : site ? 'Chưa có liên kết nội bộ. Liên kết đến bài liên quan trên website giúp người đọc tìm hiểu thêm và Google hiểu cấu trúc trang.' : 'Chưa biết tên miền website nên chưa kiểm tra được liên kết nội bộ.'),
     reference('keywordInSubheadings', headingCovered, headingCovered ? 'Có đề mục nhắc đến từ khóa chính.' : 'Chưa có đề mục nào nhắc đến từ khóa chính. Đặt từ khóa vào một đề mục phù hợp nếu tự nhiên.'),
-    finding('keywordInImageAlt', false, 'Chưa chấm văn bản thay thế của ảnh.', false, false),
+    ...(alts.length ? [reference('keywordInImageAlt', described === alts.length && distinct === alts.length,
+      `${described}/${alts.length} ảnh có mô tả, ${distinct} nội dung khác nhau. Kiểm tra độ khớp với ảnh và tránh nhồi từ khóa.`)] : []),
+    ...(html.alts.length ? [reference('imageCaptions', withCaption === html.alts.length,
+      `${withCaption}/${html.alts.length} ảnh trong bài có chú thích riêng, khác văn bản thay thế.`)] : []),
     reference('keywordDensity', inRange(metrics.keywordDensity, density) || (metrics.keywordDensity < density.min && inRange(topicDensity, density)),
       'Từ khóa xuất hiện nguyên cụm ' + metrics.keywordOccurrences + ' lần, mật độ ' + decimal(metrics.keywordDensity) + '%.'
       + (variants.length ? ' Cách gọi tương đương đã dùng: ' + variantText + '. Tính cả các cách gọi này, chủ đề được nhắc ' + topicMentions + ' lần (' + decimal(topicDensity) + '%).' : ' Chưa thấy cách gọi tương đương nào (một phần từ khóa hoặc từ khóa liên quan của bài).')
@@ -398,21 +470,22 @@ export function evaluateSeoFields(input: SeoInput): SeoReport {
         : topicDensity > density.max ? ' Chủ đề được nhắc hơi dày, cân nhắc bớt vài chỗ lặp.'
         : ' Chủ đề được nhắc khá thưa. Nhắc lại từ khóa hoặc cách gọi tương đương ở những đoạn nói thẳng về chủ đề, không chèn gượng ép.')),
     finding('contentHasShortParagraphs', paragraphWords.length >= 2 && metrics.longestParagraphWords <= paragraphMaxWords, 'Đoạn dài nhất có ' + metrics.longestParagraphWords + ' từ.' + (paragraphWords.length >= 2 && metrics.longestParagraphWords <= paragraphMaxWords ? ' Các đoạn đều ngắn, dễ đọc trên điện thoại.' : ' Tách đoạn dài hơn ' + paragraphMaxWords + ' từ thành các đoạn ngắn giữ trọn ý để dễ đọc trên điện thoại.')),
-    finding('contentHasAssets', false, 'Chưa chấm ảnh minh họa.', false, false),
+    reference('contentHasAssets', alts.length > 0, alts.length ? `Có ${alts.length} ảnh. Đối chiếu ảnh với nội dung khi duyệt.` : 'Chưa có ảnh. Chỉ thêm ảnh khi giúp giải thích nội dung.'),
   ]
   const applicable = findings.filter(item => item.applicable).length
   const passed = findings.filter(item => item.applicable && item.passed).length
   const warnings = findings.filter(item => item.applicable && !item.passed)
   const score = keywordPresent && applicable ? Math.ceil(passed / applicable * 100) : 0
-  return { version: seoReportVersion, score, passed, applicable, keywordPresent, findings, warnings, metrics }
+  return { version: seoReportVersion, score, passed, applicable, keywordPresent, findings, warnings, metrics, ...editorial }
 }
 
-export function evaluateSeo(article: SeoArticle, options: Pick<SeoInput, 'keyword' | 'siteUrl' | 'locale' | 'targetWords'>): SeoReport {
+export function evaluateSeo(article: SeoArticle, options: Pick<SeoInput, 'keyword' | 'siteUrl' | 'locale' | 'targetWords' | 'coverAlt' | 'outline' | 'research'>): SeoReport {
   return evaluateSeoFields({
     ...options,
     keyword: articleFocusKeyword(article, options.keyword),
     title: article.SeoTitle ?? article.Title,
     articleTitle: article.Title,
+    summary: article.Desc,
     description: article.Description,
     slug: article.Slug,
     contentHtml: article.Content,

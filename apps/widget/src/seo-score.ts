@@ -11,6 +11,9 @@ function evaluate(value?: unknown) {
     description: text(fields.description),
     slug: text(fields.slug),
     contentHtml: text(fields.contentHtml),
+    summary: text(fields.summary),
+    articleTitle: text(fields.articleTitle) || undefined,
+    coverAlt: fields.coverAlt == null ? undefined : text(fields.coverAlt),
     siteUrl: text(fields.siteHost),
     locale: text(fields.locale) || 'vi',
     targetWords: typeof fields.targetWords === 'number' ? fields.targetWords : undefined,
@@ -27,7 +30,7 @@ function evaluate(value?: unknown) {
       keywordOccurrences: metrics.keywordOccurrences,
       keywordDensity: metrics.keywordDensity,
     },
-    summary: report.keywordPresent ? 'Xem các gợi ý tối ưu bên dưới.' : 'Nhập từ khóa chính để bắt đầu đánh giá.',
+    summary: report.reviewRequired ? 'Kiểm tra căn cứ trong báo cáo GEO trước khi đăng.' : report.keywordPresent ? 'Xem các gợi ý tối ưu bên dưới.' : 'Nhập từ khóa chính để bắt đầu đánh giá.',
   }
 }
 

@@ -32,11 +32,11 @@ const duration = (seconds: number) => (seconds >= 60 ? number(Math.floor(seconds
 function describe(data: WritingLive, step: ProgressStep) {
   const sources = data.research?.status === 'found' ? data.research.sources.length : 0
   switch (step) {
-    case 'research': return 'AI tìm trên web và đọc các trang mới nhất về từ khóa này để lấy dữ kiện cho bài.'
-    case 'outline': return (sources ? `Từ ${number(sources)} nguồn đã đọc, AI` : 'AI') + ' đang đặt tiêu đề và sắp ý thành các mục H2, H3.'
+    case 'research': return 'Tìm các trích đoạn liên quan để đối chiếu dữ kiện.'
+    case 'outline': return (sources ? `Dựa vào ${number(sources)} trích đoạn, AI` : 'AI') + ' đang đặt tiêu đề và sắp ý thành các mục H2, H3.'
     case 'draft': return `AI viết bài theo dàn ý${data.plan ? ` ${number(data.plan.sections.length)} mục` : ''}, giọng ${data.request.voice.toLowerCase()}, khoảng ${number(data.words)} từ.`
-    case 'seo_check': return data.seo ? `Đã chấm ${data.seo.applicable} tiêu chí: ${data.seo.passed} đạt, ${data.seo.findings.filter(f => f.state === 'fix').length} cần sửa.` : 'Chấm tiêu đề, mô tả, mật độ từ khóa và liên kết nội bộ.'
-    case 'seo_repair': return `AI sửa ${data.seo ? number(data.seo.findings.filter(f => f.state === 'fix').length) + ' ' : 'các '}tiêu chí chưa đạt, giữ nguyên giọng văn và dàn ý.`
+    case 'seo_check': return data.seo?.editorial ?? 'Kiểm tra SEO, câu trả lời (AEO) và căn cứ cho dữ kiện (GEO).'
+    case 'seo_repair': return 'AI chỉnh bài, giữ lại câu trả lời và dữ kiện có căn cứ.'
     case 'images': return `Đã xong ${data.images.done}/${data.images.total} ảnh. Ảnh xong tự chèn vào đúng chỗ trong bài.`
   }
 }
@@ -363,7 +363,7 @@ function ResearchStage({ data }: { data: WritingLive }) {
         <div className={styles.chips}>{data.related.map(word => <span key={word}>{word}</span>)}</div>
       </div>}
     </div>
-    <Next title="Bước sau: lập dàn ý">Đọc xong nguồn, AI sắp các ý thành tiêu đề và mục H2, H3. Dàn ý sẽ hiện ngay tại đây.</Next>
+    <Next title="Bước sau: lập dàn ý">AI dùng các trích đoạn tìm được để sắp xếp tiêu đề và đề mục. Dàn ý sẽ hiện ngay tại đây.</Next>
   </Panel>
 }
 
@@ -425,7 +425,7 @@ function SeoStage({ data }: { data: WritingLive }) {
   const order = { fix: 0, advice: 1, pass: 2 }
   const findings = [...seo.findings].sort((a, b) => order[a.state] - order[b.state])
   const shown = findings.slice(0, 9)
-  return <Panel title="Chấm điểm SEO" description={`Đối chiếu bài với ${seo.applicable} tiêu chí SEO được chấm điểm`}
+  return <Panel title="Kiểm tra SEO, AEO và GEO" description={seo.editorial}
     badge={<StatusBadge status="running">{seo.passed}/{seo.applicable} tiêu chí</StatusBadge>}>
     <div className={styles.seo}>
       <div className={styles.scoreBox}>
@@ -435,7 +435,7 @@ function SeoStage({ data }: { data: WritingLive }) {
       </div>
       <ul className={styles.findings}>
         {shown.map(finding => <li key={finding.key}><Badge status={findingBadge[finding.state][0]}>{findingBadge[finding.state][1]}</Badge><span>{finding.message}</span></li>)}
-        {findings.length > shown.length && <li><Badge status="success">Đạt</Badge><span>và {findings.length - shown.length} tiêu chí đạt khác</span></li>}
+        {findings.length > shown.length && <li><Badge status="success">Đạt</Badge><span>và {findings.length - shown.length} tiêu chí khác</span></li>}
       </ul>
     </div>
   </Panel>

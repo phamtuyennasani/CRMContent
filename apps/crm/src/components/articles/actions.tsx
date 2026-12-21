@@ -176,7 +176,8 @@ export function MainAction({ row, large = false, admin }: { row: Omit<ArticleRow
   const retry = row.delivery === 'failed'
   return <>
     {(!row.webhook || (large && retry)) && <ButtonLink href={`/website/${row.site_id}#webhook`} variant="secondary" size={props.size}>Cấu hình webhook</ButtonLink>}
-    {!!row.webhook && <ArticleAction {...props} operation={retry ? 'retry' : 'send'} variant={large ? 'primary' : 'secondary'} />}
+    {!!row.webhook && <ArticleAction {...props} operation={retry ? 'retry' : 'send'} variant={large ? 'primary' : 'secondary'}
+      message={row.needsReview && !retry ? 'Bài có cảnh báo về căn cứ. Chỉ gửi sau khi đã đối chiếu thông tin trong mục Biên tập. Website có thể đăng bài ngay khi nhận.' : undefined} />}
   </>
 }
 

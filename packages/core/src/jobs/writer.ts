@@ -13,15 +13,17 @@ import { selectLinkCandidates } from '../sites/catalog.ts'
 import { siteImageOverlays } from '../sites/overlays.ts'
 import { cleanArticle, InvalidArticle, linkResolver, linksOf, sameLinks, urlsInText } from '../writing/article.ts'
 import {
-  articleTask, imagePlanTask, needsRomanizedSlug, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask, translationTask,
+  answerGaps, articleTask, imagePlanTask, needsRomanizedSlug, normalizeImagePlans, normalizeOutline, outlineTask, parseGeneratedJson, repairTask, translationTask,
   type Article, type ImagePlan, type Outline, type Task, type WritingInput,
 } from '../writing/prompts.ts'
 import { articleSections } from '../writing/compose.ts'
 import { researchWith, type ResearchReview } from '../writing/research.ts'
-import { evaluateSeo, SEO_LIMITS, slugify, type SeoFinding, type SeoReport } from '../writing/seo.ts'
+import { composeArticle } from './manage.ts'
+import { evaluateSeo, preservesEditorialContent, SEO_LIMITS, slugify, type SeoFinding, type SeoReport } from '../writing/seo.ts'
 import { runtimeSettings, type RuntimeSettings } from '../settings/runtime.ts'
 import { finishCanceled, ownProviderCode } from './create.ts'
 import { jobCostVnd } from './cost.ts'
+import { vietnamDay } from '../customers/period.ts'
 import { researchChoices } from '../customers/research.ts'
 import { crmMode } from '../system.ts'
 import { clearOwnImageKey, imageChargeKey } from './images.ts'
@@ -301,12 +303,18 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       result => ({ finishReason: result.finishReason, outputCharacters: result.text.length, latencyMs: result.latencyMs }))
 
   // 6. Hoàn tất: trừ hạn mức, tạo lệnh gửi webhook nếu bật tự gửi.
-  const finish = async (): Promise<{ outcome: RunOutcome }> => {
+  const finish = async (finalReport: SeoReport): Promise<{ outcome: RunOutcome }> => {
     const now = new Date()
     await save(async tx => {
       const current = await tx.selectFrom('jobs').select(['auto_deliver', 'publish_at']).where('id', '=', jobId).executeTakeFirstOrThrow()
+      const held = Boolean(current.auto_deliver && finalReport.reviewRequired)
+      await tx.updateTable('articles').set({
+        seo_score: finalReport.score, seo_report: JSON.stringify({ ...finalReport, autoDeliveryHeld: held }),
+      }).where('job_id', '=', jobId).execute()
       const actualVnd = await jobCostVnd(tx, jobId)
       const done = await tx.updateTable('jobs').set({
+        // Giữ nguyên lịch viết. Bỏ lịch tự gửi để nút Gửi bài thủ công vẫn dùng được sau khi duyệt.
+        ...(held ? { auto_deliver: 0, publish_at: null } : {}),
         status: 'ready', writing_stage: null, lease_token: null, lease_expires_at: null, completed_at: now,
         connection_encrypted: null, image_connection_encrypted: null, error_code: null, error_message: null,
       }).where('id', '=', jobId).where('lease_token', '=', leaseToken).where('status', '=', 'writing').executeTakeFirst()
@@ -318,7 +326,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
         const made = await tx.selectFrom('article_images').select(eb => eb.fn.countAll<number>().as('n')).where('job_id', '=', jobId).where('status', '=', 'ready').executeTakeFirstOrThrow()
         await finishImageQuota(tx, jobId, Number(made.n))
       }
-      if (current.auto_deliver) await queueDelivery(tx, { ...job, publish_at: current.publish_at }, 'article.ready', now)
+      if (current.auto_deliver && !held) await queueDelivery(tx, { ...job, publish_at: current.publish_at }, 'article.ready', now)
       await emit(tx, job.customer_id, 'job', jobId)
     })
     return { outcome: 'ready' }
@@ -339,10 +347,11 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       ...(job.generate_images ? { images: { cover: Boolean(job.image_cover), inline: job.inline_images } } : {}),
       source: source ? { Title: source.title, Desc: source.summary, Content: source.content } : null,
       languages: (inputs?.languages as WritingInput['languages']) ?? null,
+      today: vietnamDay(new Date()),
     }
     if (translationSource) {
-      await translate(ctx, job, input, translationSource, text, chat, renew, save)
-      return await finish()
+      const translated = await translate(ctx, job, input, translationSource, text, chat, renew, save)
+      return await finish(translated)
     }
 
     // 1. Nghiên cứu web (dùng lại kết quả lần thử trước). Lỗi thì viết tiếp không có nghiên cứu.
@@ -414,17 +423,20 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       article = cleanArticle(parsed, { resolveLink })
       const used = linksOf(article.Content)
       const items = [...requested.map(url => ({ title: 'Từ hướng dẫn thêm', url })), ...candidates.filter(item => !requested.includes(item.url)).map(item => ({ title: item.title, url: item.url }))]
-      await saveArticle(save, jobId, article, job.keyword, { internal_link_report: JSON.stringify({ candidates: items.length, used: [...new Set(used)], items: items.slice(0, 30) }) })
+      await saveArticle(save, jobId, article, job.keyword, { internal_link_report: JSON.stringify({ candidates: items.length, used: [...new Set(used)], items: items.slice(0, 30),
+        catalog: !site.catalog_synced_at ? 'unsynced' : candidates.length ? 'matched' : 'no_match' }) })
     }
 
     // 4. Kiểm tra SEO, sửa tối đa 2 lượt các cảnh báo sửa được. Sửa lỗi thì giữ bản nháp, không hủy bài.
     await renew('seo_check')
-    const evaluate = (value: Article) => evaluateSeo(value, { keyword: job.keyword, locale: job.locale, siteUrl: site.domain, targetWords: job.target_words })
+    const scope = { keyword: job.keyword, locale: job.locale, siteUrl: site.domain, targetWords: job.target_words, outline, research }
+    const evaluate = (value: Article) => evaluateSeo(value, scope)
     let report: SeoReport = evaluate(article)
     const issuesOf = (value: SeoReport): SeoFinding[] => value.findings.filter(item => item.applicable && !item.passed && item.repairable && !item.advisory)
-    let repairStatus: 'not_needed' | 'applied' | 'kept_draft' | 'skipped' = issuesOf(report).length ? 'kept_draft' : 'not_needed'
-    for (let pass = 0; pass < seoPasses && issuesOf(report).length; pass += 1) {
-      const { task, fields } = repairTask(input, article, issuesOf(report))
+    const needsRepair = () => issuesOf(report).length > 0 || answerGaps(report) > 0
+    let repairStatus: 'not_needed' | 'applied' | 'kept_draft' | 'skipped' = needsRepair() ? 'kept_draft' : 'not_needed'
+    for (let pass = 0; pass < seoPasses && needsRepair(); pass += 1) {
+      const { task, fields } = repairTask(input, article, issuesOf(report), outline, report)
       if (!fields.length) break
       await renew('seo_repair')
       try {
@@ -435,7 +447,8 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
         const revised = cleanArticle({ ...article, ...allowed }, { allowedLinks: new Set(linksOf(article.Content)) })
         if (!sameLinks(article.Content, revised.Content)) revised.Content = article.Content
         const next = evaluate(revised)
-        if (next.score > report.score) {
+        const improved = next.score > report.score || (next.score === report.score && answerGaps(next) < answerGaps(report))
+        if (improved && preservesEditorialContent(report, next, article, revised)) {
           article = revised
           report = next
           repairStatus = 'applied'
@@ -475,7 +488,11 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       await generateImages(ctx, job, article.Slug, progress.images, renew, recordCall, controller.signal, save)
     }
 
-    return await finish()
+    if (job.generate_images) {
+      const composed = await composeArticle(db, jobId, '')
+      if (composed) report = evaluateSeo(composed.article, { ...scope, coverAlt: composed.article.Image?.Alt })
+    }
+    return await finish(report)
   } catch (error) {
     if (error instanceof LeaseLost || controller.signal.reason instanceof LeaseLost) return { outcome: 'lost' }
     if (error instanceof Canceled || controller.signal.reason instanceof Canceled) return { outcome: await settleCanceled(ctx, jobId, leaseToken) }
@@ -541,7 +558,11 @@ async function researchStep(ctx: WriterContext, job: Job, settings: RuntimeSetti
 async function translate(ctx: WriterContext, job: Job, input: WritingInput, source: Record<string, unknown>, text: Target, chat: Chat,
   renew: (stage?: NonNullable<Job['writing_stage']>) => Promise<void>, save: Save) {
   const { db } = ctx
-  if (await loadArticle(db, job.id)) return
+  const previous = await loadArticle(db, job.id)
+  if (previous) {
+    const saved = await db.selectFrom('articles').select('focus_keyword').where('job_id', '=', job.id).executeTakeFirstOrThrow()
+    return evaluateSeo(previous, { keyword: saved.focus_keyword ?? job.keyword, locale: input.locale, siteUrl: input.siteDomain, targetWords: input.length })
+  }
   await renew('draft')
   const result = await chat('draft', text, translationTask(input, source))
   if (result.finishReason === 'length') {
@@ -564,6 +585,7 @@ async function translate(ctx: WriterContext, job: Job, input: WritingInput, sour
   const article = cleanArticle(fields, { allowedLinks: new Set(linksOf(String(source.Content ?? ''))) })
   const report = evaluateSeo(article, { keyword: focus, locale: input.locale, siteUrl: input.siteDomain, targetWords: input.length })
   await saveArticle(save, job.id, article, focus, { seo_score: report.score, seo_report: JSON.stringify(report), seo_repair_status: 'skipped' })
+  return report
 }
 
 async function queueDelivery(tx: Tx, job: Pick<Job, 'id' | 'customer_id' | 'publish_at'>, event: 'article.ready', now: Date) {

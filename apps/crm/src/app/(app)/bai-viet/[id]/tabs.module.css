@@ -138,6 +138,15 @@
 .sections dd { margin: 0; color: var(--ink-body); font: 400 13px/22px var(--font-ui); }
 .subs { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 
+.review { display: grid; gap: 14px; margin-top: 16px; color: var(--ink-body); font: 400 14px/21px var(--font-ui); overflow-wrap: anywhere; }
+.review > div { display: grid; gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--line-subtle); }
+.review > div:last-child { border: 0; padding-bottom: 0; }
+.review :global(.badge) { justify-self: start; white-space: normal; }
+.review strong, .review h3 { font: 600 14px/21px var(--font-ui); color: var(--ink); }
+.review summary { color: var(--accent); cursor: pointer; }
+.review details p { margin: 8px 0; color: var(--ink-3); }
+.review a, .sections dd a { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+
 .sources { display: grid; margin: 16px 0 0; padding: 0; list-style: none; }
 .sources li { display: flex; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line-subtle); }
 .sources li:last-child { border-bottom: 0; }

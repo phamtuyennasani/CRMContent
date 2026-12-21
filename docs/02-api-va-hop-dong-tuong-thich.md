@@ -55,7 +55,7 @@ Lấy mã model từ `GET /v1/models` và thay `MODEL_VIET` bằng giá trị `d
 ```
 
 - Các trường bắt buộc là `model`, `keyword` (1–500 ký tự), `tone` (1–240), `style` (1–500) và `length` (số nguyên 600–2.500 từ, có thể thấp hơn theo gói). `instructions` tối đa 4.000 ký tự. `use_research` mặc định `true`. Có thể gửi `exclude_content_ids` tối đa 20 mã.
-- Chỉ `mode: "scheduled"` đi kèm `scheduled_at`. Dùng thời điểm ISO 8601 có múi giờ trong tương lai, cách hiện tại tối đa 366 ngày. Nếu bỏ `mode`, CRM chọn `scheduled` khi có giờ hẹn, còn lại là `preview`. Máy chủ hẹn giờ bắt đầu viết. Khi viết xong, CRM xếp gửi webhook. Bản xem trước dùng API đọc kết quả.
+- Chỉ `mode: "scheduled"` đi kèm `scheduled_at`. Dùng thời điểm ISO 8601 có múi giờ trong tương lai, cách hiện tại tối đa 366 ngày. Nếu bỏ `mode`, CRM chọn `scheduled` khi có giờ hẹn, còn lại là `preview`. Máy chủ hẹn giờ bắt đầu viết. Khi viết xong, CRM xếp gửi webhook nếu bài qua bước duyệt tự động. Bản xem trước dùng API đọc kết quả.
 - Chọn `key_mode: "service"` để dùng gói CRM và chỉ gửi mã model cho phần chữ. Chọn `"own"` để dùng key riêng với `api_key` (hoặc `keyAI`) và `base_url` HTTPS công khai. Nếu thiếu `base_url`, CRM nhận `provider` là `openai`, `xai` hoặc `anthropic` để chọn địa chỉ chính thức. Nếu bỏ `key_mode`, CRM dùng chế độ của gói.
 - Khi viết bằng gói CRM, có thể gửi `expected_quota` dạng `{"mode":"articles"}` hoặc `{"mode":"credits","credit_value_vnd":1000,"credit_hold":5}` theo mức giữ đã xác nhận. Nếu gói hoặc mức giữ thay đổi, CRM trả 409 `quota_changed`. Báo giá `image_credit_hold` trong danh sách model dùng model ảnh mặc định và 3 ảnh. Số lượng hoặc model ảnh khác có thể làm thay đổi mức giữ.
 - `generate_images` mặc định tắt. Khi bật, `image_cover` mặc định `true`, `inline_images` là số nguyên 0–5, mặc định 2. Tổng phải từ 1 đến 6. `image_model` chọn model ảnh của CRM, kể cả khi phần chữ dùng key riêng. Nếu bỏ qua, CRM dùng model ảnh mặc định hoặc model khả dụng đầu tiên. Xem [nguồn ảnh và hạn mức](06-tao-anh.md#7-key-hạn-mức-và-giá).
@@ -163,6 +163,8 @@ Sau khi điền bài, form phát sự kiện `crm-ai:article-group` với `detai
 Script chấm SEO riêng ở `/widget/v1/seo-score.js` cung cấp `window.SeoScore.evaluate(...)`. Xem [mã widget](../apps/widget/src/ai-writer.ts) và [bộ định tuyến API](../packages/core/src/public/v1.ts).
 
 ## A6. Webhook gửi về website
+
+Bài có `status` là `ready` đã viết xong. Từ [báo cáo v5](07-seo-aeo-geo.md), nếu `seo_report.autoDeliveryHeld` là `true`, CRM đã dừng tự gửi để biên tập viên kiểm tra. Đọc `delivery_status` để biết tình trạng giao hiện tại, kể cả sau khi người dùng gửi thủ công.
 
 CRM chỉ gửi sự kiện `article.ready` cho bài viết thành công. Bài lỗi không phát webhook. Có thể xem mã lỗi và lý do trong CRM hoặc qua API trạng thái bài.
 

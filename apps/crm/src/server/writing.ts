@@ -1,5 +1,5 @@
 import 'server-only'
-import { composeArticle, evaluateSeoFields, researchProviderNames, type Outline, type ResearchReview } from '@crm/core'
+import { answerGaps, composeArticle, evaluateSeo, countArticleWords, researchProviderNames, type Outline, type ResearchReview } from '@crm/core'
 import { sql } from '@crm/db'
 import type { Context } from './articles'
 import { deliveryDescription } from '@/components/articles/format'
@@ -23,7 +23,7 @@ export interface WritingLive extends Progress {
   research: { status: ResearchReview['status'], sources: { title: string, domain: string }[] } | null
   related: string[]
   queue: { id: string, keyword: string, domain: string | null, current: boolean }[]
-  seo: { score: number, passed: number, applicable: number, findings: LiveFinding[] } | null
+  seo: { score: number, passed: number, applicable: number, findings: LiveFinding[], editorial: string } | null
   imageList: LiveImage[]
   log: LiveLog[]
   request: { model: string, voice: string, words: number, images: string, after: string }
@@ -35,7 +35,6 @@ export interface WritingLive extends Progress {
 }
 
 const host = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return url } }
-const words = (html: string) => html.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length
 const vn = (n: number) => n.toLocaleString('vi-VN')
 
 export async function readWritingLive(ctx: Context, id: string): Promise<WritingLive> {
@@ -64,16 +63,26 @@ export async function readWritingLive(ctx: Context, id: string): Promise<Writing
 
   let seo: WritingLive['seo'] = null
   if (article) {
-    const report = evaluateSeoFields({
-      keyword: article.FocusKeyword || progress.keyword, title: article.SeoTitle, articleTitle: article.Title, description: article.Description,
-      slug: article.Slug, contentHtml: article.Content, siteUrl: 'https://' + progress.domain, locale: job.locale, targetWords: progress.words,
-      relatedKeywords: article.Keywords ?? [],
+    const report = evaluateSeo(article, {
+      keyword: progress.keyword, siteUrl: 'https://' + progress.domain, locale: job.locale, targetWords: progress.words,
+      outline, research: review, coverAlt: article.Image?.Alt,
     })
-    const findings = report.findings.filter(item => item.applicable).map(item => ({
+    const findings: LiveFinding[] = report.findings.filter(item => item.applicable).map(item => ({
       key: item.key, label: item.label, message: item.message,
       state: item.passed ? 'pass' as const : item.advisory ? 'advice' as const : 'fix' as const,
     }))
-    seo = { score: report.score, passed: report.passed, applicable: report.applicable, findings }
+    if (answerGaps(report)) findings.push({
+      key: 'aeo', state: 'fix', label: 'AEO · Câu trả lời',
+      message: 'Rà lại mở bài và các câu hỏi trong dàn ý. Chỉ bổ sung khi có căn cứ.',
+    })
+    const { aeo, geo } = report
+    const covered = aeo.answers.filter(a => a.excerpt).length
+    const editorial = [
+      aeo.direct ? 'AEO · Có câu trả lời ở mở bài' : 'AEO · Xem lại mở bài',
+      aeo.answers.length && `${covered}/${aeo.answers.length} câu có đoạn liên quan`,
+      `GEO · ${geo.sources} nguồn, ${geo.warningCount} điểm cần xem`,
+    ].filter(Boolean).join(' · ')
+    seo = { score: report.score, passed: report.passed, applicable: report.applicable, findings, editorial }
   }
 
   // Bước đang chạy khi dừng: lần gọi AI dở thì là bước đó; gọi xong thì là bước kế tiếp.
@@ -87,7 +96,7 @@ export async function readWritingLive(ctx: Context, id: string): Promise<Writing
       ? order[Math.min(order.indexOf(step) + 1, order.length - 1)]! : step
   }
 
-  const log = buildLog(progress, job, calls, { outline, review, seo, article: progress.wordCount ?? (article ? words(article.Content) : null), stoppedStep })
+  const log = buildLog(progress, job, calls, { outline, review, seo, article: progress.wordCount ?? (article ? countArticleWords(article.Content, job.locale) : null), stoppedStep })
   const plan = outline ? {
     title: outline.title, intent: outline.searchIntent, audience: outline.audience, questions: outline.questions,
     words: outline.sections.reduce((sum, section) => sum + section.estimatedWords, 0),

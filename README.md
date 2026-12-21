@@ -89,6 +89,10 @@ CRM và worker cần dùng chung thư mục `MEDIA_DIR` và cùng database. Work
 - Hạn mức theo khách hàng tính theo giờ Việt Nam. Lượt không có gợi ý được hoàn lại. Cùng yêu cầu trên cùng website sẽ dùng lại kết quả đã hoàn tất trong thời hạn đặt ở **Cài đặt → Từ khóa**.
 - Chọn **Viết bài** từ bảng hoặc **Dùng để viết bài** từ chủ đề AI để điền sẵn website, từ khóa và ngôn ngữ. Có thể bỏ liên kết trước khi gửi bài.
 
+## Duyệt bài theo SEO, AEO và GEO
+
+Vào **Bài viết**, mở một bài rồi chọn **Biên tập** để xem điểm SEO, đoạn trả lời từng câu hỏi và căn cứ của các dữ kiện. Nếu có cảnh báo nghiêm trọng, CRM giữ bài để duyệt và dừng tự gửi. Sau khi kiểm tra nguồn, chọn **Gửi bài** nếu muốn chuyển bài cho website ngay. Xem [cách đọc báo cáo và xử lý bài bị giữ](docs/07-seo-aeo-geo.md).
+
 ## Kiểm tra
 
 Để dùng cùng máy chủ FlyEnv cho test và sinh kiểu, thêm các biến sau vào `.env`. Dùng tài khoản riêng có quyền tạo, sửa và xóa đúng hai database này.

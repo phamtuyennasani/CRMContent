@@ -24,11 +24,11 @@ const headlines: Record<ProgressStep, string> = {
 
 function describe(step: ProgressStep, data: Progress) {
   switch (step) {
-    case 'research': return 'AI đọc kết quả tìm kiếm và các nguồn mới nhất về từ khóa này.'
+    case 'research': return 'Tìm các trích đoạn liên quan để đối chiếu dữ kiện.'
     case 'outline': return 'Sắp xếp ý chính và tiêu đề từng phần theo nhu cầu người tìm kiếm.'
     case 'draft': return `Viết từng phần theo dàn ý, giọng văn ${data.tone}, khoảng ${number(data.words)} từ.`
-    case 'seo_check': return 'Chấm 17 tiêu chí: tiêu đề, mô tả, mật độ từ khóa, liên kết nội bộ.'
-    case 'seo_repair': return 'Sửa các tiêu chí SEO chưa đạt, giữ nguyên giọng văn và dàn ý.'
+    case 'seo_check': return 'Kiểm tra SEO, câu trả lời (AEO) và căn cứ cho dữ kiện (GEO).'
+    case 'seo_repair': return 'Chỉnh bài và đối chiếu lại các câu trả lời, số liệu và điều kiện.'
     case 'images': return 'Tạo ' + [data.images.cover && 'ảnh đại diện', data.images.inline && `${data.images.inline} ảnh minh họa đặt trong bài`].filter(Boolean).join(' và ') + '.'
   }
 }
@@ -129,7 +129,7 @@ export function ProgressDialog({ id, onBackground, onClose, onEdit, onNew, onRew
   const title = done ? 'Bài viết đã xong' : error ? 'Chưa viết được bài' : 'Đang tạo bài viết'
   const chip = done ? 'Hoàn tất' : error ? 'Lỗi viết' : stopping ? 'Đang dừng' : queued
     ? data?.queuePosition ? `Hàng chờ · vị trí ${number(data.queuePosition)}` : 'Hàng chờ' : `Bước ${currentIndex + 1}/${total}`
-  const headline = !data ? 'Đang gửi yêu cầu' : done ? 'Đã viết xong' : error ? `Dừng ở bước ${names[data.failedStep ?? steps[0]!]}`
+  const headline = !data ? 'Đang gửi yêu cầu' : done ? (data.reviewRequired && !data.delivery ? 'Đã viết xong · Cần duyệt' : 'Đã viết xong') : error ? `Dừng ở bước ${names[data.failedStep ?? steps[0]!]}`
     : stopping ? 'Đang dừng viết'
     : queued ? 'Đang chờ viết' : data.stage === 'images' ? `Đang tạo ảnh (${data.images.done}/${data.images.total})` : headlines[data.stage!]
   const ahead = data?.queuePosition ? data.queuePosition - 1 : 0

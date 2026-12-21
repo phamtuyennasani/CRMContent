@@ -161,7 +161,7 @@ function Score({ score }: { score: number | null }) {
 }
 
 function VersionStatus({ row, now }: { row: ArticleRow, now: Date }) {
-  const showDelivery = row.status === 'ready' && (row.delivery || row.publication_canceled_at || row.delivery_history_removed_at)
+  const showDelivery = row.status === 'ready' && (row.delivery || row.publication_canceled_at || row.delivery_history_removed_at || row.needsReview)
   const [tone, label] = showDelivery ? sendState(row) : writeState(row, now)
   return <StatusBadge status={tone}>{label}</StatusBadge>
 }
@@ -250,7 +250,7 @@ export function Rows({ rows, groups, now, company, admin, user }: {
     {selected.map(id => {
       const row = visible.get(id)
       return <li key={id}><code>{shortId(id)}</code>
-        {row ? <span>{articleTitle(row)}<small>{row.domain}</small></span> : <span>Ngoài trang này</span>}
+        {row ? <span>{articleTitle(row)}<small>{row.domain}{row.needsReview && !row.delivery && ' · Cần duyệt'}</small></span> : <span>Ngoài trang này</span>}
       </li>
     })}
   </ul>
@@ -263,7 +263,8 @@ export function Rows({ rows, groups, now, company, admin, user }: {
     {selected.length > 0 && <div className={styles.bulk}>
       <strong role="status">Đã chọn {selected.length} bài{hidden > 0 && ` · ${hidden} bài ngoài trang này`}</strong>
       <span>Chọn được qua nhiều trang, tối đa 100</span>
-      <ArticleAction operation="send" ids={selected} selection={selection} size={32} variant="primary" onComplete={ids => update(ids, false)} />
+      <ArticleAction operation="send" ids={selected} selection={selection} size={32} variant="primary" onComplete={ids => update(ids, false)}
+        message="Chỉ gửi khi đã kiểm tra cảnh báo trong mục Biên tập của từng bài đã chọn, kể cả bài ngoài trang này. Website có thể đăng ngay khi nhận." />
       <ArticleAction operation="copy" ids={selected} size={32} />
       <ArticleAction operation="delete" ids={selected} selection={selection} size={32} onComplete={ids => update(ids, false)} />
       <Button variant="ghost" size={32} onClick={() => remember([])}>Bỏ chọn</Button>

@@ -1,6 +1,6 @@
 import 'server-only'
 import { notFound } from 'next/navigation'
-import { ownProviderCode, type DeliveryStatus, type JobStatus } from '@crm/core'
+import { countArticleWords, type SeoReport, ownProviderCode, type DeliveryStatus, type JobStatus } from '@crm/core'
 import type { Context } from './articles'
 
 export type ProgressStep = 'research' | 'outline' | 'draft' | 'seo_check' | 'seo_repair' | 'images'
@@ -39,6 +39,7 @@ export interface Progress {
   error: string | null
   seoScore: number | null
   wordCount: number | null
+  reviewRequired?: boolean
   quota: ProgressQuota | null
   imageQuota: ProgressQuota | null
   ownKey: boolean
@@ -55,7 +56,7 @@ const secondsBetween = (from?: Date | null, to?: Date | null) =>
 export async function readProgress({ db, actor }: Context, id: string): Promise<Progress> {
   let query = db.selectFrom('jobs as j').innerJoin('sites as s', 's.id', 'j.site_id')
     .leftJoin('deliveries as d', join => join.onRef('d.job_id', '=', 'j.id').on('d.event', '=', 'article.ready'))
-    .select(['j.id', 'j.keyword', 'j.model_code', 'j.target_words', 'j.tone', 'j.status', 'j.writing_stage', 'j.use_research',
+    .select(['j.id', 'j.keyword', 'j.locale', 'j.model_code', 'j.target_words', 'j.tone', 'j.status', 'j.writing_stage', 'j.use_research',
       'j.generate_images', 'j.image_cover', 'j.inline_images', 'j.key_mode', 'j.available_at', 'j.started_at', 'j.completed_at', 'j.created_at', 'j.attempt_count',
       'j.error_message', 'j.cancel_requested_at', 's.domain', 'j.image_provider_code', 'j.auto_deliver',
       'j.publication_canceled_at', 'j.delivery_history_removed_at', 'd.status as delivery'])
@@ -70,7 +71,7 @@ export async function readProgress({ db, actor }: Context, id: string): Promise<
     job.generate_images ? db.selectFrom('article_images').select(['status']).where('job_id', '=', id).where('status', '!=', 'removed').execute() : [],
     db.selectFrom('quota_reservations').select(['charge_key', 'quota_mode', 'status', 'amount', 'held_amount', 'pending_reason'])
       .where('job_id', '=', id).where('charge_key', 'in', ['article', 'images']).execute(),
-    job.status === 'ready' ? db.selectFrom('articles').select(['seo_score', 'content']).where('job_id', '=', id).executeTakeFirst() : undefined,
+    job.status === 'ready' ? db.selectFrom('articles').select(['seo_score', 'seo_report', 'content']).where('job_id', '=', id).executeTakeFirst() : undefined,
     job.status === 'queued' ? db.selectFrom('jobs').select(eb => eb.fn.countAll().as('n')).where('status', '=', 'queued')
       .where(eb => eb.or([eb('available_at', '<', job.available_at), eb.and([eb('available_at', '=', job.available_at), eb('id', '<', job.id)])]))
       .executeTakeFirstOrThrow() : undefined,
@@ -107,7 +108,8 @@ export async function readProgress({ db, actor }: Context, id: string): Promise<
       used: row.status === 'reserved' ? null : row.status === 'used' ? Number(row.amount) : 0,
     } : null
   }
-  const words = article?.content ? article.content.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length : null
+  const report = article?.seo_report as unknown as SeoReport | null
+  const words = article?.content ? countArticleWords(article.content, job.locale) : null
 
   return {
     id: job.id, keyword: job.keyword, domain: job.domain, model: job.model_code, words: job.target_words, tone: job.tone,
@@ -117,7 +119,7 @@ export async function readProgress({ db, actor }: Context, id: string): Promise<
     images: { done: images.filter(image => image.status === 'ready').length, total: images.length || (job.generate_images ? (job.image_cover ? 1 : 0) + job.inline_images : 0),
       cover: Boolean(job.image_cover), inline: job.inline_images },
     startedAt: job.created_at.getTime(), finishedAt: job.completed_at?.getTime() ?? null, serverNow: Date.now(),
-    attempts: job.attempt_count, error: job.error_message, seoScore: article?.seo_score ?? null, wordCount: words,
+    attempts: job.attempt_count, error: job.error_message, seoScore: article?.seo_score ?? null, wordCount: words, reviewRequired: Boolean(report?.reviewRequired),
     quota: charge('article'), imageQuota: charge('images'),
     ownKey: job.key_mode === 'own', ownImages: job.image_provider_code === ownProviderCode,
     autoDeliver: Boolean(job.auto_deliver), delivery: job.delivery,

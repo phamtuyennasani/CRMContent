@@ -89,7 +89,7 @@ function Images({ data, admin }: EditorialProps) {
 
 const repairNotes: Record<string, [string, string]> = {
   applied: ['Đã tự sửa SEO', 'Hệ thống đã sửa các tiêu chí sửa được trước khi lưu bài.'],
-  kept_draft: ['Tự sửa SEO không cải thiện điểm', 'Bản sửa không tốt hơn nên bài giữ nguyên bản viết đầu.'],
+  kept_draft: ['Đã giữ bản nháp', 'Bản sửa chưa cải thiện kết quả hoặc làm thay đổi thông tin cần giữ.'],
 }
 
 function Seo({ data }: Props) {
@@ -103,7 +103,7 @@ function Seo({ data }: Props) {
     link: f.key === 'linksHasInternal' && !f.passed ? '#lien-ket' : f.key === 'keywordInImageAlt' && !f.passed ? '#anh' : undefined,
   }))
   const score = Math.max(0, Math.min(100, seo.score))
-  return <Section id="seo" title="Kiểm tra SEO" description={`Chấm lúc ${stamp(job.completedAt ?? job.createdAt)} · ${number(seo.findings.length)} tiêu chí`}>
+  return <Section id="seo" title="Kiểm tra SEO" description="Điểm chỉ tính tiêu chí SEO áp dụng. Xem riêng câu trả lời và căn cứ ở các mục AEO, GEO.">
     <div className={styles.seoTop}>
       <div className={styles.ring}>
         <div className={styles.dial}><svg width="104" height="104" viewBox="0 0 104 104" aria-hidden="true">
@@ -119,12 +119,70 @@ function Seo({ data }: Props) {
         <Tile label="Tiêu đề SEO" value={`${seo.metrics.titleCharacters} ký tự`} hint={`Nên từ ${SEO_LIMITS.title.min} đến ${SEO_LIMITS.title.max} ký tự`} />
         <Tile label="Mô tả SEO" value={`${seo.metrics.metaDescriptionCharacters} ký tự`}
           hint={`Nên từ ${SEO_LIMITS.metaDescription.min} đến ${SEO_LIMITS.metaDescription.max} ký tự`} />
-        <Tile label="Mật độ từ khóa" value={pct(seo.metrics.keywordDensity)} hint={`Nên từ ${pct(SEO_LIMITS.density.min)} đến ${pct(SEO_LIMITS.density.max)}`} />
+        <Tile label="Mật độ từ khóa" value={pct(seo.metrics.keywordDensity)} hint="Tham khảo, không ép lặp từ khóa" />
       </div>
     </div>
     {repair && <div className={styles.repair}><Spark18 /><div><strong>{repair[0]}</strong>{repair[1]}</div></div>}
     <SeoChecklist criteria={criteria} />
   </Section>
+}
+
+const warningLabels = {
+  promise: 'Cam kết quá mức',
+  sensitive: 'Chưa đối chiếu được khẳng định nhạy cảm',
+  number: 'Cần kiểm tra con số hoặc thời điểm',
+  scope: 'Cần so lại số liệu và phạm vi của nguồn',
+}
+
+function EditorialReview({ data }: Props) {
+  if (!data.seo) return null
+  const { aeo, geo, reviewRequired } = data.seo
+  const answered = aeo.answers.filter(a => a.excerpt).length
+  const matched = geo.evidence.filter(e => e.inSource && e.excerpt).length
+  return <>
+    <Section id="aeo" title="AEO · Câu trả lời" description="Đối chiếu theo từ ngữ trong câu hỏi và đoạn văn. Đọc lại để đánh giá ý nghĩa và mức độ đầy đủ.">
+      <div className={styles.review}>
+        <div>
+          <Badge status={aeo.direct ? 'success' : 'attention'}>{aeo.direct ? 'Có câu trả lời ở mở bài' : 'Xem lại mở bài'}</Badge>
+          {aeo.opening ? <p>{aeo.opening}</p> : <p>Chưa thấy đoạn mở đầu trước đề mục.</p>}
+        </div>
+        {aeo.answers.length ? <h3>Đã tìm thấy đoạn liên quan cho {answered}/{aeo.answers.length} câu hỏi</h3>
+          : <p>Không có câu hỏi dàn ý để đối chiếu.</p>}
+        {aeo.answers.map(a => <div key={a.index}>
+          <strong>{data.outline?.questions[a.index]}</strong>
+          {a.excerpt ? <p>{a.excerpt}</p> : <Badge status="attention">Chưa tìm thấy câu trả lời rõ ràng</Badge>}
+        </div>)}
+      </div>
+    </Section>
+    <Section id="geo" title="GEO · Căn cứ của bài viết" description="Đối chiếu tự động với trích đoạn. Hãy mở tài liệu gốc để kiểm tra con số, phạm vi và thời điểm áp dụng.">
+      <div className={styles.brief}>
+        <Tile label="Nguồn nghiên cứu" value={geo.sources} />
+        <Tile label="Dữ kiện khớp cả nguồn và bài" value={geo.evidence.length ? matched + '/' + geo.evidence.length : 'Chưa có ghi chú'} />
+        <Tile label="Cảnh báo" value={geo.warningCount} />
+      </div>
+      <div className={styles.review}>
+        {reviewRequired && <Badge status="attention">Cần duyệt thông tin nhạy cảm hoặc thiếu căn cứ</Badge>}
+        {!geo.sources && <p>{geo.research === 'unavailable' ? 'Không lấy được kết quả tìm kiếm.' : 'Không có trích đoạn web để đối chiếu.'} <a href="#nguon">Xem tình trạng nguồn</a></p>}
+        {geo.warnings.map((w, i) => <div key={i}><strong>{warningLabels[w.kind]}</strong><p>{w.excerpt}</p></div>)}
+        {geo.warningCount > geo.warnings.length && <p>Đang hiện {geo.warnings.length} cảnh báo đầu tiên.</p>}
+        {geo.evidence.map(e => {
+          const note = data.outline?.sections[e.section]?.evidence?.[e.index]
+          const source = data.research?.sources[e.sourceIndex - 1]
+          if (!note) return null
+          return <div key={e.section + '-' + e.index}>
+            <strong>{note.fact}</strong>
+            <Badge status={e.excerpt ? 'success' : 'attention'}>{!e.inSource ? 'Cần so lại với nguồn' : e.excerpt ? 'Có đoạn liên quan' : 'Không thấy trong bài'}</Badge>
+            {e.excerpt && e.excerpt !== note.fact && <p>{e.excerpt}</p>}
+            {source && <details>
+              <summary>Nguồn {e.sourceIndex} · {domainOf(source.url)}</summary>
+              <p>{source.snippet}</p>
+              <a href={safe(source.url)} target="_blank" rel="noreferrer">Mở tài liệu gốc <External12 /></a>
+            </details>}
+          </div>
+        })}
+      </div>
+    </Section>
+  </>
 }
 
 function OutlineCard({ data }: Props) {
@@ -145,6 +203,8 @@ function OutlineCard({ data }: Props) {
       <header><span className={styles.level}>H2</span><h3>{section.heading}</h3><small>{number(section.estimatedWords)} từ</small></header>
       <dl>
         <div><dt>Mục đích</dt><dd>{section.purpose}</dd></div>
+        {!!section.evidence?.length && <div><dt>Căn cứ</dt><dd>{section.evidence.map((e, index) =>
+          <p key={index}><a href="#geo">Nguồn {e.sourceIndex}</a> · {e.fact}</p>)}</dd></div>}
         {!!section.subheadings?.length && <div><dt>Đề mục phụ</dt><dd className={styles.subs}>
           {section.subheadings.map(sub => <span key={sub}><span className={styles.level}>H3</span>{sub}</span>)}
         </dd></div>}
@@ -219,7 +279,7 @@ function Links({ data }: Props) {
         <span><code title={r.url}>{pathOf(r.url)}</code></span>
         <span>{r.used ? <><Badge status="success">Đã dùng</Badge>trong bài</> : <><Badge>Không dùng</Badge>AI không chọn</>}</span>
       </div>)}
-    </div> : <p className={styles.muted}>{links.candidates ? 'AI không chèn liên kết nội bộ nào.' : 'Không có bài phù hợp trong danh mục liên kết của website.'}</p>}
+    </div> : <p className={styles.muted}>{links.catalog === 'unsynced' ? 'Khi viết bài, website chưa đồng bộ danh mục. Đồng bộ danh mục hoặc cung cấp URL trong hướng dẫn thêm.' : 'Chưa tìm thấy trang phù hợp. Kiểm tra danh mục và chủ đề trang đích trước khi chèn liên kết.'}</p>}
   </Section>
 }
 
@@ -228,6 +288,8 @@ export function Editorial({ data, admin }: EditorialProps) {
   const nav = [
     job.generateImages && { id: 'anh', label: 'Hình ảnh', count: number(job.images.length) },
     { id: 'seo', label: 'Kiểm tra SEO', count: seo ? String(seo.score) : '—' },
+    seo && { id: 'aeo', label: 'AEO · Câu trả lời', count: seo.aeo.answers.length ? seo.aeo.answers.filter(a => a.excerpt).length + '/' + seo.aeo.answers.length : '—' },
+    seo && { id: 'geo', label: 'GEO · Căn cứ', count: seo.geo.warningCount ? String(seo.geo.warningCount) + ' lưu ý' : '—' },
     { id: 'dan-y', label: 'Dàn ý', count: outline ? `${outline.sections.length} phần` : '—' },
     { id: 'nguon', label: 'Nguồn nghiên cứu', count: number(research?.sources?.length ?? 0) },
     { id: 'lien-ket', label: 'Liên kết nội bộ', count: links ? `${links.used.length}/${links.candidates}` : '—' },
@@ -241,6 +303,7 @@ export function Editorial({ data, admin }: EditorialProps) {
     <div className={styles.column}>
       {job.generateImages && <Images data={data} admin={admin} />}
       <Seo data={data} />
+      <EditorialReview data={data} />
       <OutlineCard data={data} />
       <Research data={data} />
       <Links data={data} />
@@ -278,6 +341,7 @@ export function DeliveryLog({ data, selected, admin }: Props & { selected?: stri
     if (job.deliveryHistoryRemoved) return <EmptyState title="Đã xóa lịch sử giao" description="CRM không gửi lại bài khi lịch sử giao đã bị xóa. Hãy kiểm tra trên website." />
     const waiting = ['scheduled', 'queued', 'writing'].includes(job.status)
     return <EmptyState title="Chưa có lượt giao" description={job.publicationCanceled ? 'Đã hủy lịch đăng.'
+      : row.autoHeld ? 'CRM đã dừng tự gửi. Đối chiếu cảnh báo GEO trong mục Biên tập, sau đó bấm Gửi bài khi đã duyệt.'
       : waiting ? (job.autoDeliver ? 'Bài sẽ tự gửi về website khi viết xong.' : 'Bài viết xong sẽ chờ bạn bấm Gửi bài.') : 'Bài chưa được gửi về website.'} />
   }
   const current = deliveries.find(d => d.id === selected) ?? deliveries[0]!

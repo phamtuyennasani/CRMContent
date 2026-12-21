@@ -1,10 +1,10 @@
 import 'server-only'
 import { notFound } from 'next/navigation'
 import {
-  availableModels, canUse, creditHoldsByImages, creditQuote, maxInlineImages, currentPrice, customerBalance, evaluateSeoFields, seoReportVersion, getDelivery, getJob,
+  availableModels, canUse, creditHoldsByImages, creditQuote, maxInlineImages, currentPrice, customerBalance, evaluateSeo, getDelivery, getJob,
   jobReportCostVnd, listConnections, readyMaxAttempts, deliverySettings, imageCreditHold, imageHolds, maxImageRegenerations, planOf, ownProviderCode, listJobs, mediaPrefix, runtimeSettings, sanitizeArticleContent,
   imageInArticle, mediaUrl, storedImageName, startOfVietnamDay, UserError, customerImageGrant, imageBalance, researchAccess,
-  type Actor, type JobStatus, type DeliveryStatus, type Outline, type ResearchReview, type SeoReport,
+  type Actor, type JobStatus, type DeliveryStatus, type Outline, type ResearchReview,
 } from '@crm/core'
 import { sql, type Database } from '@crm/db'
 import { isDay, shiftDay, value, type Params } from '@/components/articles/format'
@@ -109,6 +109,8 @@ function rowsQuery(query: ReturnType<typeof jobQuery>, ctx: Context) {
       'j.retry_of_job_id', 'j.error_message', 'j.model_code', 'j.key_mode', 'j.auto_deliver', 'j.publish_at', 'j.generate_images',
       'd.error_message as deliveryError', 'd.attempt_count as attempts', 'd.http_status', 'r.amount', 'r.quota_mode', 'r.status as quotaStatus',
       'j.image_provider_code', 'ir.amount as imageAmount', 'ir.status as imageQuotaStatus',
+      sql<number>`coalesce(json_unquote(json_extract(article.seo_report, '$.reviewRequired')) = 'true', 0)`.as('needsReview'),
+      sql<number>`coalesce(json_unquote(json_extract(article.seo_report, '$.autoDeliveryHeld')) = 'true', 0)`.as('autoHeld'),
       webhook.as('webhook'), pendingCredit.as('unsettled'),
       ctx.companyAdmin ? 'c.name as customer' : sql<null>`null`.as('customer'),
     ]).orderBy('j.created_at', 'desc').orderBy('j.id', 'desc')
@@ -119,7 +121,11 @@ type RawRow = Awaited<ReturnType<ReturnType<typeof rowsQuery>['executeTakeFirstO
 function articleRow({ coverId, coverPath, coverStatus, ...row }: RawRow) {
   const filename = coverId && coverPath && coverStatus && imageInArticle({ mediaId: coverId, status: coverStatus })
     ? storedImageName(coverId, coverPath) : null
-  return { ...row, coverUrl: filename ? mediaUrl('', filename) : null, unsettled: Number(row.unsettled) === 1, webhook: Number(row.webhook) === 1 }
+  return {
+    ...row, coverUrl: filename ? mediaUrl('', filename) : null,
+    unsettled: Number(row.unsettled) === 1, webhook: Number(row.webhook) === 1,
+    needsReview: Number(row.needsReview) === 1, autoHeld: Number(row.autoHeld) === 1,
+  }
 }
 
 // Cộng chi phí theo lô rồi mới làm tròn như jobCostVnd.
@@ -188,7 +194,7 @@ export async function readArticle(ctx: Context, id: string) {
     jobQuery(ctx, {}).select(['j.id', 'j.locale', 'j.status', 'j.created_at']).where('j.group_id', '=', row.group_id)
       .orderBy('j.created_at', 'desc').orderBy('j.id', 'desc').execute(),
     db.selectFrom('job_progress').select(['outline', 'research_review']).where('job_id', '=', job.id).executeTakeFirst(),
-    db.selectFrom('articles').select(['seo_report', 'internal_link_report']).where('job_id', '=', job.id).executeTakeFirst(),
+    db.selectFrom('articles').select(['internal_link_report']).where('job_id', '=', job.id).executeTakeFirst(),
     Promise.all(job.deliveries.map(d => getDelivery(db, actor, d.id))),
     db.selectFrom('ai_calls').select(['stage', 'status', 'model_code', 'requested_at', 'finished_at', 'input_tokens', 'output_tokens', 'error_message', 'key_mode',
       ctx.companyAdmin ? 'cost_source' : sql<null>`null`.as('cost_source'),
@@ -222,16 +228,20 @@ export async function readArticle(ctx: Context, id: string) {
       .then(hold => hold.amount, () => null)
   }
   const article = job.article
-  const report = saved?.seo_report as unknown as SeoReport | null
-  const seo = !article ? null : report?.version === seoReportVersion && Array.isArray(report.findings) && report.metrics ? report : evaluateSeoFields({
-    keyword: article.FocusKeyword || job.keyword, title: article.SeoTitle, articleTitle: article.Title,
-    description: article.Description, slug: article.Slug, contentHtml: article.Content, siteUrl: 'https://' + row.domain,
-    locale: job.locale, targetWords: job.targetWords, relatedKeywords: article.Keywords ?? [],
-  })
-  const html = article ? sanitizeArticleContent(article.Content, { mediaPrefix: mediaPrefix(baseUrl) }) : ''
   const outline = (progress?.outline as unknown as { outline?: Outline } | null)?.outline
   const research = progress?.research_review as unknown as ResearchReview | null
-  const links = saved?.internal_link_report as { candidates: number, used: string[], items?: { title: string, url: string }[] } | null
+  // Dùng bài ghép hiện tại để báo cáo cả ảnh đã sửa và các bài chưa có báo cáo AEO, GEO.
+  const seo = article ? evaluateSeo(article, {
+    keyword: job.keyword, siteUrl: 'https://' + row.domain, locale: job.locale, targetWords: job.targetWords,
+    outline, research, coverAlt: article.Image?.Alt,
+  }) : null
+  // Nhãn trạng thái và hộp xác nhận gửi dùng cùng kết quả với thẻ Biên tập, kể cả khi mở bài cũ.
+  if (seo && job.status === 'ready') {
+    row.needsReview = seo.reviewRequired || row.autoHeld
+    row.seoScore = seo.score
+  }
+  const html = article ? sanitizeArticleContent(article.Content, { mediaPrefix: mediaPrefix(baseUrl) }) : ''
+  const links = saved?.internal_link_report as { candidates: number, catalog?: 'unsynced' | 'matched' | 'no_match', used: string[], items?: { title: string, url: string }[] } | null
   const parent = input?.translation_source as { Content?: string } | null
   const original = parent?.Content ? sanitizeArticleContent(parent.Content) : null
   const extra = {

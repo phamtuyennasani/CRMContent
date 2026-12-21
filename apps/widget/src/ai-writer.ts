@@ -1316,7 +1316,28 @@ function mount(config: Config) {
     select('.seo-details-label').textContent = [`${report.applicable} tiêu chí áp dụng`, excluded && `${excluded} chưa áp dụng`,
       advisory && `${advisory} tham khảo`].filter(Boolean).join(' · ')
     const findings = select('.seo-findings');
+    if (report.aeo && report.geo) {
+      const { aeo, geo } = report
+      const answers = aeo.answers.filter(a => a.excerpt).length
+      const summary = [
+        report.reviewRequired && 'Cần duyệt dữ kiện trước khi đăng.',
+        aeo.direct ? 'AEO · Có câu trả lời ở mở bài.' : 'AEO · Xem lại mở bài.',
+        aeo.answers.length && `${answers}/${aeo.answers.length} câu hỏi có đoạn liên quan.`,
+        `GEO · ${geo.sources} nguồn, ${geo.warningCount} cảnh báo.`,
+      ].filter(Boolean).join(' ')
+      select('.seo-summary').textContent += '. ' + summary
+    }
     findings.replaceChildren();
+    for (const warning of report.geo?.warnings ?? []) {
+      const row = document.createElement('li')
+      row.dataset.state = 'warning'
+      const label = document.createElement('strong')
+      label.textContent = warning.kind === 'promise' ? 'GEO · Cam kết quá mức' : 'GEO · Đối chiếu nguồn'
+      const message = document.createElement('p')
+      message.textContent = warning.excerpt
+      row.append(label, message)
+      findings.append(row)
+    }
     for (const finding of report.findings) {
       const row = document.createElement('li');
       const state = finding.advisory ? 'Tham khảo' : !finding.applicable ? 'Chưa áp dụng' : finding.passed ? 'Đạt' : 'Cần xem lại';

@@ -26,6 +26,7 @@ import { cancelJob, createJob, customerLeadMs, type Actor, type CreateJobInput }
 import { composeArticle, deleteJob, getJob, listJobs, rewriteJob } from '../src/jobs/manage.ts'
 import { jobCostVnd } from '../src/jobs/cost.ts'
 import { claimImage, claimJob, defaultLeaseMs, recoverExpiredImages, recoverExpiredJobs, runImage, runJob, type WriterContext } from '../src/jobs/writer.ts'
+import { sendArticle } from '../src/deliveries/deliveries.ts'
 import { regenerateImage } from '../src/jobs/images.ts'
 import { createSite, issueWebhookSecret, type SiteContext } from '../src/sites/sites.ts'
 import { applyMode } from '../src/system.ts'
@@ -223,6 +224,41 @@ describeDb('viết bài', () => {
     expect(detail).toMatchObject({ status: 'ready', missingImages: 0, generateImages: true })
     expect(detail.article?.seoScore).toEqual(expect.any(Number))
     expect((await listJobs(db, admin)).items.map(item => item.id)).toEqual([jobId])
+  })
+
+  it('giữ bài hẹn gửi có cam kết thiếu căn cứ, vẫn cho người biên tập gửi thủ công sau khi duyệt', async () => {
+    const when = new Date(Date.now() + 3_600_000)
+    fake.chat = body => {
+      const stage = stageOf(body)
+      const article = { ...articleReply(), Description: 'Đàn guitar chắc chắn tăng doanh thu 999%.' }
+      return { content: JSON.stringify(stage === 'outline' ? outlineReply : stage === 'article' ? article : {}) }
+    }
+    const { jobId } = await job({ scheduleAt: when, autoDeliver: true })
+    expect(await runNext(when)).toBe('ready')
+    expect(await row(jobId)).toMatchObject({ status: 'ready', auto_deliver: 0, publish_at: null })
+    const report = await db.selectFrom('articles').select('seo_report').where('job_id', '=', jobId).executeTakeFirstOrThrow()
+    expect(report.seo_report).toMatchObject({ reviewRequired: true, autoDeliveryHeld: true, geo: { warnings: [expect.objectContaining({ kind: 'promise' })] } })
+    const delivery = () => db.selectFrom('deliveries').select('status').where('job_id', '=', jobId).execute()
+    expect(await delivery()).toEqual([])
+    expect((await getJob(db, admin, jobId, publicUrl)).sendAction).toBe('send')
+    await sendArticle(db, admin, jobId)
+    expect(await delivery()).toEqual([{ status: 'pending' }])
+  })
+
+  it('một bản sửa tăng điểm không được thay số và bỏ điều kiện trong câu trả lời', async () => {
+    const draft = articleReply()
+    draft.Slug = 'test'
+    draft.Content = '<p>Chọn đàn guitar chỉ khi đã thử dây trong 10 phút.</p>' + draft.Content
+    fake.chat = body => {
+      const stage = stageOf(body)
+      const patch = { Slug: 'chon-dan-guitar', Content: draft.Content.replace('chỉ khi đã thử dây trong 10 phút', 'sau 20 phút') }
+      return { content: JSON.stringify(stage === 'outline' ? outlineReply : stage === 'article' ? draft : patch) }
+    }
+    const { jobId } = await job()
+    expect(await runNext()).toBe('ready')
+    const final = await getJob(db, admin, jobId, publicUrl)
+    expect(final.article?.Content).toContain('chỉ khi đã thử dây trong 10 phút')
+    expect(final.article?.seoRepairStatus).toBe('kept_draft')
   })
 
   it('giữ URL và tệp UUID của bài cũ, đề xuất tên theo bài cho bản tải xuống', async () => {
@@ -813,6 +849,7 @@ describeDb('viết bài', () => {
     expect(prompt.tác_vụ).toBe('Viết lại bài bằng văn phong và cấu trúc mới')
     expect(prompt.bài_tham_chiếu.Title).toBe('Cách chọn đàn guitar cho người mới bắt đầu học')
     expect(prompt.yêu_cầu_bổ_sung).toBe('Ngắn gọn hơn')
+    expect(prompt.ngày_hiện_tại).toMatch(/^\d{4}-\d{2}-\d{2}$/)
 
     await deleteJob(db, admin, jobId)
     expect(await reservations(jobId)).toMatchObject([{ status: 'used' }])

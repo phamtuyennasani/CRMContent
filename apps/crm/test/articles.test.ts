@@ -70,6 +70,27 @@ describeDb('Danh sách bài viết trong CRM', () => {
     expect((await readArticles(ctx, { site: id }, now)).articles).toMatchObject([{ id, coverUrl: null }])
   })
 
+  it('chấm lại khi mở bài cũ và báo cần duyệt ở nút gửi, giữ báo cáo gốc trong danh sách', async () => {
+    const customer = await account()
+    const ctx = context(customer)
+    const id = await article(customer, 'Thiết kế web')
+    await db.deleteFrom('deliveries').where('job_id', '=', id).execute()
+    await db.insertInto('articles').values({
+      job_id: id, title: 'Thiết kế web', slug: 'thiet-ke-web', summary: '', description: 'Thiết kế web',
+      content: '<p>Thiết kế web cam kết tăng doanh thu 999%.</p>', keywords: '[]',
+      seo_score: 100, seo_report: JSON.stringify({ version: 4, score: 100 }),
+    }).execute()
+    const detail = await readArticle(ctx, id)
+    expect(detail.seo).toMatchObject({ version: 5, reviewRequired: true })
+    expect(detail.row).toMatchObject({ needsReview: true, autoHeld: false, seoScore: detail.seo?.score })
+    const rows = async () => (await readArticles(ctx, {}, new Date())).articles
+    expect(await rows()).toMatchObject([{ id, seoScore: 100, needsReview: false, autoHeld: false }])
+    await db.updateTable('articles').set({
+      seo_report: JSON.stringify({ ...detail.seo, autoDeliveryHeld: true }),
+    }).where('job_id', '=', id).execute()
+    expect(await rows()).toMatchObject([{ id, needsReview: true, autoHeld: true }])
+  })
+
   it('tính cả phí tạo lại ảnh và giữ chi phí sau khi xóa bài, loại phí từ khóa và key riêng', async () => {
     const customer = await account()
     const id = await article(customer, 'Bài mẫu')
