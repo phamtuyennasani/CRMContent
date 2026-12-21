@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, truncate } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -276,6 +276,8 @@ describeDb('viết bài', () => {
     expect(composed.images[0]!.fileName).toBe('chon-dan-guitar-' + file.id.slice(-12) + '.webp')
     const response = await serveImage(db, mediaDir, filename, new Request(url))
     expect(response.status).toBe(200)
+    // Ảnh đã đọc xong và tệp đã đóng trước khi trả về, nên không phụ thuộc vào việc bên nhận có đọc hết phản hồi hay không.
+    await truncate(join(mediaDir, '2026', '12', filename), 0)
     expect((await response.arrayBuffer()).byteLength).toBe(file.byte_size)
   })
 

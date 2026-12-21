@@ -95,7 +95,6 @@ export async function serveImage(db: Database, mediaDir: string, filename: strin
   const stored = await openStoredWebp(db, mediaDir, { filename })
   if (!stored) return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } })
   const { file, id, size } = stored
-  let streaming = false
   try {
     const etag = '"' + id + '"'
     const headers = new Headers({
@@ -107,12 +106,12 @@ export async function serveImage(db: Database, mediaDir: string, filename: strin
       return new Response(null, { status: 304, headers })
     }
     if (request.method === 'HEAD') return new Response(null, { headers })
-    // Node và DOM khai báo khác kiểu BYOBReader cho cùng Web Stream.
-    const body = file.readableWebStream({ autoClose: true }) as unknown as ReadableStream<Uint8Array>
-    const response = new Response(body, { headers })
-    streaming = true
-    return response
-  } finally { if (!streaming) await file.close() }
+    // Đọc hết rồi đóng tệp ngay, không phát dạng stream. Stream chỉ đóng tệp khi bên nhận đọc hết hoặc hủy;
+    // phản hồi bị bỏ dở để lại FileHandle cho bộ dọn rác, và từ Node 26 đó là lỗi làm dừng tiến trình.
+    const body = await file.readFile()
+    if (body.length !== size) return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } })
+    return new Response(body, { headers })
+  } finally { await file.close() }
 }
 
 /** Ảnh nhà cung cấp trả về bằng url: chỉ nhận HTTPS công khai (policy chặt), tối đa 20 MB. */
