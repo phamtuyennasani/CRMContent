@@ -466,7 +466,10 @@ describeDb('sửa từng ảnh của bài', () => {
     expect(composed.article.Image?.Url).toContain(withLogo.id.slice(-12))
     // Địa chỉ cũ vẫn phát cho website đã nhận bài.
     const old = first.file_path.split('/').at(-1)!
-    expect((await serveImage(db, mediaDir, old, new Request(publicUrl + '/media/' + old))).status).toBe(200)
+    const served = await serveImage(db, mediaDir, old, new Request(publicUrl + '/media/' + old))
+    expect(served.status).toBe(200)
+    // Đọc hết nội dung để tệp được đóng. Từ Node 26, FileHandle bị bỏ lại cho bộ dọn rác là lỗi làm hỏng cả lượt test.
+    expect((await served.arrayBuffer()).byteLength).toBe(first.byte_size)
 
     await saveSiteOverlay(db, scope, siteId, { cover: 'frame', inline: 'frame', frame: await frameFile() })
     expect(await stamp()).toBe(3)
