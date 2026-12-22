@@ -112,6 +112,7 @@ WHERE j.status = 'scheduled' AND q.status = 'reserved'
 8. **Transaction bị deadlock (lỗi 1213) thì chạy lại từ đầu**, tối đa vài lần.
 9. **Danh sách không lấy** nội dung bài, và phân trang bằng `(created_at, id)`.
 10. Từ tìm kiếm trong `site_contents` cắt còn 64 ký tự trước khi lưu. Dài hơn sẽ bị MySQL từ chối.
+11. **Migration phải giữ được bản CRM liền trước.** Khi deploy, bản cũ còn chạy trong lúc migration và là bản quay về nếu bản mới lỗi. Chỉ thêm bảng, cột cho phép NULL hoặc có giá trị mặc định. Muốn bỏ hay đổi nghĩa một cột thì làm ở lần deploy sau, khi không còn bản nào dùng.
 
 ## 5. Đã kiểm tra
 

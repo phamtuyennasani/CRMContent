@@ -41,6 +41,10 @@ const mono = localFont({
   variable: '--font-dm-mono',
 })
 
+// Mọi trang đều đọc database hoặc phiên đăng nhập. Không dựng sẵn trang lúc build, để build được
+// trước khi chạy migration: build lỗi thì database chưa bị đụng tới.
+export const dynamic = 'force-dynamic'
+
 export const metadata: Metadata = {
   title: { default: 'Bàn biên tập', template: '%s · Bàn biên tập' },
   icons: { apple: { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' } },
