@@ -9,9 +9,10 @@ import styles from './settings.module.css'
 const operations = { label: 'Vận hành', href: '/cai-dat/van-hanh', section: 'runtime' }
 const retention = { label: 'Lưu trữ dữ liệu', href: '/cai-dat/luu-tru', section: 'runtime' }
 const smtp = { label: 'Email / SMTP', href: '/cai-dat/email', section: 'smtp' }
+const notifications = { label: 'Thông báo', href: '/cai-dat/thong-bao', section: 'notifications' }
 const keywords = { label: 'Từ khóa', href: '/cai-dat/tu-khoa', section: 'keywords' }
 const devices = { label: 'Thiết bị tin cậy', href: '/cai-dat/thiet-bi', section: '' }
-const tabs = [operations, retention, smtp, keywords, devices]
+const tabs = [operations, retention, smtp, notifications, keywords, devices]
 
 export function SettingsHeader({ mode, dates }: { mode: CrmMode, dates: Record<string, Date> }) {
   const path = usePathname()

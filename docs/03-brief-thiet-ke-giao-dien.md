@@ -58,7 +58,7 @@ Cài đặt có hai phần: **Cơ bản** (email gửi OTP, lưu trữ dữ li�
 |---|---|
 | | Tổng quan · Lịch |
 | Nội dung | Bài viết · Giao bài · Từ khóa |
-| Khách hàng | Khách hàng · Gói dịch vụ · Website |
+| Khách hàng | Khách hàng · Gói dịch vụ · Doanh thu · Website |
 | AI | Nhà cung cấp API · Bảng giá |
 | Hệ thống | Worker · Cài đặt |
 
@@ -150,6 +150,7 @@ Câu hỏi cần trả lời trong 5 giây: *Có gì hỏng không? Hôm nay ch�
 
 | Khối | Nội dung |
 |---|---|
+| **Sự cố hệ thống** | Chỉ hiện khi worker dừng, trang CRM không mở được hoặc nhà cung cấp AI lỗi liên tục: tên sự cố, lúc bắt đầu, việc cần làm |
 | **Cần xử lý** | Lỗi viết, Lỗi giao, Chờ phục hồi, Credit chờ đối soát **[MỚI]**, Lần gọi AI chưa có chi phí **[MỚI]**. Bấm để mở danh sách đã lọc. Không phụ thuộc khoảng ngày. Khi không có lỗi thì thu gọn thành một dòng |
 | **Đang chạy** | Số bài đang viết, chờ viết, chờ giao, đang giao. Bài chờ lâu nhất. Danh sách bài đang viết: từ khóa, website, bước hiện tại, thời gian đã chạy |
 | **Chỉ số trong kỳ** | Bài đã viết, Bài đã giao, Chi phí AI (VND), Khách hàng và website |
@@ -345,9 +346,10 @@ Không có ở chế độ Chủ website.
 **Chi tiết (trang riêng)**
 - Thông tin liên hệ, ghi chú, tài khoản đăng nhập.
 - Gói đang dùng và thanh hạn mức: cả gói, ảnh trong gói nếu có cấp số ảnh, và hôm nay nếu gói giới hạn theo ngày. Số ngày còn lại, ngày hết hạn, model được phép, độ dài tối đa, giá bán 1 Credit. Công tắc **Tự gia hạn** của gói cuối cùng, bấm là đổi ngay, kèm ngày bắt đầu chu kỳ mới hoặc ngày ngừng dùng.
-- Nút **Đăng ký gói** (hoặc **Gia hạn / đổi gói** khi còn gói): chọn gói và xem trước ngày bắt đầu, ngày hết hạn. Khi khách còn gói, phải chọn **Nối tiếp** hoặc **Ngay bây giờ**; chọn ngay thì cảnh báo phần chưa dùng của gói cũ bị bỏ. Có công tắc **Tự gia hạn**, mặc định tắt với khách mới.
+- Nút **Đăng ký gói** (hoặc **Gia hạn / đổi gói** khi còn gói): chọn gói và xem trước ngày bắt đầu, ngày hết hạn. Khi khách còn gói, phải chọn **Nối tiếp** hoặc **Ngay bây giờ**; chọn ngay thì cảnh báo phần chưa dùng của gói cũ bị bỏ. Có công tắc **Tự gia hạn**, mặc định tắt với khách mới. Ô **Khách phải trả** lấy theo giá gói, sửa được, và ô chọn **Khách đã trả đủ tiền**.
+- Còn nợ thì có cảnh báo số tiền ở trang chi tiết và dòng "Còn nợ" ở danh sách.
 - Gói Theo Credit có thêm thẻ **Credit mua thêm** với nút **Thêm Credit**: số Credit, số tiền (gợi ý theo giá bán 1 Credit, sửa được), ghi chú nội bộ. Khi còn số dư thì chọn được **Trừ bớt** để sửa lần nhập nhầm hoặc ghi lại tiền trả khách; phải nhập lý do và không trừ quá phần chưa dùng.
-- Tab: Website, Bài viết, Lịch sử hạn mức, Gói đã đăng ký (gói, thời gian, đã dùng, trạng thái, người đăng ký, nút dừng gói hoặc hủy gói chờ), Credit mua thêm (thời gian, số Credit, số tiền, ghi chú, người nhập), Chi phí AI.
+- Tab: Website, Bài viết, Lịch sử hạn mức, Gói đã đăng ký (gói, người đăng ký, thời gian, đã dùng, trạng thái, thanh toán, nút **Thanh toán**, nút dừng gói hoặc hủy gói chờ; bên dưới là lịch sử thanh toán), Credit mua thêm (thời gian, số Credit, số tiền, ghi chú, người nhập), Chi phí AI.
 - **Lịch sử hạn mức:** bài, website, ngày tính, số lượng, chi phí thật, trạng thái. Dòng "Chờ đối soát" có nút mở hộp **Đối soát Credit**: lý do (thiếu dữ liệu chi phí hoặc vượt khoản giữ), số AI báo, ô nhập "Số Credit sẽ trừ", nút "Chốt Credit". Chỉ chốt được một lần.
 
 **Form thêm, sửa**
@@ -363,13 +365,15 @@ Không có ở chế độ Chủ website.
 
 **Cho phép tạo ảnh [MỚI]:** công tắc, mặc định bật, chỉ hiện khi công ty đã cài API tạo ảnh. Tắt thì khách không tạo được ảnh bằng API của công ty, dù gói có cấp ảnh.
 
-**Gói dịch vụ [MỚI]** (trang riêng, mục Khách hàng trên menu): danh sách gói công ty bán, gồm tên, thời hạn, hạn mức và số khách đang dùng. Form thêm, sửa:
+**Gói dịch vụ [MỚI]** (trang riêng, mục Khách hàng trên menu): danh sách gói công ty bán, gồm tên, thời hạn, hạn mức, giá gói và số khách đang dùng. Form thêm, sửa:
 
 | Loại gói | Trường |
 |---|---|
-| Chung | Tên gói, số ngày sử dụng, giới hạn mỗi ngày (không bắt buộc), độ dài tối đa (không bắt buộc) |
+| Chung | Tên gói, giá gói (0 là miễn phí, bỏ trống là không theo dõi thanh toán), số ngày sử dụng, giới hạn mỗi ngày (không bắt buộc), độ dài tối đa (không bắt buộc) |
 | Theo số bài | Số bài, số ảnh (0 là không cho tạo ảnh), model viết bài được dùng, model tạo ảnh được dùng (bắt buộc khi có cấp ảnh). Bài và ảnh tính riêng |
 | Theo Credit | Số Credit, giá bán 1 Credit. Không chọn model: khách dùng được mọi model có giá Credit |
+
+**Doanh thu [MỚI]** (trang riêng, mục Khách hàng trên menu): chọn tháng; các số tổng Tiền gói, Credit mua thêm, Chi phí AI, Lãi gộp, Khách còn nợ; bảng theo từng khách với cùng các cột. Lỗ thì hiện màu đỏ. Có cảnh báo khi còn lần gọi AI chưa có chi phí.
 
 Chỉ xóa được khách khi không còn website và bài viết.
 
@@ -466,6 +470,7 @@ Mỗi lần lưu ở bất kỳ tab nào phải nhập lại mật khẩu qua h�
 | **Vận hành** | Tỷ giá USD sang VND (chỉ chế độ Công ty) · Số luồng viết, số luồng giao, số lần thử viết, số lần báo lỗi, khoảng chờ gửi lại, chu kỳ kiểm tra hàng đợi · Thời gian chờ: AI ngừng phản hồi, lập dàn ý, chỉnh SEO, giao bài · Nghiên cứu: bật/tắt, thời gian chờ, số kết quả |
 | **Lưu trữ dữ liệu** | Số ngày lưu bài viết, số ngày lưu lịch sử giao (0 là không tự xóa), chu kỳ dọn. Rút ngắn thời gian phải xác nhận vì xóa vĩnh viễn |
 | **Email / SMTP** | Máy chủ, cổng, kiểu bảo mật, email gửi, tên đăng nhập, mật khẩu. Nút "Kiểm tra kết nối" |
+| **Thông báo** | Cảnh báo hệ thống: bật/tắt, email nhận, nút "Gửi thử". Nhắc khách về gói (chỉ chế độ Công ty): bật/tắt, số ngày trước khi hết hạn, phần trăm còn lại. Bảng email gần đây với trạng thái gửi |
 | **Từ khóa** | Bật/tắt, nguồn Miễn phí hoặc Pro, API key, hạn mức theo ngày và tháng, thời gian dùng lại kết quả, trần chi phí AI mỗi lượt |
 
 Hai tab đầu có nút "Điền mặc định".

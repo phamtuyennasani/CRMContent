@@ -1,16 +1,18 @@
-import { planLabel, routes } from '@crm/core'
+import Link from 'next/link'
+import { planLabel, routes, vietnamDay } from '@crm/core'
 import { Badge, ButtonLink, EmptyState, Notice, StatusBadge, Table, Tabs } from '@/components/ui'
 import { CustomerEditor } from '@/components/customers/editor'
-import { credits, dateTime, number, pageNumber, param, queryUrl, usd, type Query } from '@/components/customers/format'
+import { credits, dateTime, number, pageNumber, param, queryUrl, usd, vnd, type Query } from '@/components/customers/format'
 import { Ledger } from '@/components/customers/ledger'
 import { Articles, CursorLinks, DetailHeader, Pages, writePath } from '@/components/customers/records'
 import { CustomerAvatar, PlanSummary } from '@/components/customers/summary'
 import { TopupButton } from '@/components/customers/topup'
 import { TopupHistory } from '@/components/customers/topup-history'
+import { PaymentHistory } from '@/components/customers/payment-history'
 import { AutoRenew, SubscribeButton } from '@/components/customers/subscribe'
 import { SubscriptionHistory } from '@/components/customers/subscription-history'
 import { SiteTable } from '@/components/sites/table'
-import { customerCosts, customerDetail, customerOptions, customerPackages, customerTopups, ledger, pageSize } from '@/server/customers'
+import { customerCosts, customerDetail, customerOptions, customerPackages, customerPaymentList, customerTopups, ledger, pageSize } from '@/server/customers'
 import { featureMetadata } from '@/server/session'
 import common from '@/components/customers/records.module.css'
 import styles from '../customers.module.css'
@@ -89,6 +91,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     <PlanSummary balance={balance} topup={topup} renewal={renewal} images={customer.images} modelsByCode={new Map([...options.models, ...options.imageModels].map(model => [model.code, model.name]))}
       grants={{ images: customer.allowImages, imageMonthlyLimit: customer.imageMonthlyLimit, research: customer.allowResearch }} />
     <div className={styles.notices}>
+      {subscriptions.debt && <Notice tone="warning">Khách còn nợ <strong>{vnd(subscriptions.debt.amount)}</strong>{subscriptions.debt.cycles > 1 && ` của ${number(subscriptions.debt.cycles)} chu kỳ`}.
+        {tab !== 'goi' && <> <Link href={`${path}?tab=goi`}>Ghi nhận thanh toán</Link></>}</Notice>}
       {'name' in plan && !balance.active && <Notice tone="warning">
         {plan.startsAt > new Date() ? `Gói ${plan.name} bắt đầu lúc ${dateTime(plan.startsAt)}. Khách chưa viết bài được trước lúc đó.`
           : `Gói ${plan.name} đã hết hạn lúc ${dateTime(plan.endsAt)}. Đăng ký gói mới để khách viết tiếp.`}
@@ -102,8 +106,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     {tab === 'bai-viet' && <Articles customerId={customer.id} path={path} cursor={cursor} />}
     {selected === `${path}?tab=mua-them` && <Topups id={customer.id} path={path} page={pageNumber(query)} action={plan.kind !== 'credits' && topup} />}
     {tab === 'goi' && <>
-      <SubscriptionHistory items={subscriptions.items.slice(0, pageSize)} customerId={customer.id} first={pageNumber(query) === 1} />
+      <SubscriptionHistory items={subscriptions.items.slice(0, pageSize)} customerId={customer.id} first={pageNumber(query) === 1} today={vietnamDay(new Date())} />
       <Pages page={pageNumber(query)} more={subscriptions.items.length > pageSize} href={trang => queryUrl(path, { tab: 'goi', trang })} />
+      <PaymentHistory items={await customerPaymentList(customer.id)} />
     </>}
     {tab === 'chi-phi' && <Costs id={customer.id} path={path} page={pageNumber(query)} />}
     {history && <>

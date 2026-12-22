@@ -4,7 +4,7 @@ import { Users } from '@/components/icons'
 import { ButtonLink, EmptyState, Meter, PageHeader, StatusBadge, Table } from '@/components/ui'
 import { CustomerEditor, CustomerMenu } from '@/components/customers/editor'
 import { Filter } from '@/components/customers/filter'
-import { balance, date, number, packageQuota, pageNumber, param, queryUrl, unit, type Query } from '@/components/customers/format'
+import { balance, date, number, packageQuota, pageNumber, param, queryUrl, unit, vnd, type Query } from '@/components/customers/format'
 import { ListBar, Pages } from '@/components/customers/records'
 import { CustomerAvatar } from '@/components/customers/summary'
 import { customerList, customerOptions } from '@/server/customers'
@@ -48,7 +48,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
             </Link></td>
             <td role="cell"><span className={common.mobile} aria-hidden>Gói</span><div><span className={styles.planName}>{'name' in plan ? plan.name : planLabel[plan.kind]}</span>
               {'name' in plan && <small>{packageQuota(plan)}</small>}
-              {'name' in plan && <small data-expired={!active || undefined}>{active ? plan.autoRenew ? 'Tự gia hạn' : 'Hết hạn' : plan.startsAt > new Date() ? 'Bắt đầu' : 'Đã hết hạn'} {date(active || plan.startsAt <= new Date() ? plan.endsAt : plan.startsAt)}</small>}</div>
+              {'name' in plan && <small data-expired={!active || undefined}>{active ? plan.autoRenew ? 'Tự gia hạn' : 'Hết hạn' : plan.startsAt > new Date() ? 'Bắt đầu' : 'Đã hết hạn'} {date(active || plan.startsAt <= new Date() ? plan.endsAt : plan.startsAt)}</small>}
+              {item.debt > 0 && <small data-expired>Còn nợ {vnd(item.debt)}</small>}</div>
             </td>
             <td role="cell"><span className={common.mobile} aria-hidden>Còn lại</span>{!total || !active ? <small>{plan.kind === 'own' ? 'Không theo dõi' : plan.kind === 'unlimited' ? 'Không trừ hạn mức' : 'Chưa viết bài được'}{item.images && ` · còn ${number(item.images.remaining)} ảnh tháng này`}</small>
               : <div className={styles.remaining} data-empty={!item.balance.available}>

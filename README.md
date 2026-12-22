@@ -60,6 +60,8 @@ Migration `0011_password_reset` thêm mục đích `password_reset` vào `otp_ch
 
 Xem [truy vấn đối soát dữ liệu trước nâng cấp](docs/04-thiet-ke-mysql.md#đối-soát-dữ-liệu-trước-nâng-cấp) để tìm khoản giữ cần kiểm tra và lịch bị lệch kỳ.
 
+Migration `0022_payments_notifications` thêm giá gói, lịch sử thanh toán, email thông báo và cảnh báo sự cố. Gói đã đăng ký từ trước chưa có giá nên không tính là khách còn nợ; đặt giá bằng nút **Thanh toán** ở trang khách hàng.
+
 #### Khôi phục bản sao lưu
 
 Dùng khi migration lỗi giữa chừng. Dừng CRM và worker trước. Dữ liệu phát sinh sau lúc sao lưu sẽ mất, nên giữ thêm một bản của database hiện tại nếu cần đối chiếu. Phải nạp vào database trống, vì bảng do migration mới tạo không có trong bản sao lưu.
@@ -90,6 +92,12 @@ Quản trị viên cấu hình **Cài đặt → Email / SMTP** và đặt `PUBL
 3. Đăng nhập lại. Mọi phiên và thiết bị tin cậy cũ của tài khoản đã được thu hồi.
 
 Mã và liên kết có chung thời hạn 10 phút tính từ khi cấp. Mở hoặc tải lại trang không tiêu thụ liên kết. Sau khi đổi mật khẩu thành công, nhập sai mã 5 lần hoặc nhận mã thay thế, liên kết cũ không còn dùng được. Có thể yêu cầu gửi lại sau 60 giây. Nếu chưa có email đã xác minh hoặc mất quyền truy cập hộp thư, hãy liên hệ quản trị viên.
+
+### Theo dõi hệ thống
+
+Bản production gửi email cho quản trị khi worker dừng, trang CRM không mở được hoặc nhà cung cấp AI lỗi liên tục. Cần cấu hình **Cài đặt → Email / SMTP**, rồi mở **Cài đặt → Thông báo** và bấm **Gửi thử**.
+
+CRM và worker kiểm tra lẫn nhau, nên cả máy chủ hoặc database ngừng chạy thì không bên nào gửi được. Để biết cả trường hợp này, cho một dịch vụ theo dõi bên ngoài mở `https://<tên miền>/healthz`: mã 200 là CRM và worker đều chạy, mã 503 là có phần đã dừng. Chi tiết ở [chế độ bàn giao](docs/05-che-do-ban-giao.md#6-cảnh-báo-hệ-thống).
 
 ### Dùng sandbox
 

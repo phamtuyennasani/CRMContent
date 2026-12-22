@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import {
   UserError, confirmPassword, readRuntimeSettings, retentionImpact, routes, saveOperations, saveRetention,
-  saveKeywordSettings, type KeywordSettingsInput,
+  saveKeywordSettings, type KeywordSettingsInput, saveNotificationSettings, sendTestNotice, type NotificationInput,
   saveSmtpSettings, testSmtpSettings, type OperationsInput, type RetentionImpact, type RetentionInput, type SmtpInput,
 } from '@crm/core'
 import { runtime } from '@/server/runtime'
@@ -15,6 +15,7 @@ type Change =
   | { tab: 'retention', input: RetentionInput }
   | { tab: 'smtp', input: SmtpInput }
   | { tab: 'keywords', input: KeywordSettingsInput }
+  | { tab: 'notifications', input: NotificationInput }
 
 export async function saveSettings(change: Change, password: string, confirmDeletion: boolean) {
   const { session, env } = await requirePage('settings')
@@ -34,6 +35,9 @@ export async function saveSettings(change: Change, password: string, confirmDele
         break
       case 'smtp':
         await saveSmtpSettings(db, env.encryptionKey, confirmed, change.input)
+        break
+      case 'notifications':
+        await saveNotificationSettings(db, confirmed, change.input)
         break
       default:
         throw new UserError('invalid_input', 'Mục cài đặt không hợp lệ.')
@@ -65,6 +69,16 @@ export async function testConnection(revision: number) {
   try {
     await testSmtpSettings(db, env.encryptionKey, { revision })
     return { testedAt: new Date() }
+  } catch (error) {
+    return formError(error)
+  }
+}
+
+export async function sendTestEmail() {
+  const { env } = await requirePage('settings')
+  const { db } = await runtime()
+  try {
+    return { recipients: await sendTestNotice({ db, encryptionKey: env.encryptionKey, publicUrl: env.publicUrl.origin }) }
   } catch (error) {
     return formError(error)
   }

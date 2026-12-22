@@ -1,7 +1,7 @@
 import 'server-only'
 import { notFound } from 'next/navigation'
 import {
-  AuthError, ProviderError, UserError, availableModels, creditTopups, customerBalance, customerSubscriptions, renewSubscriptions, runtimeSettings, customerResearchKeys,
+  AuthError, ProviderError, UserError, availableModels, creditTopups, customerBalance, customerDebts, customerPayments, customerSubscriptions, renewSubscriptions, runtimeSettings, customerResearchKeys,
   customerImageGrant, imageBalance,
   getCustomer, listConnections, listCustomers, listPackages, modelAllowed, planLabel, quotaHistory,
   type ModelInfo, type Plan,
@@ -52,8 +52,8 @@ export async function customerList(q: string, kind: string, page: number) {
   ])
   const counts = { customers: Number(customers.n), sites: Number(sites.n) }
   const filter = Object.hasOwn(planLabel, kind) ? kind as Plan['kind'] : null
-  const result = await listCustomers(db, env.mode, { q, kind: filter, limit: pageSize, offset: (page - 1) * pageSize })
-  return { ...counts, items: result.items, more: !!result.nextCursor }
+  const [result, debts] = await Promise.all([listCustomers(db, env.mode, { q, kind: filter, limit: pageSize, offset: (page - 1) * pageSize }), customerDebts(db)])
+  return { ...counts, items: result.items.map(item => ({ ...item, debt: debts.get(item.id)?.amount ?? 0 })), more: !!result.nextCursor }
 }
 
 export async function customerDetail(id: string) {
@@ -111,10 +111,17 @@ export async function customerPackages(id: string, page: number) {
   // Gói còn hiệu lực và gói chờ luôn nằm đầu danh sách vì xếp theo ngày bắt đầu.
   const first = await customerSubscriptions(db, id, 1, pageSize, now)
   const items = page === 1 ? first : await customerSubscriptions(db, id, page, pageSize, now)
+  const debt = (await customerDebts(db, { customerId: id }, now)).get(id) ?? null
   const open = first.filter(item => item.state === 'active' || item.state === 'upcoming').reverse()
     .map(({ quantity, used, reserved, id, name, kind, startsAt, endsAt, autoRenew, renewed }) =>
       ({ id, name, kind, remaining: Math.max(0, quantity - used - reserved), startsAt, endsAt, autoRenew, renewed }))
-  return { items, open }
+  return { items, open, debt }
+}
+
+export async function customerPaymentList(id: string) {
+  await requirePage('customers')
+  const { db } = await runtime()
+  return customerPayments(db, id)
 }
 
 export async function customerCosts(id: string, page: number) {

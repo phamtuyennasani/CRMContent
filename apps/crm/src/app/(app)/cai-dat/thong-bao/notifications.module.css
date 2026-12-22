@@ -1,0 +1,6 @@
+.toggle { font: var(--type-label); color: var(--ink-2); }
+.test { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font: var(--type-small); overflow-wrap: anywhere; }
+.note { margin: 0; font: var(--type-small); color: var(--ink-3); }
+.note code { color: var(--ink-2); overflow-wrap: anywhere; }
+.notices small { display: block; font: var(--type-small); color: var(--ink-3); }
+.notices td { overflow-wrap: anywhere; vertical-align: middle; }

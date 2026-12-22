@@ -8,7 +8,7 @@ import { customerBalance, customerSubscriptions, imageBalance, reserveImages, re
 import { customerAccess, deletePackage, listPackages, renewSubscriptions, savePackage, setAutoRenew, stopSubscription, subscribe, type SubscribeInput } from '../src/customers/subscriptions.ts'
 import { usageFor, widgetQuota } from '../src/public/writing.ts'
 
-const base = { name: 'Cơ bản', days: 30, dailyLimit: null, maxLength: null }
+const base = { name: 'Cơ bản', days: 30, dailyLimit: null, maxLength: null, priceVnd: null }
 const articles: PackageContent = { kind: 'articles', ...base, quantity: 3, imageLimit: 4, models: ['gpt'], imageModels: ['img'] }
 const credits: PackageContent = { kind: 'credits', ...base, name: 'Credit', quantity: 1000, creditValueVnd: 1000 }
 

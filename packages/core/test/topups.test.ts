@@ -155,6 +155,7 @@ describeDb('Credit mua thêm', () => {
     await updateCustomer(db, 'company', id, { name: 'Khách', access: { kind: 'unlimited', ...terms } })
     expect(await usageFor(db, id, now, [])).not.toHaveProperty('extra')
     await deleteCustomer(db, 'company', id)
-    expect(await db.selectFrom('credit_topups').select('id').execute()).toEqual([])
+    // Số tiền đã bán được giữ cho báo cáo doanh thu, không còn gắn với khách nào.
+    expect(await db.selectFrom('credit_topups').select('customer_id').distinct().execute()).toEqual([{ customer_id: null }])
   })
 })

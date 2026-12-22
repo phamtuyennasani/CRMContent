@@ -10,7 +10,7 @@ import { deleteCustomerAction, saveCustomerAction } from '@/app/(app)/khach-hang
 import type { CustomerOptions } from '@/server/customers'
 import { Confirm, IntegerInput, OverlayForm, useFieldErrors } from './forms'
 import { date, lastDay, queryUrl } from './format'
-import { PackageSelect, RenewSwitch } from './subscribe'
+import { PackageSelect, PriceFields, RenewSwitch } from './subscribe'
 import { customerField, validateCustomer } from './validation'
 import styles from './forms.module.css'
 
@@ -29,7 +29,7 @@ export function CustomerMenu({ id, name, hasSites }: { id: string, name: string,
     {open && <ActionDialog subject="khách hàng" name={name} icon={<User />} subtitle="Khách hàng"
       onClose={() => setOpen(false)}
       remove={<Confirm title="Xóa khách hàng?" icon={<Trash15 />} variant="ghost" label="Xóa khách hàng" action={deleteCustomerAction.bind(null, id)}>
-        Chỉ xóa được {name} khi không còn website và bài viết. Tài khoản đăng nhập, gói đã đăng ký, lịch sử hạn mức và Credit mua thêm của khách cũng sẽ bị xóa.
+        Chỉ xóa được {name} khi không còn website và bài viết. Tài khoản đăng nhập, gói đã đăng ký, lịch sử hạn mức và Credit mua thêm của khách cũng sẽ bị xóa. Số tiền đã nhận vẫn được giữ trong báo cáo Doanh thu.
       </Confirm>}>
       <ButtonLink variant="ghost" icon={<Edit />} href={`${routes.customers}/${id}`} onNavigate={() => setOpen(false)}>
         <span>Xem chi tiết và sửa</span><ChevronRight16 />
@@ -93,7 +93,10 @@ function CustomerFields({ customer, options }: EditorProps) {
       <Field label="Đăng ký gói" hint="Bắt đầu tính từ lúc lưu khách hàng." error={errors.package}>
         <PackageSelect packages={options.packages} empty="Đăng ký sau" value={selected} onChange={event => setSelected(event.target.value)} />
       </Field>
-      {selected && <RenewSwitch checked={renew} onChange={setRenew} />}
+      {selected && <>
+        <RenewSwitch checked={renew} onChange={setRenew} />
+        <PriceFields key={selected} price={options.packages.find(item => item.id === selected)?.content.priceVnd ?? null} renew={renew} error={errors.price} />
+      </>}
     </> : <Notice>Chưa có gói nào để đăng ký. Tạo gói ở <Link href={routes.packages}>Gói dịch vụ</Link>, rồi bấm Đăng ký gói ở trang khách hàng.</Notice>)}
     {access !== 'subscription' && plan && 'autoRenew' in plan && plan.autoRenew && <Notice tone="warning">Lưu xong, tự gia hạn của gói {plan.name} sẽ tắt vì khách không dùng gói nữa.</Notice>}
     {access === 'unlimited' && <div className={styles.pair}>
@@ -135,7 +138,7 @@ export function CustomerEditor(props: EditorProps) {
       onClose={() => setOpen(false)} action={saveCustomerAction.bind(null, customer?.id ?? null)}
       prepare={data => validateCustomer(data, !!customer?.login)} fieldOf={customerField}
       extra={customer && <Confirm size={40} title="Xóa khách hàng?" label="Xóa khách hàng" action={deleteCustomerAction.bind(null, customer.id)}>
-        Chỉ xóa được {customer.name} khi không còn website và bài viết. Tài khoản đăng nhập, gói đã đăng ký, lịch sử hạn mức và Credit mua thêm của khách cũng sẽ bị xóa.
+        Chỉ xóa được {customer.name} khi không còn website và bài viết. Tài khoản đăng nhập, gói đã đăng ký, lịch sử hạn mức và Credit mua thêm của khách cũng sẽ bị xóa. Số tiền đã nhận vẫn được giữ trong báo cáo Doanh thu.
       </Confirm>}>
       <CustomerFields {...props} />
     </OverlayForm>}

@@ -23,6 +23,7 @@ export default async function Page() {
           <th scope="col" role="columnheader">Gói</th>
           <th scope="col" role="columnheader">Thời hạn</th>
           <th scope="col" role="columnheader">Hạn mức</th>
+          <th scope="col" role="columnheader" className="num">Giá gói</th>
           <th scope="col" role="columnheader">Khách đang dùng</th>
           <th scope="col" role="columnheader"><span className="visually-hidden">Thao tác</span></th>
         </tr></thead>
@@ -37,6 +38,7 @@ export default async function Page() {
             <td role="cell" className={common.lead}><strong>{content.name}</strong><small>{planLabel[content.kind]}</small></td>
             <td role="cell"><span className={common.mobile} aria-hidden>Thời hạn</span>{number(content.days)} ngày</td>
             <td role="cell"><span className={common.mobile} aria-hidden>Hạn mức</span><div>{packageQuota(content)}{details && <small>{details}</small>}</div></td>
+            <td role="cell" className="num"><span className={common.mobile} aria-hidden>Giá gói</span>{content.priceVnd === null ? <small>Chưa đặt giá</small> : content.priceVnd === 0 ? 'Miễn phí' : vnd(content.priceVnd)}</td>
             <td role="cell"><span className={common.mobile} aria-hidden>Khách đang dùng</span>{number(item.customers)}</td>
             <td role="cell" className={common.action}><PackageEditor item={item} options={options} /></td>
           </tr>

@@ -1,0 +1,4 @@
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.history { margin-top: 24px; }
+.history h2 { margin-bottom: 12px; font: var(--type-label-bold); }
+.subscriptions th:first-child { width: 24%; }

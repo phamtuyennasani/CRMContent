@@ -1,12 +1,12 @@
 import 'server-only'
 import { resolve } from 'node:path'
-import { applyMode, ensureEncryptionContext, loadEnv, loadEnvFile, SystemError, type Env } from '@crm/core'
+import { applyMode, checkWorker, ensureEncryptionContext, loadEnv, loadEnvFile, sendNotices, SystemError, type Env, type Watch } from '@crm/core'
 import { createDatabase, latestMigration, schemaBehind, schemaVersion, type Database } from '@crm/db'
 
 interface Runtime { env: Env, db: Database }
 
 // Giữ qua các lần nạp lại mã khi phát triển, để không mở thêm kết nối MySQL.
-const state = globalThis as typeof globalThis & { crmRuntime?: Promise<Runtime> }
+const state = globalThis as typeof globalThis & { crmRuntime?: Promise<Runtime>, crmWatch?: NodeJS.Timeout }
 
 async function boot(): Promise<Runtime> {
   // Một file .env ở thư mục gốc dùng chung cho CRM, worker và lệnh quản trị.
@@ -38,10 +38,32 @@ export function runtime(): Promise<Runtime> {
   return state.crmRuntime
 }
 
+/**
+ * Worker dừng thì nó không tự báo được, nên máy chủ CRM kiểm tra mỗi phút và gửi luôn các email đang chờ.
+ * Chỉ chạy ở production: máy phát triển thường không bật worker.
+ */
+function watchWorker(env: Env, db: Database) {
+  const ctx = { db, encryptionKey: env.encryptionKey, publicUrl: env.publicUrl.origin }
+  const watch: Watch = {}
+  let running = false
+  state.crmWatch ??= setInterval(async () => {
+    if (running) return
+    running = true
+    try {
+      await checkWorker(ctx, watch)
+      await sendNotices(ctx)
+    } catch (error) {
+      console.error('Lỗi khi kiểm tra worker', error)
+    } finally { running = false }
+  }, 60_000)
+  state.crmWatch.unref()
+}
+
 /** Chỉ gọi khi khởi động máy chủ Node.js. */
 export async function startRuntime() {
   try {
-    await runtime()
+    const { env, db } = await runtime()
+    if (env.production) watchWorker(env, db)
   } catch (error) {
     console.error(`\nCRM không khởi động được.\n${error instanceof Error ? error.message : String(error)}\n`)
     // Production phải báo lỗi cho trình quản lý tiến trình khi không mở được database.

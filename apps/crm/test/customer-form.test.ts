@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
 import { creditAmount, daysLeft, packageQuota } from '../src/components/customers/format.ts'
-import { customerField, packageField, topupField, validateCustomer, validatePackage, validateTopup } from '../src/components/customers/validation.ts'
+import {
+  customerField, packageField, paymentField, topupField, validateCustomer, validatePackage, validatePayment, validatePrice, validateTopup,
+} from '../src/components/customers/validation.ts'
 
 const form = (fields: Record<string, string>) => {
   const data = new FormData()
@@ -79,4 +81,42 @@ it('Credit mua thêm: đọc số kiểu Việt Nam, trừ bớt cần lý do v�
   expect(validateTopup(topup({ kind: 'subtract', credits: '5,5', amount: '0', note: 'Nhập nhầm' }), 5.5)).toEqual({})
   expect(['Số Credit trừ bớt vượt phần chưa dùng.', 'Số tiền phải là số nguyên', 'Ghi chú tối đa 500 ký tự.', 'Credit mua thêm chỉ dùng cho gói Theo Credit.'].map(topupField))
     .toEqual(['credits', 'amount', 'note', undefined])
+})
+
+it('giá gói: bỏ trống được, đổi số có dấu chấm sang số máy chủ nhận', () => {
+  const credits = (price: string) => form({ name: 'Pro', kind: 'credits', days: '30', quantity: '100', value: '1.000', price })
+  expect(validatePackage(credits(''))).toEqual({})
+  expect(validatePackage(credits('0'))).toEqual({})
+  expect(validatePackage(credits('1.800.000'))).toEqual({})
+  expect(validatePackage(credits('-1')).price).toMatch(/số nguyên/)
+  expect(packageField('Giá gói phải là số nguyên từ 0 đến 100.000.000.000.')).toBe('price')
+  expect(packageField('Giá bán 1 Credit (đồng) phải là số nguyên')).toBe('value')
+  const price = form({ price: '1.800.000', paid: 'on' })
+  expect(validatePrice(price)).toEqual({})
+  expect(price.get('price')).toBe('1800000')
+  expect(validatePrice(form({ price: '' }))).toEqual({})
+  expect(validatePrice(form({ price: '', paid: 'on' })).price).toMatch(/Nhập giá phải trả/)
+  expect(customerField('Giá phải trả phải là số nguyên từ 0 đến 100.000.000.000.')).toBe('price')
+})
+
+it('ghi nhận thanh toán: không nhận quá số còn phải trả, hoàn tiền không quá số đã nhận và phải có lý do', () => {
+  const pay = (fields: Record<string, string>) => form({ kind: 'receive', price: '500.000', amount: '300.000', paidOn: '2026-12-15', note: '', ...fields })
+  const data = pay({})
+  expect(validatePayment(data, 200_000)).toEqual({})
+  expect([data.get('price'), data.get('amount')]).toEqual(['500000', '300000'])
+  expect(validatePayment(pay({ amount: '300.001' }), 200_000).amount).toMatch(/300\.000 ₫/)
+  expect(validatePayment(pay({ price: '100.000' }), 200_000).price).toMatch(/200\.000 ₫ đang giữ/)
+  // Đã hoàn bớt thì hạ được giá, để các chu kỳ sau tính giá mới.
+  expect(validatePayment(pay({ price: '150.000', amount: '0' }), 200_000, 150_000)).toEqual({})
+  expect(validatePayment(pay({ price: '', amount: '', paidOn: '' }), 0)).toEqual({
+    price: 'Nhập giá phải trả của chu kỳ này.', amount: 'Nhập số tiền, hoặc 0 nếu chỉ sửa giá.', paidOn: 'Chọn ngày.',
+  })
+  const refund = (fields: Record<string, string>) => form({ kind: 'refund', amount: '50.000', paidOn: '2026-12-15', note: 'Hoàn', ...fields })
+  expect(validatePayment(refund({}), 200_000)).toEqual({})
+  expect(validatePayment(refund({ amount: '0', note: ' ' }), 200_000)).toEqual({ amount: 'Số tiền phải lớn hơn 0.', note: 'Nhập lý do.' })
+  expect(validatePayment(refund({ amount: '200.001' }), 200_000).amount).toMatch(/còn giữ 200\.000 ₫/)
+  expect(validatePayment(refund({ kind: 'correction', amount: '150.001' }), 200_000, 150_000).amount).toMatch(/còn giữ 150\.000 ₫/)
+  expect(paymentField('Số tiền nhận vượt phần còn phải trả. Khách còn phải trả 1 đồng.')).toBe('amount')
+  expect(paymentField('Giá phải trả không được thấp hơn 1 đồng đã nhận. Ghi hoàn tiền trước.')).toBe('price')
+  expect(paymentField('Ngày nhận tiền không được sau hôm nay.')).toBe('paidOn')
 })

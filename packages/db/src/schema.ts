@@ -217,7 +217,10 @@ export interface CreditTopups {
    * Dương: khách mua thêm. Âm: trừ bớt khi nhập nhầm hoặc hoàn tiền
    */
   credits: Decimal;
-  customer_id: string;
+  /**
+   * NULL: khách đã xóa
+   */
+  customer_id: string | null;
   id: string;
   /**
    * Ghi chú nội bộ, khách không thấy
@@ -523,6 +526,28 @@ export interface ModelPrices {
   usd_to_vnd: Decimal;
 }
 
+export interface Notifications {
+  attempt_count: Generated<number>;
+  /**
+   * Tiêu đề và nội dung thư dạng văn bản
+   */
+  content: Json;
+  created_at: Generated<Date>;
+  customer_id: string | null;
+  dedupe_key: string;
+  error_message: string | null;
+  /**
+   * Xóa sau mốc này
+   */
+  expires_at: Date;
+  id: string;
+  kind: string;
+  next_attempt_at: Date;
+  recipient: string;
+  sent_at: Date | null;
+  status: Generated<"failed" | "pending" | "sent">;
+}
+
 export interface OtpChallenges {
   attempts: Generated<number>;
   code_hash: string;
@@ -653,7 +678,7 @@ export interface Settings {
    * Mật khẩu SMTP hoặc API key từ khóa
    */
   secret_encrypted: string | null;
-  section: "keywords" | "runtime" | "smtp";
+  section: "keywords" | "notifications" | "runtime" | "smtp";
   settings: Json;
   updated_at: Generated<Date>;
 }
@@ -732,6 +757,37 @@ export interface Sites {
   webhook_url: string | null;
 }
 
+export interface SubscriptionPayments {
+  /**
+   * Dương khi nhận tiền, âm khi hoàn tiền hoặc sửa nhập nhầm
+   */
+  amount_vnd: Decimal;
+  created_at: Generated<Date>;
+  created_by: string | null;
+  /**
+   * NULL: khách đã xóa
+   */
+  customer_id: string | null;
+  id: string;
+  /**
+   * Nhận tiền, hoàn tiền cho khách, sửa lần nhập nhầm
+   */
+  kind: "correction" | "receive" | "refund";
+  /**
+   * Ghi chú nội bộ, khách không thấy
+   */
+  note: string | null;
+  /**
+   * Ngày nhận hoặc hoàn tiền theo giờ Việt Nam, dùng cho báo cáo tháng
+   */
+  paid_on: Date;
+  /**
+   * Mã của form, gửi lại không ghi trùng
+   */
+  request_id: string;
+  subscription_id: string | null;
+}
+
 export interface SubscriptionPlans {
   created_at: Generated<Date>;
   /**
@@ -758,6 +814,10 @@ export interface SubscriptionPlans {
   kind: "articles" | "credits";
   max_length: number | null;
   name: string;
+  /**
+   * Giá bán cả gói. NULL: chưa đặt giá
+   */
+  price_vnd: Decimal | null;
   /**
    * Số bài hoặc số Credit của cả gói
    */
@@ -791,6 +851,10 @@ export interface Subscriptions {
   max_length: number | null;
   name: string;
   plan_id: string | null;
+  /**
+   * Tiền khách phải trả cho chu kỳ này. NULL: chưa đặt giá
+   */
+  price_vnd: Decimal | null;
   quantity: number;
   /**
    * Chu kỳ do tự gia hạn tạo: id của chu kỳ trước
@@ -806,6 +870,22 @@ export interface Subscriptions {
    */
   stopped_at: Date | null;
   text_models: Json;
+}
+
+export interface SystemAlerts {
+  closed_at: Date | null;
+  detail: string;
+  /**
+   * worker, website, ai:<mã nhà cung cấp>
+   */
+  name: string;
+  /**
+   * Lần gửi email gần nhất, để nhắc lại mỗi ngày khi chưa khắc phục
+   */
+  notified_at: Date | null;
+  opened_at: Date;
+  status: Generated<"closed" | "open">;
+  title: string;
 }
 
 export interface SystemMeta {
@@ -882,6 +962,7 @@ export interface DB {
   maintenance_locks: MaintenanceLocks;
   media_files: MediaFiles;
   model_prices: ModelPrices;
+  notifications: Notifications;
   otp_challenges: OtpChallenges;
   quota_reservations: QuotaReservations;
   rate_windows: RateWindows;
@@ -892,8 +973,10 @@ export interface DB {
   site_image_overlays: SiteImageOverlays;
   site_request_nonces: SiteRequestNonces;
   sites: Sites;
+  subscription_payments: SubscriptionPayments;
   subscription_plans: SubscriptionPlans;
   subscriptions: Subscriptions;
+  system_alerts: SystemAlerts;
   system_meta: SystemMeta;
   trusted_devices: TrustedDevices;
   users: Users;

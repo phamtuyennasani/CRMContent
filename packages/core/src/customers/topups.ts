@@ -3,6 +3,7 @@ import { withTransaction, type Database } from '@crm/db'
 import { formatDecimal, parseDecimal } from '../ai/decimal.ts'
 import { notFound, requireCompany, UserError } from '../errors.ts'
 import type { CrmMode } from '../mode.ts'
+import { maxVnd } from './plan.ts'
 import { extraCredits } from './quota.ts'
 
 /**
@@ -11,7 +12,6 @@ import { extraCredits } from './quota.ts'
  */
 
 const maxCredits = 100_000_000
-const maxVnd = 100_000_000_000
 const vietnamese = (value: number) => value.toLocaleString('vi-VN', { maximumFractionDigits: 2 })
 
 export interface CreditTopupInput {
