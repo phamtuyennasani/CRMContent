@@ -1,9 +1,9 @@
 import Form from 'next/form'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { canUse, featureLabel, homePath, vietnamDay } from '@crm/core'
+import { canUse, featureLabel, homePath, openAlerts, vietnamDay } from '@crm/core'
 import { ArrowUpRight, Bell, Check16, Clock14, Plus, Warning17 } from '@/components/icons'
-import { Button, ButtonLink, Card, DateRangePicker, EmptyState, Field, PageHeader, StatTile, StatusBadge, Table, Tabs, Topbar } from '@/components/ui'
+import { Button, ButtonLink, Card, DateRangePicker, EmptyState, Field, Notice, PageHeader, StatTile, StatusBadge, Table, Tabs, Topbar } from '@/components/ui'
 import { ArticleAction } from '@/components/articles/actions'
 import { DashboardChart } from '@/components/articles/dashboard-chart'
 import { DashboardSearch } from '@/components/articles/dashboard-controls'
@@ -74,7 +74,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   const ctx = await articleContext('overview')
   const params = await searchParams
   const now = new Date()
-  const data = await readDashboard(ctx, params, now)
+  const [data, alerts] = await Promise.all([readDashboard(ctx, params, now), openAlerts(ctx.db)])
   const { scope, active, range, checklist } = data
   const company = ctx.companyAdmin
   const count = Object.values(data.issues).reduce((a, b) => a + b, 0)
@@ -115,6 +115,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       </Form>}
     </div>
     <div className={styles.sections}>
+      {alerts.map(alert => <Notice tone="error" key={alert.name}><strong>{alert.title}</strong> từ {time(alert.openedAt)} ngày {date(alert.openedAt)}. {alert.detail}</Notice>)}
       {!!checklist.length && <Card title="Bắt đầu">
         <ol className="checklist">{checklist.map(step => <li key={step.href + step.label}>{step.label}
           {step.done ? <span className="status-done">Đã xong</span> : <ButtonLink variant="secondary" size={32} href={step.href}>Làm ngay</ButtonLink>}
@@ -128,7 +129,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
             <strong>{number(data.issues[key])}</strong>
             <small>{text}</small>
           </Link>)}</div>
-      </Card> : <div id="can-xu-ly" className={styles.clean}><Check16 />Không có việc cần xử lý</div>}
+      </Card> : <div id="can-xu-ly" className={styles.clean}>{!alerts.length && <><Check16 />Không có việc cần xử lý</>}</div>}
       <div className={styles.pair}>
         <Running data={data} now={now} link={list('running')} />
         <Card title="Chỉ số trong kỳ" actions={caption}>

@@ -14,7 +14,7 @@ const yesterday = () => new Date(Date.now() - 86_400_000)
 
 /** Tạo gói rồi đăng ký cho khách. at: lúc đăng ký, cũng là lúc gói bắt đầu. */
 export async function registerPackage(db: Database, customerId: string, fixture: PackageFixture, at = yesterday(), start: SubscribeInput['start'] = null) {
-  const base = { name: `Gói ${randomUUID()}`, days: 30, dailyLimit: null, maxLength: null }
+  const base = { name: `Gói ${randomUUID()}`, days: 30, dailyLimit: null, maxLength: null, priceVnd: null }
   const packageId = await savePackage(db, 'company', null, fixture.kind === 'credits' ? { ...base, creditValueVnd: 100, ...fixture }
     : { ...base, imageLimit: fixture.imageModels?.length ? null : 0, imageModels: [], ...fixture })
   return subscribe(db, 'company', customerId, { requestId: randomUUID(), packageId, actorId: null, start }, at)

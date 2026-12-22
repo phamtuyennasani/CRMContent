@@ -24,6 +24,8 @@ interface PackageTerms {
   /** null: không giới hạn theo ngày. */
   dailyLimit: number | null
   maxLength: number | null
+  /** Giá bán cả gói (đồng). 0: miễn phí. null: chưa đặt giá, không theo dõi thanh toán. */
+  priceVnd: number | null
 }
 
 /**
@@ -45,6 +47,8 @@ export type Plan =
 
 export const articleLength = { min: 600, max: 2500 } as const
 export const dayMs = 86_400_000
+/** Số tiền lớn nhất nhận trong một lần nhập (đồng). */
+export const maxVnd = 100_000_000_000
 
 export interface AccessColumns {
   key_mode: 'own' | 'service'
@@ -60,6 +64,7 @@ export interface PackageColumns {
   kind: 'articles' | 'credits'
   days: number
   quantity: number
+  price_vnd: string | null
   daily_limit: number | null
   image_limit: number | null
   credit_value_vnd: number | null
@@ -68,7 +73,7 @@ export interface PackageColumns {
   image_models: unknown
 }
 
-function integer(value: unknown, label: string, max: number, min = 1): number {
+export function integer(value: unknown, label: string, max: number, min = 1): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
     throw new UserError('invalid_input', `${label} phải là số nguyên từ ${min.toLocaleString('vi-VN')} đến ${max.toLocaleString('vi-VN')}.`)
   }
@@ -108,6 +113,7 @@ export function packageColumns(content: PackageContent) {
     name, kind: content.kind, days: integer(content.days, 'Số ngày sử dụng', 3_650), quantity,
     daily_limit: content.dailyLimit == null ? null : integer(content.dailyLimit, `${unit} mỗi ngày`, quantity),
     max_length: lengthLimit(content.maxLength),
+    price_vnd: content.priceVnd == null ? null : String(integer(content.priceVnd, 'Giá gói', maxVnd, 0)),
   }
   if (content.kind === 'credits') {
     return { ...base, image_limit: null, credit_value_vnd: integer(content.creditValueVnd, 'Giá bán 1 Credit (đồng)', 1_000_000), text_models: '[]', image_models: '[]' }
@@ -123,7 +129,7 @@ export function packageColumns(content: PackageContent) {
 }
 
 export function packageOf(row: PackageColumns): PackageContent {
-  const base = { name: row.name, days: row.days, quantity: row.quantity, dailyLimit: row.daily_limit, maxLength: row.max_length }
+  const base = { name: row.name, days: row.days, quantity: row.quantity, dailyLimit: row.daily_limit, maxLength: row.max_length, priceVnd: row.price_vnd === null ? null : Number(row.price_vnd) }
   return row.kind === 'credits' ? { kind: 'credits', ...base, creditValueVnd: row.credit_value_vnd ?? 1 }
     : { kind: 'articles', ...base, imageLimit: row.image_limit, models: row.text_models as string[], imageModels: row.image_models as string[] }
 }

@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import {
-  addCreditTopup, createCustomer, deleteCustomer, reconcileCredits, routes, setAutoRenew, startOfVietnamDay, stopSubscription, subscribe, updateCustomer, UserError, vietnamDay,
+  addCreditTopup, createCustomer, deleteCustomer, recordPayment, reconcileCredits, routes, setAutoRenew, startOfVietnamDay, stopSubscription, subscribe, updateCustomer, UserError, vietnamDay,
   type Access, type CustomerInput,
 } from '@crm/core'
 import { creditAmount } from '@/components/customers/format'
@@ -15,6 +15,9 @@ function integerField(data: FormData, name: string) {
   const value = field(data, name)
   return /^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(value) ? Number(value.replaceAll('.', '')) : NaN
 }
+
+/** Giá của lần đăng ký. Bỏ trống: không theo dõi thanh toán. */
+const priceInput = (data: FormData) => ({ priceVnd: field(data, 'price') ? integerField(data, 'price') : null, paid: data.has('paid') })
 
 /** Quyền tạo ảnh bằng API của công ty và số ảnh mỗi tháng (khách không dùng gói). */
 function imageInput(data: FormData): Pick<CustomerInput, 'allowImages' | 'imageMonthlyLimit'> {
@@ -48,7 +51,7 @@ export async function saveCustomerAction(id: string | null, data: FormData) {
       access: accessInput(data), ...imageInput(data),
     }
     if (!id && input.access.kind === 'subscription' && field(data, 'package')) {
-      input.subscribe = { requestId: field(data, 'request'), packageId: field(data, 'package'), actorId: session.userId, autoRenew: data.has('renew') }
+      input.subscribe = { requestId: field(data, 'request'), packageId: field(data, 'package'), actorId: session.userId, autoRenew: data.has('renew'), ...priceInput(data) }
     }
     if (data.has('researchOption')) input.allowResearch = data.has('research')
     if (data.has('username')) input.login = {
@@ -100,6 +103,7 @@ function refresh(customerId: string) {
   revalidatePath(`${routes.customers}/${customerId}`)
   revalidatePath(routes.customers)
   revalidatePath(routes.packages)
+  revalidatePath(routes.finance)
   return {}
 }
 
@@ -110,7 +114,7 @@ export async function subscribeAction(customerId: string, data: FormData) {
     const start = field(data, 'start')
     await subscribe(db, env.mode, customerId, {
       requestId: field(data, 'request'), packageId: field(data, 'package'), actorId: session.userId, start: start === 'now' || start === 'after' ? start : null,
-      autoRenew: data.has('renew'),
+      autoRenew: data.has('renew'), ...priceInput(data),
     })
   } catch (error) {
     return formError(error)
@@ -155,4 +159,21 @@ export async function topupAction(customerId: string, data: FormData) {
   revalidatePath(`${routes.customers}/${customerId}`)
   revalidatePath(routes.customers)
   return {}
+}
+
+/** Công ty nhận hoặc hoàn tiền ngoài CRM, chỉ ghi lại cho từng chu kỳ của gói. */
+export async function paymentAction(customerId: string, subscriptionId: string, data: FormData) {
+  const { env, session } = await requirePage('customers')
+  const { db } = await runtime()
+  const kind = field(data, 'kind')
+  try {
+    await recordPayment(db, env.mode, customerId, {
+      requestId: field(data, 'request'), subscriptionId, kind: kind === 'refund' || kind === 'correction' ? kind : 'receive',
+      priceVnd: field(data, 'price') ? integerField(data, 'price') : null, amountVnd: integerField(data, 'amount'),
+      paidOn: field(data, 'paidOn'), note: field(data, 'note'), actorId: session.userId,
+    })
+  } catch (error) {
+    return formError(error)
+  }
+  return refresh(customerId)
 }

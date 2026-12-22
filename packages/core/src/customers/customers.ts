@@ -184,6 +184,9 @@ export async function deleteCustomer(db: Database, mode: CrmMode, id: string): P
     if (site || job) throw new UserError('in_use', 'Chỉ xóa được khách hàng khi không còn website và bài viết. Xóa website và bài viết của khách trước.')
     // Bảng nhóm từ khóa và nhật ký không có khóa ngoại cascade được xử lý ở đây khi có thêm.
     await tx.deleteFrom('users').where('customer_id', '=', id).execute()
+    // Số tiền đã nhận được giữ cho báo cáo doanh thu. Ghi chú có thể có thông tin của khách nên xóa.
+    await tx.updateTable('subscription_payments').set({ note: null }).where('customer_id', '=', id).execute()
+    await tx.updateTable('credit_topups').set({ note: null }).where('customer_id', '=', id).execute()
     await tx.deleteFrom('customers').where('id', '=', id).execute()
   })
 }

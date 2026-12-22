@@ -1,5 +1,6 @@
-.packages th:first-child { width: 28%; }
-.packages th:nth-child(2) { width: 13%; }
-.packages th:nth-child(4) { width: 16%; }
+.packages th:first-child { width: 25%; }
+.packages th:nth-child(2) { width: 11%; }
+.packages th:nth-child(4) { width: 14%; }
+.packages th:nth-child(5) { width: 14%; }
 .packages th:last-child { width: 104px; }
 .packages small { color: var(--ink-3); font: var(--type-small); }

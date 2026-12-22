@@ -30,6 +30,8 @@ Schema đã được nạp và chạy thử trên một MySQL 8.4.13 tạm, dữ
 | `otp_challenges` phân biệt `login`, `change_email` và `password_reset` | Liên kết khôi phục chỉ lưu dưới dạng băm, mã OTP gắn với từng liên kết. Lúc đổi mật khẩu, CRM kiểm tra lại hạn, thu hồi mã, phiên và thiết bị tin cậy trong cùng giao dịch |
 | `credit_topups` và `quota_reservations.extra_amount` | Mỗi lần khách mua thêm hoặc công ty trừ bớt là một dòng, không sửa dòng cũ. `extra_amount` là phần của khoản giữ lấy từ Credit mua thêm; hạn mức gói và giới hạn ngày chỉ tính `amount - extra_amount`. Số dư = tổng `credits` trừ `extra_amount` đang giữ hoặc đã dùng. `request_id` chống cộng trùng khi gửi lại. `jobs.use_extra_credits` ghi người viết có cho bài đó lấy Credit mua thêm hay không |
 | `subscription_plans`, `subscriptions` và `quota_reservations.subscription_id` | Gói có thời hạn thay cho hạn mức theo tháng. `subscription_plans` là danh mục; mỗi lần đăng ký chép nguyên nội dung gói vào `subscriptions`, nên sửa hoặc xóa gói không đổi gói khách đang dùng. Gói có hiệu lực trong `[starts_at, ends_at)`, các gói của một khách không chồng nhau. Hạn mức cộng theo `subscription_id`; `request_id` chống đăng ký trùng. `auto_renew` ở lượt cuối cùng thì hết hạn tạo lượt mới cùng nội dung, `renewed_from` trỏ về lượt trước và là khóa duy nhất nên không gia hạn trùng. Các cột `daily_limit`, `monthly_limit`, `credit_value_vnd` của `customers` và bảng `customer_models` không còn dùng, giữ lại để quay về bản cũ được |
+| `subscription_plans.price_vnd`, `subscriptions.price_vnd` và `subscription_payments` | Giá chép theo từng lần đăng ký như nội dung gói; `NULL` là chưa đặt giá, không tính nợ. Mỗi lần nhận tiền, hoàn tiền hoặc sửa nhập nhầm là một dòng, không sửa dòng cũ; `request_id` chống ghi trùng. Doanh thu = tổng `amount_vnd`. Còn nợ = giá trừ tổng của `receive` và `correction`, nên hoàn tiền không làm khách nợ lại. Xóa khách thì `customer_id` của `subscription_payments` và `credit_topups` thành `NULL`, ghi chú bị xóa, số tiền còn nguyên cho báo cáo tháng cũ |
+| `notifications` và `system_alerts` | Email thông báo ghi vào hàng đợi trước rồi mới gửi. `dedupe_key` là khóa duy nhất nên mỗi việc chỉ báo một lần dù CRM và worker cùng kiểm tra; `attempt_count` dùng để giữ chỗ trước khi gửi, tránh gửi trùng. `system_alerts` có một dòng cho mỗi loại sự cố, để biết lúc bắt đầu, lần báo gần nhất và lúc khắc phục |
 | Giữ JSON cho dữ liệu chỉ đọc nguyên khối | Báo cáo SEO, dàn ý, nguồn nghiên cứu, cài đặt |
 
 **Hai thay đổi so với bản cũ:**
@@ -120,7 +122,7 @@ WHERE j.status = 'scheduled' AND q.status = 'reserved'
 
 | Kiểm tra | Kết quả |
 |---|---|
-| Nạp toàn bộ migration vào database trống rồi chạy lại | Đủ 38 bảng, lần chạy sau không tạo thêm bảng |
+| Nạp toàn bộ migration vào database trống rồi chạy lại | Đủ 42 bảng, lần chạy sau không tạo thêm bảng |
 | 8 tiến trình song song nhận 40 bài | 40 bài, không trùng |
 | 40 yêu cầu song song với hạn mức 5 bài | Giữ đúng 5 |
 | Bài của khách này trỏ sang website của khách khác | Bị chặn |

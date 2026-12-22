@@ -24,7 +24,7 @@ export async function releaseLease(db: Database, name: string, token: string) {
 /** Bảng có expires_at không tự xóa như TTL của MongoDB. Xóa theo lô để không khóa bảng lâu. */
 export async function deleteExpired(db: Database, now = new Date(), batch = 1000): Promise<Record<string, number>> {
   const counts: Record<string, number> = {}
-  const tables = ['sessions', 'trusted_devices', 'otp_challenges', 'action_tokens', 'attempt_counters', 'site_request_nonces', 'worker_heartbeats'] as const
+  const tables = ['sessions', 'trusted_devices', 'otp_challenges', 'action_tokens', 'attempt_counters', 'site_request_nonces', 'worker_heartbeats', 'notifications'] as const
   for (const table of tables) {
     let total = 0
     for (;;) {

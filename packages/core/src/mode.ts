@@ -4,14 +4,14 @@ export type CrmMode = 'single' | 'company'
 export type Role = 'admin' | 'customer'
 export type Feature =
   | 'overview' | 'articles' | 'calendar' | 'deliveries' | 'keywords' | 'customers' | 'websites'
-  | 'packages' | 'providers' | 'pricing' | 'workers' | 'settings' | 'plan' | 'account'
+  | 'packages' | 'finance' | 'providers' | 'pricing' | 'workers' | 'settings' | 'plan' | 'account'
 
 const access: Record<CrmMode, Partial<Record<Role, readonly Feature[]>>> = {
   single: {
     admin: ['overview', 'articles', 'calendar', 'websites', 'providers', 'settings', 'account'],
   },
   company: {
-    admin: ['overview', 'calendar', 'articles', 'deliveries', 'keywords', 'customers', 'packages', 'websites', 'providers', 'pricing', 'workers', 'settings', 'account'],
+    admin: ['overview', 'calendar', 'articles', 'deliveries', 'keywords', 'customers', 'packages', 'finance', 'websites', 'providers', 'pricing', 'workers', 'settings', 'account'],
     customer: ['articles', 'calendar', 'websites', 'plan', 'account'],
   },
 }
@@ -24,6 +24,7 @@ export const routes: Record<Feature, string> = {
   keywords: '/tu-khoa',
   customers: '/khach-hang',
   packages: '/goi-dich-vu',
+  finance: '/doanh-thu',
   websites: '/website',
   providers: '/nha-cung-cap-api',
   pricing: '/bang-gia',
@@ -50,6 +51,7 @@ export function featureLabel(mode: CrmMode, feature: Feature): string {
     keywords: 'Từ khóa',
     customers: 'Khách hàng',
     packages: 'Gói dịch vụ',
+    finance: 'Doanh thu',
     websites: 'Website',
     providers: 'Nhà cung cấp API',
     pricing: 'Bảng giá',
@@ -72,7 +74,7 @@ export function navigation(mode: CrmMode, role: Role): NavGroup[] {
     ? [
         [null, ['overview', 'calendar']],
         ['Nội dung', ['articles', 'deliveries', 'keywords']],
-        ['Khách hàng', ['customers', 'packages', 'websites']],
+        ['Khách hàng', ['customers', 'packages', 'finance', 'websites']],
         ['AI', ['providers', 'pricing']],
         ['Hệ thống', ['workers', 'settings']],
       ]

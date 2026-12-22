@@ -2,7 +2,7 @@ import { sql } from 'kysely'
 import type { Database } from './client.ts'
 
 /** Tên file migration mới nhất. Test kiểm tra hằng số này khớp với thư mục migrations. */
-export const latestMigration = '0021_subscriptions'
+export const latestMigration = '0022_payments_notifications'
 
 /**
  * Database chưa đủ migration cho bản code này. Database mới hơn code thì vẫn chạy: đó là lúc deploy lỗi

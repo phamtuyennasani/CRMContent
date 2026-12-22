@@ -9,6 +9,7 @@ import { outlineTokenLimit } from '../writing/outline-limit.ts'
 import { dateValue, dayOf, periodsOf } from './period.ts'
 import { articleLength, inactiveMessage, planActive, type Plan } from './plan.ts'
 import { accessFor, customerAccess, unusedRenewal, type AccessRow, type CustomerAccess } from './subscriptions.ts'
+import { paidFor } from './payments.ts'
 
 /**
  * Hạn mức theo số bài hoặc Credit. Quy tắc giữ từ hệ thống cũ:
@@ -93,9 +94,9 @@ export async function extraCredits(db: Database | Tx, customerIds: string[], exc
   const spent = new Map((await query.groupBy('customer_id').execute()).map(row => [row.customer_id, row]))
   for (const row of bought) {
     const total = cents(row.credits)
-    const used = cents(spent.get(row.customer_id)?.used)
-    const reserved = cents(spent.get(row.customer_id)?.reserved)
-    result.set(row.customer_id, { bought: total / 100, used: used / 100, reserved: reserved / 100, remaining: Math.max(0, total - used - reserved) / 100 })
+    const used = cents(spent.get(row.customer_id!)?.used)
+    const reserved = cents(spent.get(row.customer_id!)?.reserved)
+    result.set(row.customer_id!, { bought: total / 100, used: used / 100, reserved: reserved / 100, remaining: Math.max(0, total - used - reserved) / 100 })
   }
   return result
 }
@@ -539,16 +540,23 @@ export interface SubscriptionItem {
   renewed: boolean
   createdBy: string | null
   createdAt: Date
+  /** Tiền phải trả cho chu kỳ này. null: chưa đặt giá. */
+  priceVnd: number | null
+  /** Khách đã trả cho chu kỳ này. */
+  paidVnd: number
+  /** Đã hoàn lại cho khách, không làm khách nợ lại. */
+  refundedVnd: number
 }
 
 /** Các lượt đăng ký gói của khách, mới nhất trước. Trả thêm một dòng ngoài `size` để biết còn trang sau. */
 export async function customerSubscriptions(db: Database, customerId: string, page = 1, size = 30, at = new Date()): Promise<SubscriptionItem[]> {
   const rows = await db.selectFrom('subscriptions as s').leftJoin('users as u', 'u.id', 's.created_by')
-    .select(['s.id', 's.name', 's.kind', 's.days', 's.quantity', 's.image_limit', 's.starts_at', 's.ends_at', 's.stopped_at', 's.auto_renew', 's.renewed_from', 's.created_at', 'u.display_name'])
+    .select(['s.id', 's.name', 's.kind', 's.days', 's.quantity', 's.price_vnd', 's.image_limit', 's.starts_at', 's.ends_at', 's.stopped_at', 's.auto_renew', 's.renewed_from', 's.created_at', 'u.display_name'])
     .where('s.customer_id', '=', customerId).where(eb => eb.not(unusedRenewal(at))).orderBy('s.starts_at', 'desc').limit(size + 1).offset((page - 1) * size).execute()
   const ids = (kind: string) => rows.filter(row => row.kind === kind).map(row => row.id)
-  const [articles, credits, images] = await Promise.all([
+  const [articles, credits, images, paid] = await Promise.all([
     totals(db, 'subscription', ids('articles'), 'articles', at), totals(db, 'subscription', ids('credits'), 'credits', at), totals(db, 'subscription', ids('articles'), 'images', at),
+    paidFor(db, rows.map(row => row.id)),
   ])
   return rows.map(row => {
     const sum = (row.kind === 'articles' ? articles : credits).get(row.id) ?? empty
@@ -558,6 +566,7 @@ export async function customerSubscriptions(db: Database, customerId: string, pa
       imageLimit: row.image_limit, imagesUsed: (image.used + image.reserved) / 100, startsAt: row.starts_at, endsAt: row.ends_at,
       state: row.stopped_at ? 'stopped' : row.starts_at > at ? 'upcoming' : row.ends_at > at ? 'active' : 'expired',
       autoRenew: row.auto_renew === 1, renewed: row.renewed_from !== null, createdBy: row.display_name, createdAt: row.created_at,
+      priceVnd: row.price_vnd === null ? null : Number(row.price_vnd), paidVnd: paid.get(row.id)!.paid, refundedVnd: paid.get(row.id)!.refunded,
     }
   })
 }

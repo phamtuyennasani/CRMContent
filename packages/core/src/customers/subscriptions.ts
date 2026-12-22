@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { ER_DUP_ENTRY, mysqlErrno, sql, withTransaction, type Database, type Tx } from '@crm/db'
 import { notFound, requireCompany, UserError } from '../errors.ts'
+import { paidFor, receivePayment } from './payments.ts'
 import type { CrmMode } from '../mode.ts'
-import { dayMs, packageColumns, packageOf, type PackageColumns, type PackageContent, type Plan } from './plan.ts'
+import { dayMs, integer, maxVnd, packageColumns, packageOf, type PackageColumns, type PackageContent, type Plan } from './plan.ts'
 
 /**
  * Gói dịch vụ có thời hạn (sub).
@@ -15,7 +16,7 @@ import { dayMs, packageColumns, packageOf, type PackageColumns, type PackageCont
  *   lúc chỉ đọc thì tính trước chu kỳ đó. Vì vậy khách không bị ngắt quãng khi worker chậm hoặc đang dừng.
  */
 
-const contentColumns = ['name', 'kind', 'days', 'quantity', 'daily_limit', 'image_limit', 'credit_value_vnd', 'max_length', 'text_models', 'image_models'] as const
+const contentColumns = ['name', 'kind', 'days', 'quantity', 'price_vnd', 'daily_limit', 'image_limit', 'credit_value_vnd', 'max_length', 'text_models', 'image_models'] as const
 
 // ---------------------------------------------------------------------------
 // Danh mục gói
@@ -182,6 +183,10 @@ export interface SubscribeInput {
   start?: 'now' | 'after' | null
   /** Hết hạn thì tự sang chu kỳ mới cùng nội dung. Mặc định tắt. */
   autoRenew?: boolean
+  /** Tiền khách phải trả cho lần này, khi khác giá của gói. null: không đặt giá. Các chu kỳ tự gia hạn sau giữ giá này. */
+  priceVnd?: number | null
+  /** Khách đã trả đủ tiền: ghi luôn một lần nhận tiền hôm nay. */
+  paid?: boolean
 }
 
 export interface SubscriptionPeriod { id: string, startsAt: Date, endsAt: Date }
@@ -262,10 +267,14 @@ export async function subscribeInTx(tx: Tx, customerId: string, input: Subscribe
   }
   const id = randomUUID()
   const endsAt = new Date(startsAt.getTime() + content.days * dayMs)
+  const price = input.priceVnd === undefined ? content.price_vnd : input.priceVnd === null ? null : String(integer(input.priceVnd, 'Giá phải trả', maxVnd, 0))
+  if (input.paid && price === null) throw new UserError('invalid_input', 'Nhập giá phải trả để ghi nhận đã trả đủ.')
   await tx.insertInto('subscriptions').values({
-    ...content, text_models: JSON.stringify(content.text_models), image_models: JSON.stringify(content.image_models),
+    ...content, price_vnd: price, text_models: JSON.stringify(content.text_models), image_models: JSON.stringify(content.image_models),
     id, customer_id: customerId, plan_id: input.packageId, request_id: input.requestId, starts_at: startsAt, ends_at: endsAt, auto_renew: input.autoRenew ? 1 : 0, created_by: input.actorId,
   }).execute()
+  // Cùng mã form với lần đăng ký, nên gửi lại form không ghi nhận tiền hai lần.
+  if (input.paid && Number(price)) await receivePayment(tx, { kind: 'receive', requestId: input.requestId, customerId, subscriptionId: id, amountVnd: Number(price), note: null, actorId: input.actorId }, now)
   await tx.updateTable('customers').set({ key_mode: 'service', quota_mode: 'subscription' }).where('id', '=', customerId).execute()
   return { id, startsAt, endsAt }
 }
@@ -295,6 +304,8 @@ export async function stopSubscription(db: Database, mode: CrmMode, customerId: 
     }
     const held = await tx.selectFrom('quota_reservations').select('id').where('subscription_id', '=', id).where('status', 'in', ['reserved', 'used']).executeTakeFirst()
     if (held) throw new UserError('in_use', 'Đã có bài hẹn viết trong thời gian của gói chờ này. Hủy các bài đó trước.')
+    const { paid, refunded } = (await paidFor(tx, [id])).get(id)!
+    if (paid > refunded) throw new UserError('in_use', 'Đã ghi nhận tiền của gói chờ này. Ghi hoàn tiền trước khi hủy gói.')
     await tx.deleteFrom('subscriptions').where('id', '=', id).execute()
   })
 }

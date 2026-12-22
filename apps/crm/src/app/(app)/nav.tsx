@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { routes, type Feature, type NavGroup } from '@crm/core/mode'
-import { Activity, Article, Calendar, Cpu, Globe, Hash, Home, Plan, Send, Settings, Tag, Users } from '@/components/icons'
+import { Activity, Article, Calendar, Coin18, Cpu, Globe, Hash, Home, Plan, Send, Settings, Tag, Users } from '@/components/icons'
 import { PageTopbar } from '@/components/shell/page-topbar'
 import styles from '@/components/shell/shell.module.css'
 
@@ -15,6 +15,7 @@ const icons: Partial<Record<Feature, typeof Home>> = {
   keywords: Hash,
   customers: Users,
   packages: Plan,
+  finance: Coin18,
   websites: Globe,
   providers: Cpu,
   pricing: Tag,

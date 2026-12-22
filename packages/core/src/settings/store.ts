@@ -4,7 +4,7 @@ import { UserError } from '../errors.ts'
 
 /** Mỗi mục cài đặt là một dòng trong bảng settings, có revision để hai người không ghi đè nhau. */
 
-export type Section = 'runtime' | 'smtp' | 'keywords'
+export type Section = 'runtime' | 'smtp' | 'keywords' | 'notifications'
 
 export const settingsConflict = () =>
   new UserError('conflict', 'Cài đặt vừa được thay đổi ở phiên khác. Tải lại để xem giá trị mới rồi lưu lại.')

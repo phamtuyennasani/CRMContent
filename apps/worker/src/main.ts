@@ -1,12 +1,12 @@
 // Worker chạy liên tục: viết bài (kể cả nghiên cứu web và tạo ảnh), gửi bài về website qua webhook,
-// tự gia hạn gói dịch vụ, phục hồi việc bị treo, dọn dữ liệu hết hạn và dọn theo Cài đặt → Lưu trữ dữ liệu.
+// tự gia hạn gói dịch vụ, gửi email nhắc khách và cảnh báo hệ thống, phục hồi việc bị treo, dọn dữ liệu hết hạn và dọn theo Cài đặt → Lưu trữ dữ liệu.
 // Số luồng, chu kỳ kiểm tra hàng đợi và thời gian chờ lấy từ Cài đặt → Vận hành, đổi được khi đang chạy.
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   acquireLease, assertMode, claimDelivery, claimImage, claimJob, recoverExpiredImages, runImage, deleteExpired, duckDuckGoEndpoint, recoverExpiredDeliveries, runDelivery, type DeliveryContext,
-  recoverKeywordAnalyses, renewSubscriptions, runKeywordOnce,
+  recoverKeywordAnalyses, renewSubscriptions, runKeywordOnce, checkProviders, checkWebsite, queueReminders, sendNotices, type NoticeContext, type Watch,
   ensureEncryptionContext, EnvError, loadEnvFile, parseEnv, recoverExpiredJobs, releaseLease, runJob, runScheduledRetention, runtimeSettings,
   SystemError, WriteError, type RuntimeSettings, type WriterContext,
 } from '@crm/core'
@@ -19,6 +19,8 @@ const recoverEveryMs = 60_000
 const imageConcurrency = 2
 const settingsEveryMs = 5_000
 const retentionCheckEveryMs = 60_000
+const noticeEveryMs = 60_000
+const reminderEveryMs = 10 * 60_000
 /** Chờ bài đang viết tối đa chừng này khi dừng; bài chưa xong sẽ được worker sau viết tiếp khi hết lease. */
 const shutdownWaitMs = 30_000
 /** Đủ kết nối cho số luồng lớn nhất trong Cài đặt (50 viết, 20 giao) và việc định kỳ. Pool chỉ mở khi cần. */
@@ -52,6 +54,23 @@ async function main() {
   /** Lease của việc đang chạy, để trả lại ngay khi dừng worker (deploy, khởi động lại) thay vì chờ hết hạn. */
   const leases = { jobs: new Map<string, string>(), images: new Map<string, string>() }
   let keywordTask: Promise<void> | undefined
+  let noticeTask: Promise<void> | undefined
+  const noticeCtx: NoticeContext = { db, encryptionKey: env.encryptionKey, publicUrl: env.publicUrl.origin }
+  const website: Watch = {}
+  let nextReminder = 0
+  /** Kiểm tra website và nhà cung cấp AI, xếp hàng email nhắc khách, rồi gửi. Lỗi ở đây không được làm dừng việc viết bài. */
+  async function runNotices() {
+    for (const [name, check] of [['website', () => checkWebsite(noticeCtx, website)], ['nhà cung cấp AI', () => checkProviders(noticeCtx)]] as const) {
+      await check().catch((error: unknown) => console.error(`Lỗi khi kiểm tra ${name}`, error))
+    }
+    if (Date.now() >= nextReminder) {
+      nextReminder = Date.now() + reminderEveryMs
+      const queued = await queueReminders(noticeCtx, env.mode)
+      if (queued) log('Đã xếp hàng email nhắc khách về gói', { queued })
+    }
+    const { sent, failed } = await sendNotices(noticeCtx)
+    if (sent || failed) log('Đã gửi email thông báo', { sent, failed })
+  }
   const controller = new AbortController()
   const stop = (signal: string) => { log('Đang dừng worker', { signal }); controller.abort() }
   process.once('SIGTERM', () => stop('SIGTERM'))
@@ -68,6 +87,7 @@ async function main() {
     let nextRecover = 0
     let nextSettings = Date.now() + settingsEveryMs
     let nextRetention = 0
+    let nextNotice = 0
     while (!controller.signal.aborted) {
       // CRM đổi chế độ khi khởi động lại. Worker dừng thay vì chạy với cấu hình cũ.
       if (Date.now() >= nextModeCheck) {
@@ -153,6 +173,11 @@ async function main() {
           } finally { await releaseLease(db, 'cleanup-expired', lease) }
         }
       }
+      // Chỉ bản production gửi email thông báo, để máy phát triển dùng dữ liệu sao chép không gửi nhầm cho khách.
+      if (env.production && !noticeTask && Date.now() >= nextNotice) {
+        nextNotice = Date.now() + noticeEveryMs
+        noticeTask = runNotices().catch((error: unknown) => { console.error('Lỗi khi gửi email thông báo', error) }).finally(() => { noticeTask = undefined })
+      }
       if (Date.now() >= nextRetention) {
         nextRetention = Date.now() + retentionCheckEveryMs
         try {
@@ -162,9 +187,9 @@ async function main() {
       }
       await sleep(settings.queuePollSeconds * 1000, undefined, { signal: controller.signal }).catch(() => undefined)
     }
-    if (active.size || sending.size || drawing.size || keywordTask) {
+    if (active.size || sending.size || drawing.size || keywordTask || noticeTask) {
       log('Đợi việc đang chạy', { writing: active.size, sending: sending.size, keywords: Boolean(keywordTask) })
-      await Promise.race([Promise.allSettled([...active, ...sending, ...drawing, keywordTask]), sleep(shutdownWaitMs)])
+      await Promise.race([Promise.allSettled([...active, ...sending, ...drawing, keywordTask, noticeTask]), sleep(shutdownWaitMs)])
     }
     // Việc chưa xong: cho lease hết hạn ngay để worker mới nhận lại và viết tiếp từ bước đã lưu.
     const expired = new Date(Date.now() - 1000)

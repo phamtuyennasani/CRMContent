@@ -26,6 +26,9 @@ Mỗi lần bàn giao là một bản cài riêng: database riêng, `ENCRYPTION_
 | Tài khoản đăng nhập cho từng khách | Không | Có |
 | Từ khóa | Không | Có |
 | Giá model, chi phí AI, tỷ giá | Không | Có |
+| Giá gói, ghi nhận thanh toán, báo cáo Doanh thu | Không | Có |
+| Email nhắc khách về gói | Không | Có |
+| Email cảnh báo hệ thống cho quản trị | Có | Có |
 | Giao bài, Worker | Không có trên menu; phần cần thiết nằm trong Cài đặt nâng cao và chi tiết bài | Có |
 
 **Chế độ `single`:** khi cài đặt, hệ thống tự tạo một khách hàng ẩn với gói "Không giới hạn". Mọi website thuộc khách này. Người dùng không thấy khái niệm khách hàng, gói hay hạn mức.
@@ -90,13 +93,49 @@ Công ty tạo gói ở trang **Gói dịch vụ**: tên, số ngày sử dụng
   - Bật: đúng lúc hết hạn, chu kỳ mới bắt đầu với cùng số ngày và cấp lại đủ hạn mức. Phần chưa dùng của chu kỳ cũ không cộng sang. Việc này lặp lại cho tới khi tắt.
   - Chu kỳ mới giữ nội dung gói lúc đăng ký, kể cả khi gói trong danh mục đã sửa hoặc xóa. Muốn khách dùng nội dung mới thì đăng ký lại.
   - Khách có gói **Nối tiếp** thì gói đó thay cho chu kỳ tự gia hạn. Dừng gói, hoặc đổi khách sang cách dùng khác, cũng tắt tự gia hạn.
-  - CRM không thu tiền và không nhắc thu tiền: công ty tự theo dõi thanh toán, chưa nhận tiền thì tắt trước ngày gia hạn.
+  - Chu kỳ mới bắt đầu ở trạng thái chưa trả tiền và khách vẫn dùng được. Không muốn cho dùng tiếp khi chưa trả thì tắt tự gia hạn, hoặc dừng gói. Xem [Giá gói và thanh toán](#giá-gói-và-thanh-toán).
 - Bài hẹn giờ tính vào gói phủ giờ hẹn. Giờ hẹn nằm ngoài mọi gói thì không tạo được lịch. Gói đang bật tự gia hạn thì hẹn được vào các chu kỳ sau, trừ vào hạn mức của chu kỳ đó; còn bài hẹn như vậy thì chưa tắt được tự gia hạn.
 - Sửa hoặc xóa gói trong danh mục không đổi gói khách đã đăng ký.
 - Khách hết hạn gói vẫn đăng nhập và xem bài được, nhưng không viết thêm bằng key của công ty.
 - Khách **Chỉ dùng API key riêng** và khách **Không giới hạn** không cần gói. Nếu có đặt số ảnh cho hai nhóm này thì số ảnh vẫn tính theo tháng dương lịch.
 
 Khi nâng cấp từ bản dùng hạn mức tháng, mỗi khách theo số bài hoặc Credit được chuyển thành một gói 30 ngày kể từ lúc nâng cấp với đúng hạn mức tháng cũ, phần đã dùng trong tháng vẫn tính. Khách có ngày hết hạn sớm hơn thì giữ ngày đó. Hạn mức cũ tự cấp lại mỗi tháng, nên khách không có ngày hết hạn được bật sẵn tự gia hạn.
+
+### Giá gói và thanh toán
+
+CRM không thu tiền. Công ty nhận tiền bên ngoài rồi ghi lại, để biết khách nào còn nợ và mỗi khách lãi hay lỗ.
+
+- Gói có **Giá gói**. Nhập 0 nếu miễn phí, bỏ trống nếu không theo dõi thanh toán. Khi đăng ký có thể sửa **Khách phải trả** cho riêng khách đó và chọn **Khách đã trả đủ tiền**.
+- Mỗi chu kỳ có giá và số tiền đã trả riêng. Chu kỳ tự gia hạn giữ giá của chu kỳ trước. Sửa giá trong danh mục không đổi lần đã đăng ký.
+- Bấm **Thanh toán** ở mục Gói đã đăng ký để ghi:
+  - **Nhận tiền**: trả một phần hoặc trả đủ, không nhận quá số còn phải trả. Sửa được giá phải trả của chu kỳ đó.
+  - **Hoàn tiền**: trả lại khách. Doanh thu giảm, khách không nợ lại.
+  - **Sửa nhập nhầm**: bớt số đã ghi thừa. Khách vẫn phải trả khoản đó.
+- Còn nợ không chặn khách viết bài và không dừng tự gia hạn. Số nợ hiện ở danh sách khách hàng, trang khách hàng và trang Doanh thu. Khách không thấy số nợ này.
+- Gói đăng ký trước khi có chức năng này chưa có giá nên không tính là nợ. Bấm **Thanh toán** để đặt giá.
+
+### Báo cáo Doanh thu
+
+Trang **Doanh thu** xem theo tháng, giờ Việt Nam:
+
+| Cột | Cách tính |
+|---|---|
+| Tiền gói | Tiền nhận trừ tiền hoàn, theo ngày nhận hoặc hoàn đã nhập |
+| Credit mua thêm | Số tiền nhập khi thêm hoặc trừ bớt Credit, theo ngày thêm |
+| Chi phí AI | Mọi lần gọi bằng key của công ty trong tháng, gồm bài lỗi, bài đã xóa, phân tích từ khóa và khách Không giới hạn |
+| Lãi gộp | Tiền gói + Credit mua thêm − Chi phí AI. Chưa tính máy chủ, nhân sự và thuế |
+| Còn nợ | Tính tới hôm nay, không theo tháng đang xem |
+
+Lần gọi chưa có chi phí, thường do model chưa có giá vốn, được đếm riêng và cảnh báo vì lãi thực tế thấp hơn số hiện ra. Xóa khách hàng thì số tiền và chi phí của khách gộp vào dòng "Khách đã xóa".
+
+### Nhắc khách về gói
+
+Khi đã cấu hình SMTP, CRM gửi email cho khách trong hai trường hợp:
+
+- **Sắp hết hạn**: mặc định còn 3 ngày. Không gửi khi gói đang bật tự gia hạn hoặc đã có gói nối tiếp. Gói ngắn ngày chỉ nhắc khi đã qua nửa thời gian.
+- **Sắp hết số bài hoặc số Credit**: mặc định còn từ 10%, hoặc còn 1 bài. Số Credit tính cả Credit mua thêm; mua thêm rồi lại sắp hết thì nhắc lần nữa.
+
+Mỗi lần đăng ký nhắc mỗi loại một lần. Email gửi tới địa chỉ của khách hàng, không có thì gửi tới email đã xác minh của tài khoản đăng nhập. Đổi mức nhắc hoặc tắt ở Cài đặt → Thông báo.
 
 ### Credit mua thêm
 
@@ -140,7 +179,22 @@ Khách dùng hết Credit của gói có thể mua thêm. CRM không thu tiền:
 4. CRM và worker phải cùng chế độ. CRM ghi chế độ đang chạy vào `system_meta`; worker thấy khác thì dừng và báo lỗi.
 5. API `/v1`, widget và webhook giống nhau ở cả hai chế độ.
 
-## 6. Đổi chế độ sau khi bàn giao
+## 6. Cảnh báo hệ thống
+
+Có ở cả hai chế độ. Email gửi tới địa chỉ đặt ở Cài đặt → Thông báo, để trống thì gửi tới mọi quản trị có email đã xác minh.
+
+| Sự cố | Ai kiểm tra | Khi nào báo |
+|---|---|---|
+| Worker dừng | Máy chủ CRM, mỗi phút | Không còn tín hiệu của worker, chờ thêm 5 phút |
+| Trang CRM không mở được | Worker, mỗi phút, mở `PUBLIC_URL/healthz` | 3 lần liên tiếp |
+| Nhà cung cấp AI lỗi | Worker, mỗi phút | 5 lần gọi gần nhất đều lỗi, hoặc 2 lần nếu key bị từ chối. Không tính key riêng của khách |
+
+- Mỗi sự cố gửi một email lúc phát hiện, nhắc lại sau mỗi 24 giờ nếu chưa hết, và một email khi đã khắc phục. Sự cố đang diễn ra cũng hiện ở trang Tổng quan.
+- Gửi email lỗi thì thử lại tối đa 5 lần trong 24 giờ. Kết quả xem ở Cài đặt → Thông báo.
+- Email cảnh báo và email nhắc khách chỉ gửi khi `NODE_ENV=production`, để máy phát triển dùng dữ liệu sao chép không gửi nhầm cho khách. Nút **Gửi thử** dùng được ở mọi nơi.
+- Cả máy chủ ngừng chạy, mất mạng hoặc database dừng thì CRM không gửi được gì. Muốn biết cả trường hợp này, cho một dịch vụ theo dõi bên ngoài mở `/healthz`: mã 200 khi CRM và worker đều chạy, mã 503 khi có phần đã dừng. Địa chỉ này không cần đăng nhập và chỉ trả hai trạng thái đó.
+
+## 7. Đổi chế độ sau khi bàn giao
 
 | Đổi | Kết quả |
 |---|---|
@@ -149,7 +203,7 @@ Khách dùng hết Credit của gói có thể mua thêm. CRM không thu tiền:
 
 Ở chế độ `single`, yêu cầu mới từ CRM, API và widget dùng gói không giới hạn của chủ website. Gói cũ của khách, thời hạn, số dư Credit và các giới hạn trong `company` được lưu lại để dùng khi chuyển về `company`. Việc chuyển chế độ không tự hoàn hay thu thêm các khoản đã ghi.
 
-## 7. Tùy chọn gửi webhook
+## 8. Tùy chọn gửi webhook
 
 Mỗi bài có công tắc **"Tự gửi về website khi viết xong"**, lưu ở `jobs.auto_deliver`.
 
@@ -166,7 +220,7 @@ Mỗi bài có công tắc **"Tự gửi về website khi viết xong"**, lưu �
 - Bài viết lỗi không gửi webhook; website chỉ nhận bài đã viết xong.
 - API `/v1` không đổi: `mode: scheduled` là bật, `mode: preview` là tắt.
 
-## 8. Cài đặt khi bàn giao
+## 9. Cài đặt khi bàn giao
 
 ```dotenv
 CRM_MODE=single

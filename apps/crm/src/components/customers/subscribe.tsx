@@ -6,9 +6,10 @@ import type { ServicePackage } from '@crm/core'
 import { routes } from '@crm/core/mode'
 import { autoRenewAction, stopSubscriptionAction, subscribeAction } from '@/app/(app)/khach-hang/actions'
 import { Alert16, Plus } from '@/components/icons'
-import { Button, Field, Notice, Select, Switch } from '@/components/ui'
-import { credits, dateTime, number, packageQuota, unit } from './format'
-import { Confirm, OverlayForm, useFieldErrors, type FieldErrors } from './forms'
+import { Button, Checkbox, Field, Notice, Select, Switch } from '@/components/ui'
+import { credits, dateTime, number, packageQuota, unit, vnd } from './format'
+import { Confirm, IntegerInput, OverlayForm, useFieldErrors, type FieldErrors } from './forms'
+import { validatePrice } from './validation'
 import styles from './forms.module.css'
 
 const dayMs = 86_400_000
@@ -22,7 +23,7 @@ export function PackageSelect({ packages, empty, onChange, ...props }: PackageSe
     onChange?.(event)
   }}>
     <option value="">{empty}</option>
-    {packages.map(({ id, content }) => <option key={id} value={id}>{content.name} · {packageQuota(content)} · {number(content.days)} ngày</option>)}
+    {packages.map(({ id, content }) => <option key={id} value={id}>{content.name} · {packageQuota(content)} · {number(content.days)} ngày{content.priceVnd ? ` · ${vnd(content.priceVnd)}` : ''}</option>)}
   </Select>
 }
 
@@ -48,6 +49,18 @@ export function RenewSwitch({ checked, onChange }: { checked: boolean, onChange:
   </Switch>
 }
 
+/** Tiền của lần đăng ký. Đặt key theo gói để giá đổi theo gói đang chọn. */
+export function PriceFields({ price, renew, error }: { price: number | null, renew: boolean, error: string | undefined }) {
+  const [paid, setPaid] = useState(false)
+  return <>
+    <Field label="Khách phải trả" error={error} hint={renew ? 'Các chu kỳ tự gia hạn sau cũng tính giá này.' : 'Sửa nếu bạn bán khác giá của gói.'}>
+      <IntegerInput name="price" value={price} suffix="₫" />
+    </Field>
+    <Checkbox name="paid" checked={paid} onChange={event => setPaid(event.target.checked)}
+      description="Ghi nhận đã nhận đủ tiền hôm nay. Chưa trả thì ghi nhận sau ở mục Gói đã đăng ký.">Khách đã trả đủ tiền</Checkbox>
+  </>
+}
+
 type SubscribeProps = {
   customerId: string
   packages: ServicePackage[]
@@ -61,10 +74,10 @@ function validateSubscribe(data: FormData): FieldErrors {
   const errors: FieldErrors = {}
   if (!data.get('package')) errors.package = 'Chọn gói.'
   if (data.has('open') && !data.get('start')) errors.start = 'Chọn thời điểm bắt đầu.'
-  return errors
+  return { ...errors, ...validatePrice(data) }
 }
 
-const subscribeField = (message: string) => /^Chọn gói/.test(message) ? 'package' : /thời điểm bắt đầu/.test(message) ? 'start' : undefined
+const subscribeField = (message: string) => /^Chọn gói/.test(message) ? 'package' : /thời điểm bắt đầu/.test(message) ? 'start' : /giá phải trả/i.test(message) ? 'price' : undefined
 
 function SubscribeFields({ packages, open, other, request }: Omit<SubscribeProps, 'customerId'> & { request: string }) {
   const errors = useFieldErrors()
@@ -102,10 +115,11 @@ function SubscribeFields({ packages, open, other, request }: Omit<SubscribeProps
     </Notice>}
     {start === 'after' && last?.autoRenew && <Notice>Gói {last.name} không tự gia hạn nữa, gói mới thay cho chu kỳ tiếp theo.</Notice>}
     <RenewSwitch checked={renew} onChange={setRenew} />
+    {content && <PriceFields key={selected} price={content.priceVnd} renew={renew} error={errors.price} />}
     {other && <Notice tone="warning">Khách đang ở chế độ {other}. Đăng ký xong, khách chuyển sang dùng theo gói.</Notice>}
     {content && from && <Notice>
       Khách được <strong>{packageQuota(content)}</strong>, dùng từ {dateTime(from)} đến <strong>{dateTime(new Date(from.getTime() + content.days * dayMs))}</strong>.
-      {renew && <> Sau đó cứ {number(content.days)} ngày lại tự gia hạn một lần, cho tới khi bạn tắt.</>}
+      {renew && <> Sau đó cứ {number(content.days)} ngày lại tự gia hạn một lần, cho tới khi bạn tắt. Chu kỳ mới được tính là chưa trả tiền cho tới khi bạn ghi nhận.</>}
     </Notice>}
   </>
 }

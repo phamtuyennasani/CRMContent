@@ -14,7 +14,7 @@ function integerField(data: FormData, name: string) {
 function packageInput(data: FormData): PackageContent {
   const integer = (name: string) => integerField(data, name)
   const optional = (name: string) => field(data, name) ? integer(name) : null
-  const base = { name: field(data, 'name'), days: integer('days'), quantity: integer('quantity'), dailyLimit: optional('daily'), maxLength: optional('maxLength') }
+  const base = { name: field(data, 'name'), days: integer('days'), quantity: integer('quantity'), dailyLimit: optional('daily'), maxLength: optional('maxLength'), priceVnd: optional('price') }
   const kind = field(data, 'kind')
   if (kind === 'credits') return { kind, ...base, creditValueVnd: integer('value') }
   if (kind === 'articles') return { kind, ...base, imageLimit: integer('images'), models: data.getAll('models').map(String), imageModels: data.getAll('imageModels').map(String) }

@@ -28,6 +28,9 @@ function PackageFields({ content, options }: { content?: PackageContent, options
     <Field label="Tên gói" required hint="Khách thấy tên này ở mục Gói & API key." error={errors.name}>
       <TextInput name="name" maxLength={120} placeholder="Ví dụ: Cơ bản 30 ngày" defaultValue={content?.name} />
     </Field>
+    <Field label="Giá gói" hint="Tiền khách trả cho cả gói. Nhập 0 nếu miễn phí, bỏ trống nếu không theo dõi thanh toán." error={errors.price}>
+      <IntegerInput name="price" value={content?.priceVnd} suffix="₫" />
+    </Field>
     <fieldset className={styles.plans}>
       <legend>Loại gói</legend>
       <div className={styles.choices}>
@@ -68,7 +71,7 @@ function PackageFields({ content, options }: { content?: PackageContent, options
       {images.trim() !== '0' && <ModelChoices name="imageModels" legend="Model tạo ảnh được dùng" models={options.imageModels} selected={articles?.imageModels ?? []}
         empty="Chưa có model ảnh đang bật. Thêm API tạo ảnh ở Nhà cung cấp API, hoặc nhập 0 ảnh." error={errors.imageModels} />}
     </div>}
-    {content && <Notice>Thay đổi chỉ áp dụng cho lần đăng ký sau. Khách đang dùng gói này giữ nguyên hạn mức và ngày hết hạn, kể cả khi gói tự gia hạn.</Notice>}
+    {content && <Notice>Thay đổi chỉ áp dụng cho lần đăng ký sau. Khách đang dùng gói này giữ nguyên giá, hạn mức và ngày hết hạn, kể cả khi gói tự gia hạn.</Notice>}
   </>
 }
 
