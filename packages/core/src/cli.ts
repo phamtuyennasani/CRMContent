@@ -1,7 +1,9 @@
 // Lệnh quản trị: pnpm crm <lệnh>
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
+import { parseArgs } from 'node:util'
 import { createDatabase } from '@crm/db'
+import { BackupError, backupDatabase } from '@crm/db/backup'
 import { migrate, pendingMigrations } from '@crm/db/migrate'
 import { AccountError, createAdmin, hasAdmin, parseNewAdmin } from './accounts.ts'
 import { EnvError, loadEnvFile, parseEnv } from './env.ts'
@@ -13,6 +15,9 @@ const help = `Cách dùng: pnpm crm <lệnh>
   setup         Tạo bảng, ghi chế độ chạy, tạo tài khoản quản trị đầu tiên.
                 Chạy lại an toàn: chỉ làm phần còn thiếu.
   migrate       Chỉ chạy migration còn thiếu.
+                --backup-dir <thư mục>: có migration cần chạy thì sao lưu database
+                vào thư mục này trước, sao lưu lỗi thì không chạy migration. Cần
+                mysqldump của MySQL 8, đặt MYSQLDUMP_PATH nếu không có trong PATH.
   create-admin  Tạo thêm một tài khoản quản trị.
   check         Kiểm tra cấu hình và database, không thay đổi gì.
   smtp-off      Bỏ cấu hình email SMTP. Dùng khi máy chủ email hỏng và không ai
@@ -75,8 +80,18 @@ async function main() {
   const env = parseEnv()
 
   if (command === 'migrate') {
-    const result = await migrate(env.databaseUrl)
-    console.log(result.applied.length ? `Đã chạy: ${result.applied.join(', ')}` : 'Database đã mới nhất.')
+    const { 'backup-dir': dir } = parseArgs({ args: process.argv.slice(3), options: { 'backup-dir': { type: 'string' } } }).values
+    if (dir === '') throw new BackupError('--backup-dir cần đường dẫn thư mục.')
+    const [next] = dir ? await pendingMigrations(env.databaseUrl) : []
+    const backup = dir && next ? await backupDatabase(env.databaseUrl, resolve(dir), { label: `truoc-${next}`, command: process.env.MYSQLDUMP_PATH }) : null
+    if (backup) console.log(`Đã sao lưu database: ${backup}`)
+    try {
+      const result = await migrate(env.databaseUrl)
+      console.log(result.applied.length ? `Đã chạy: ${result.applied.join(', ')}` : 'Database đã mới nhất.')
+    } catch (error) {
+      if (backup) console.error(`Migration lỗi. Khôi phục từ bản sao lưu trước khi chạy lại: ${backup}`)
+      throw error
+    }
     return
   }
 
@@ -120,7 +135,7 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  const known = error instanceof EnvError || error instanceof SystemError || error instanceof AccountError || error?.constructor?.name === 'MigrationError'
+  const known = error instanceof EnvError || error instanceof SystemError || error instanceof AccountError || error instanceof BackupError || error?.constructor?.name === 'MigrationError'
   console.error(known ? (error as Error).message : error)
   process.exitCode = 1
 })

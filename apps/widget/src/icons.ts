@@ -16,6 +16,7 @@ export const icons = {
   search: line('M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2Zm4.5 10.5L16 16'),
   download: line('M9 2v9m-3.5-3.5L9 11l3.5-3.5M2.5 12v3.5h13V12', 'download'),
   image: line('M2 3h14v12H2zM2 12l4.5-4.5 5 5 2.5-2.5 2 2M12 6.5h.1'),
+  coin: line('M9 2a7 7 0 1 1 0 14A7 7 0 0 1 9 2Zm2 4.6a3.2 3.2 0 1 0 0 4.8'),
   globe: line('M9 2a7 7 0 1 1 0 14A7 7 0 0 1 9 2Zm0 0c-4 3-4 11 0 14 4-3 4-11 0-14ZM2 9h14'),
   spinner: line('M16 9a7 7 0 1 1-5-6.7'),
   warning: line('M8 2.5a1.15 1.15 0 0 1 2 0l6.3 11a1.15 1.15 0 0 1-1 1.75H2.7a1.15 1.15 0 0 1-1-1.75ZM9 6.5v3m0 2.5v.1'),

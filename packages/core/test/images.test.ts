@@ -6,10 +6,8 @@ import sharp from 'sharp'
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
 import type { Database } from '@crm/db'
 import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
-import { addPrice } from '../src/ai/pricing.ts'
+import { setCreditPrice } from '../src/ai/credits.ts'
 import { addModels, connectProvider, type AiContext } from '../src/ai/providers.ts'
-import { createCustomer } from '../src/customers/customers.ts'
-import type { Plan } from '../src/customers/plan.ts'
 import { sendArticle } from '../src/deliveries/deliveries.ts'
 import { deleteOldData } from '../src/settings/retention.ts'
 import { retentionImpact } from '../src/settings/runtime.ts'
@@ -24,10 +22,10 @@ import { claimImage, claimJob, recoverExpiredImages, runImage, runJob, type Writ
 import { createSite, issueWebhookSecret } from '../src/sites/sites.ts'
 import { applyMode } from '../src/system.ts'
 import { startFakeOpenAi, type ChatBody, type FakeOpenAi } from './fake-openai.ts'
+import { customerWithPackage, type PackageFixture } from './subscription-fixture.ts'
 
 const encryptionKey = Buffer.alloc(32, 7)
 const publicUrl = 'https://crm.test'
-const terms = { maxLength: null, startsAt: null, endsAt: null }
 const admin: Actor = { mode: 'company', role: 'admin', customerId: null }
 
 const outline = {
@@ -85,9 +83,8 @@ describeDb('sửa từng ảnh của bài', () => {
     writer = { db, encryptionKey, mediaDir, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true }, imageRetryDelayMs: 0 }
   })
 
-  const readyArticle = async (plan?: Plan, choice?: { cover: boolean, inline: number }, setup?: (siteId: string) => Promise<void>) => {
-    const customerId = await createCustomer(db, 'company', { name: `Khách ${Math.random()}`,
-      plan: plan ?? { kind: 'articles', dailyLimit: 10, monthlyLimit: 100, models: [textModel], ...terms } })
+  const readyArticle = async (plan?: PackageFixture, choice?: { cover: boolean, inline: number }, setup?: (siteId: string) => Promise<void>) => {
+    const customerId = await customerWithPackage(db, plan ?? { kind: 'articles', quantity: 100, models: [textModel], imageModels: [imageModel] })
     const sites = { db, encryptionKey, sitePolicy: { allowPrivate: true } }
     const siteId = await createSite(sites, { mode: 'company', customerId: null }, { customerId, name: 'Blog', domain: `b${Math.random()}.vn`.replace('0.', ''), webhookUrl: 'https://anphat.vn/hook' })
     await issueWebhookSecret(sites, { mode: 'company', customerId: null }, siteId)
@@ -116,7 +113,7 @@ describeDb('sửa từng ảnh của bài', () => {
     const { jobId, images, customerId } = await readyArticle()
     const policy = { articleRetentionDays: 30, deliveryRetentionDays: 0 }
     await db.insertInto('settings').values({ section: 'runtime', settings: JSON.stringify(policy) }).execute()
-    await db.updateTable('customers').set({ image_monthly_limit: 5 }).where('id', '=', customerId).execute()
+    await db.updateTable('subscriptions').set({ image_limit: 5 }).where('customer_id', '=', customerId).execute()
     await db.updateTable('jobs').set({ completed_at: new Date(0) }).where('id', '=', jobId).execute()
     await regenerateImage(db, admin, jobId, images[0]!.id, newPrompt)
     expect((await retentionImpact(db, policy)).articles).toBe(0)
@@ -203,13 +200,12 @@ describeDb('sửa từng ảnh của bài', () => {
     await expect(regenerateImage(db, admin, jobId, images[0]!.id, newPrompt)).rejects.toMatchObject({ code: 'not_allowed' })
   })
 
-  it('gói Credit: giữ giá một ảnh, hủy thì hoàn, tạo xong thì trừ theo chi phí thật', async () => {
-    const day = new Date(Date.now() - 86_400_000)
-    await addPrice(db, 'company', { modelCode: textModel, effectiveAt: day, mode: 'split', currency: 'USD', inputPrice: '0.15', outputPrice: '0.6', usdToVnd: '26000' })
-    await addPrice(db, 'company', { modelCode: imageModel, effectiveAt: day, mode: 'image', currency: 'USD', imagePrice: '0.04', usdToVnd: '26000' })
-    const { jobId, images } = await readyArticle({ kind: 'credits', dailyLimit: 1000, monthlyLimit: 10000, creditValueVnd: 100, ...terms })
+  it('gói Credit: giữ giá một ảnh, hủy thì hoàn, tạo xong thì trừ đúng giá một ảnh', async () => {
+    await setCreditPrice(db, 'company', textModel, '100')
+    await setCreditPrice(db, 'company', imageModel, '10.4')
+    const { jobId, images } = await readyArticle({ kind: 'credits', quantity: 10000 })
     const cover = images[0]!
-    // 0,04 USD × 26.000 = 1.040 đồng = 10,4 Credit, giữ tròn lên 11.
+    // 10,4 Credit mỗi ảnh, giữ tròn lên 11.
     expect(Number((await regenerateImage(db, admin, jobId, cover.id, newPrompt)).held)).toBe(11)
     expect(Object.entries(await imageHolds(db, jobId)).map(([id, amount]) => [id, Number(amount)])).toEqual([[cover.id, 11]])
     await cancelImageRegeneration(db, admin, jobId, cover.id)
@@ -230,7 +226,7 @@ describeDb('sửa từng ảnh của bài', () => {
 
   it('hạn mức ảnh: mỗi lần tạo lại tính 1 ảnh, lỗi thì hoàn, hết lượt thì từ chối', async () => {
     const { jobId, customerId, images } = await readyArticle()
-    await db.updateTable('customers').set({ image_monthly_limit: 5 }).where('id', '=', customerId).execute()
+    await db.updateTable('subscriptions').set({ image_limit: 5 }).where('customer_id', '=', customerId).execute()
     const cover = images[0]!
     const charge = (n: number) => db.selectFrom('quota_reservations').select(['quota_mode', 'status', 'amount']).where('charge_key', '=', imageChargeKey(cover.id, n)).executeTakeFirstOrThrow()
     // Bài đã có 3 ảnh trước khi đặt hạn mức: không tính. Còn 5.
@@ -242,8 +238,29 @@ describeDb('sửa từng ảnh của bài', () => {
     await regenerateImage(db, admin, jobId, cover.id, newPrompt)
     expect(await drawNext()).toBe('failed')
     expect(await charge(2)).toMatchObject({ status: 'released' })
-    await db.updateTable('customers').set({ image_monthly_limit: 1 }).where('id', '=', customerId).execute()
+    await db.updateTable('subscriptions').set({ image_limit: 1 }).where('customer_id', '=', customerId).execute()
     await expect(regenerateImage(db, admin, jobId, cover.id, newPrompt)).rejects.toMatchObject({ code: 'quota_exhausted' })
+  })
+
+  it('tạo lại ảnh theo lựa chọn Credit mua thêm của bài', async () => {
+    await setCreditPrice(db, 'company', textModel, '50')
+    await setCreditPrice(db, 'company', imageModel, '2')
+    const { jobId, customerId, images } = await readyArticle({ kind: 'credits', quantity: 1000 })
+    await db.updateTable('subscriptions').set({ daily_limit: 1 }).where('customer_id', '=', customerId).execute()
+    await db.insertInto('credit_topups').values({ id: randomUUID(), customer_id: customerId, request_id: randomUUID(), credits: '10' }).execute()
+    const choose = (use: number) => db.updateTable('jobs').set({ use_extra_credits: use }).where('id', '=', jobId).execute()
+    await choose(0)
+    await expect(regenerateImage(db, admin, jobId, images[0]!.id, newPrompt)).rejects.toThrow(/đã chọn không dùng Credit mua thêm/)
+    await choose(1)
+    expect(await regenerateImage(db, admin, jobId, images[0]!.id, newPrompt)).toEqual({ held: '2' })
+    expect(await drawNext()).toBe('ready')
+  })
+
+  it('model ảnh không còn trong gói theo số bài thì không tạo lại được', async () => {
+    const { jobId, customerId, images } = await readyArticle()
+    await db.updateTable('subscriptions').set({ image_models: '[]' }).where('customer_id', '=', customerId).execute()
+    await expect(regenerateImage(db, admin, jobId, images[0]!.id, newPrompt)).rejects.toMatchObject({ apiCode: 'model_not_allowed' })
+    expect(await image(images[0]!.id)).toMatchObject({ status: 'ready', regenerate_count: 0 })
   })
 
   it('worker dừng giữa chừng: giữ ảnh cũ, báo lỗi, chốt Credit chờ đối soát', async () => {

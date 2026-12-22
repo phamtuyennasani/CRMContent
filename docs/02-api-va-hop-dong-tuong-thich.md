@@ -24,7 +24,7 @@ Gửi `Authorization: Bearer <site token>` cho mọi yêu cầu. **Website tạo
 | GET | `/v1/article-jobs/:job_id` | Trạng thái viết và giao bài |
 | GET | `/v1/article-jobs/:job_id/result` | 200 mảng một bài, 202 đang chạy, 409 lỗi hoặc đã hủy |
 | GET | `/v1/models` | `key_mode`, `data[]` cho phần chữ, `image_models[]` nếu có, mức giữ nếu dùng Credit |
-| GET | `/v1/usage?date=YYYY-MM-DD` | Hạn mức theo ngày, tháng. Bỏ `date` để xem hiện tại |
+| GET | `/v1/usage?date=YYYY-MM-DD` | Gói đang dùng của khách: `plan_name`, `plan_days`, `active_from`, `active_until`. `month` giữ tên cũ nhưng là hạn mức của **cả gói**, `resets_at` là lúc gói hết hạn. `auto_renew` là `true` khi hết hạn thì tự sang chu kỳ mới và cấp lại hạn mức. `day` là giới hạn trong ngày, `null` khi gói không giới hạn theo ngày. Gói Credit có thêm `extra` (`remaining`, `reserved`) là Credit mua thêm, dùng khi phần của gói không đủ. Bỏ `date` để xem hiện tại |
 | GET | `/v1/articles` | `from`, `to`, `q`, `cursor`, `limit` tối đa 100 |
 | GET | `/v1/schedules` | Thêm `status`, mặc định `scheduled` |
 | PATCH | `/v1/schedules/:job_id` | Cần `If-Match: "<version>"`. Thiếu trả 428, phiên bản cũ trả 412. Trả `ETag` |
@@ -57,10 +57,11 @@ Lấy mã model từ `GET /v1/models` và thay `MODEL_VIET` bằng giá trị `d
 - Các trường bắt buộc là `model`, `keyword` (1–500 ký tự), `tone` (1–240), `style` (1–500) và `length` (số nguyên 600–2.500 từ, có thể thấp hơn theo gói). `instructions` tối đa 4.000 ký tự. `use_research` mặc định `true`. Có thể gửi `exclude_content_ids` tối đa 20 mã.
 - Chỉ `mode: "scheduled"` đi kèm `scheduled_at`. Dùng thời điểm ISO 8601 có múi giờ trong tương lai, cách hiện tại tối đa 366 ngày. Nếu bỏ `mode`, CRM chọn `scheduled` khi có giờ hẹn, còn lại là `preview`. Máy chủ hẹn giờ bắt đầu viết. Khi viết xong, CRM xếp gửi webhook nếu bài qua bước duyệt tự động. Bản xem trước dùng API đọc kết quả.
 - Chọn `key_mode: "service"` để dùng gói CRM và chỉ gửi mã model cho phần chữ. Chọn `"own"` để dùng key riêng với `api_key` (hoặc `keyAI`) và `base_url` HTTPS công khai. Nếu thiếu `base_url`, CRM nhận `provider` là `openai`, `xai` hoặc `anthropic` để chọn địa chỉ chính thức. Nếu bỏ `key_mode`, CRM dùng chế độ của gói.
-- Khi viết bằng gói CRM, có thể gửi `expected_quota` dạng `{"mode":"articles"}` hoặc `{"mode":"credits","credit_value_vnd":1000,"credit_hold":5}` theo mức giữ đã xác nhận. Nếu gói hoặc mức giữ thay đổi, CRM trả 409 `quota_changed`. Báo giá `image_credit_hold` trong danh sách model dùng model ảnh mặc định và 3 ảnh. Số lượng hoặc model ảnh khác có thể làm thay đổi mức giữ.
+- Khi viết bằng gói CRM, có thể gửi `expected_quota` dạng `{"mode":"articles"}` hoặc `{"mode":"credits","credit_value_vnd":1000,"credit_hold":5}` theo mức giữ đã xác nhận. Nếu gói hoặc mức giữ thay đổi, CRM trả 409 `quota_changed`. `credit_value_vnd` là giá bán 1 Credit để hiển thị, không dùng để tính số Credit bị trừ. Số Credit tính theo [giá Credit của model](05-che-do-ban-giao.md#giá-credit-và-cách-trừ-credit). Báo giá `image_credit_hold` trong danh sách model dùng model ảnh mặc định và 3 ảnh. Số lượng hoặc model ảnh khác có thể làm thay đổi mức giữ.
 - `generate_images` mặc định tắt. Khi bật, `image_cover` mặc định `true`, `inline_images` là số nguyên 0–5, mặc định 2. Tổng phải từ 1 đến 6. `image_model` chọn model ảnh của CRM, kể cả khi phần chữ dùng key riêng. Nếu bỏ qua, CRM dùng model ảnh mặc định hoặc model khả dụng đầu tiên. Xem [nguồn ảnh và hạn mức](06-tao-anh.md#7-key-hạn-mức-và-giá).
+- `use_extra_credits` mặc định `true`: gói Credit không đủ thì lấy tiếp từ Credit mua thêm. Gửi `false` để bài chỉ dùng Credit của gói, thiếu thì CRM trả 429 `quota_exhausted`. Lựa chọn được lưu theo bài và giữ nguyên khi đổi lịch, tạo lại ảnh, viết lại. PATCH lịch và yêu cầu viết lại có thể gửi giá trị mới.
 - Các trường nhóm bài và bản dịch gồm `languages`, `locale`, `article_ref`, `translation_source`, `translation_of_job_id`. Xem [quy tắc ngôn ngữ](../packages/core/src/writing/languages.ts).
-- API từ chối trường lạ. POST tạo bài và PATCH lịch nhận tối đa 1 MiB. PATCH lịch không cho đổi các trường ảnh. Khi đổi giờ, CRM tính lại cả hạn mức ảnh và Credit của kỳ mới. Nếu không đủ, lịch và khoản giữ cũ vẫn nguyên.
+- API từ chối trường lạ. POST tạo bài và PATCH lịch nhận tối đa 1 MiB. PATCH lịch không cho đổi các trường ảnh. Khi đổi giờ, CRM tính lại cả hạn mức ảnh và Credit theo gói phủ giờ mới. Giờ hẹn phải nằm trong thời hạn của một gói đã đăng ký, nếu không CRM trả 403 `package_inactive`. Nếu không đủ, lịch và khoản giữ cũ vẫn nguyên.
 
 ## A3. API widget gọi từ trình duyệt
 
@@ -76,7 +77,7 @@ Widget lấy website từ `Authorization: Bearer <site token>`. Mỗi yêu cầu
 
 - Preflight cần `Origin`, đúng phương thức và chỉ yêu cầu các header `authorization`, `content-type`, `idempotency-key`. Trình duyệt gửi token ở yêu cầu thật. Token sai trả 401, sai nguồn trả 403. Widget chỉ đọc được bản xem trước do widget tạo từ cùng website và `Origin`.
 - Giới hạn theo cặp website và IP trong 60 giây là 120 lượt đọc chung cho ba đường dẫn GET và 12 lượt tạo. Khi bị giới hạn, CRM trả 429 `rate_limit` kèm `Retry-After: 60`.
-- `GET /v1/widget/models` trả `crm_mode`, `service` (gói và `data[]`, hoặc `null`), `connections[]` (mã `id`, tên và model của key viết đã lưu), `images.service` (model ảnh CRM và thông tin Credit hoặc hạn mức, hoặc `null`), `images.connection` (có key ảnh mặc định đã lưu hay chưa) và `research`.
+- `GET /v1/widget/models` trả `crm_mode`, `service` (gói và `data[]`, hoặc `null`; `service.credits` gồm `name` là tên gói widget hiện ở ô số dư, `month` là phần còn lại của cả gói, `ends_at` là lúc hết hạn, `auto_renew` cho biết lúc đó gói có tự sang chu kỳ mới hay không, `today` chỉ có khi gói giới hạn theo ngày), `connections[]` (mã `id`, tên và model của key viết đã lưu), `images.service` (model ảnh CRM và thông tin Credit hoặc hạn mức, hoặc `null`), `images.connection` (có key ảnh mặc định đã lưu hay chưa) và `research`.
 - POST nhận tối đa 512 KiB. Dùng các trường viết bài ở A2, bỏ `mode` và `scheduled_at`. Những trường bổ sung dưới đây **chỉ dùng cho widget**.
 
 | Lựa chọn | Trường gửi khi tạo bản xem trước |

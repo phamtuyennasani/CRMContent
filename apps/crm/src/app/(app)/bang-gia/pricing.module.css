@@ -21,7 +21,14 @@
 .table tr[data-state=old], .table tr[data-state=old] code { color: var(--ink-3); }
 .table tbody tr[aria-selected=true] { background: var(--accent-tint); box-shadow: inset 3px 0 var(--accent); }
 .table tbody tr:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
-.note { font: var(--type-small); color: var(--ink-3); margin: 16px 0; }
+@container records (width >= 920px) {
+  .credits th:first-child { width: 32%; }
+  .credits th:last-child { width: 120px; }
+}
+.credits :global(.num) span { font-weight: 600; }
+.credits tbody td[colspan] { padding: 16px; }
+.note, .applies { font: var(--type-small); color: var(--ink-3); }
+.note { margin: 16px 0; }
 .cols, .line, .prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .line { grid-template-columns: auto minmax(0, 1fr); align-items: end; }
 .prices { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(0, 1fr); }

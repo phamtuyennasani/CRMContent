@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeEach, expect, it, test } from 'vitest'
 import type { Database } from '@crm/db'
 import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
 import { login, readSession } from '../src/auth.ts'
 import { createCustomer, deleteCustomer, getCustomer, listCustomers, updateCustomer, type CustomerInput } from '../src/customers/customers.ts'
 import { periodsOf, vietnamDay } from '../src/customers/period.ts'
-import { planColumns } from '../src/customers/plan.ts'
+import { accessColumns } from '../src/customers/plan.ts'
+import { registerPackage } from './subscription-fixture.ts'
 
 test('ngày theo giờ Việt Nam', () => {
   expect(vietnamDay(new Date('2026-12-15T16:59:59Z'))).toBe('2026-12-15')
@@ -15,14 +17,12 @@ test('ngày theo giờ Việt Nam', () => {
   expect(periodsOf(new Date('2026-12-10T00:00:00Z')).monthResetsAt.toISOString()).toBe('2026-12-31T17:00:00.000Z')
 })
 
-test('kiểm tra gói', () => {
+test('kiểm tra cách dùng', () => {
   const terms = { maxLength: null, startsAt: null, endsAt: null }
-  expect(() => planColumns({ kind: 'articles', dailyLimit: 5, monthlyLimit: 10, models: [], ...terms })).toThrow(/ít nhất một model/)
-  expect(() => planColumns({ kind: 'articles', dailyLimit: 20, monthlyLimit: 10, models: ['m'], ...terms })).toThrow(/mỗi ngày/)
-  expect(() => planColumns({ kind: 'credits', dailyLimit: 5, monthlyLimit: 10, creditValueVnd: 0, ...terms })).toThrow(/1 Credit/)
-  expect(() => planColumns({ kind: 'unlimited', ...terms, maxLength: 300 })).toThrow(/Độ dài/)
-  expect(() => planColumns({ kind: 'unlimited', ...terms, startsAt: new Date('2027-01-01'), endsAt: new Date('2026-01-01') })).toThrow(/sau ngày bắt đầu/)
-  expect(planColumns({ kind: 'own' }).columns).toMatchObject({ key_mode: 'own', daily_limit: null })
+  expect(() => accessColumns({ kind: 'unlimited', ...terms, maxLength: 300 })).toThrow(/Độ dài/)
+  expect(() => accessColumns({ kind: 'unlimited', ...terms, startsAt: new Date('2027-01-01'), endsAt: new Date('2026-01-01') })).toThrow(/sau ngày bắt đầu/)
+  expect(accessColumns({ kind: 'own' })).toMatchObject({ key_mode: 'own', starts_at: null })
+  expect(accessColumns({ kind: 'subscription' })).toMatchObject({ key_mode: 'service', quota_mode: 'subscription' })
 })
 
 describeDb('khách hàng', () => {
@@ -39,10 +39,11 @@ describeDb('khách hàng', () => {
   })
   afterAll(async () => { await db?.destroy() })
 
-  const terms = { maxLength: 1500, startsAt: null, endsAt: null }
+  const unlimited = { kind: 'unlimited' as const, maxLength: null, startsAt: null, endsAt: null }
+  const articles = { kind: 'articles' as const, quantity: 30, models: ['gpt'], imageModels: ['img'], maxLength: 1500 }
   const input = (over: Partial<CustomerInput> = {}): CustomerInput => ({
     name: 'Công ty An Phát', email: 'lienhe@anphat.vn', phone: '0909 000 000',
-    plan: { kind: 'articles', dailyLimit: 3, monthlyLimit: 30, models: ['gpt'], ...terms }, ...over,
+    access: { kind: 'subscription' }, ...over,
   })
 
   it('chỉ có ở chế độ company', async () => {
@@ -50,22 +51,21 @@ describeDb('khách hàng', () => {
     await expect(listCustomers(db, 'single')).rejects.toMatchObject({ code: 'not_available' })
   })
 
-  it('tạo, xem, sửa gói và model được phép', async () => {
-    await expect(createCustomer(db, 'company', input({ plan: { kind: 'articles', dailyLimit: 1, monthlyLimit: 1, models: ['img'], ...terms } })))
-      .rejects.toThrow(/không phải model viết bài/)
+  it('tạo, xem, đổi cách dùng mà vẫn giữ gói đã đăng ký', async () => {
     await expect(createCustomer(db, 'company', input({ email: 'sai' }))).rejects.toMatchObject({ code: 'invalid_input' })
     const id = await createCustomer(db, 'company', input())
+    expect(await getCustomer(db, 'company', id)).toMatchObject({
+      name: 'Công ty An Phát', allowImages: true, login: null, sites: 0, articles: 0, plan: { kind: 'none' }, balance: { active: false, unit: null },
+    })
+    await registerPackage(db, id, articles)
     const detail = await getCustomer(db, 'company', id)
-    expect(detail).toMatchObject({ name: 'Công ty An Phát', allowImages: true, login: null, sites: 0, articles: 0 })
-    expect(detail.plan).toMatchObject({ kind: 'articles', dailyLimit: 3, monthlyLimit: 30, models: ['gpt'], maxLength: 1500 })
-    expect(detail.balance).toMatchObject({ unit: 'articles', active: true, month: { limit: 30, used: 0, remaining: 30 } })
+    expect(detail.plan).toMatchObject({ kind: 'articles', quantity: 30, dailyLimit: null, imageLimit: null, models: ['gpt'], imageModels: ['img'], maxLength: 1500 })
+    expect(detail.balance).toMatchObject({ unit: 'articles', active: true, day: null, total: { limit: 30, used: 0, remaining: 30 } })
 
-    await updateCustomer(db, 'company', id, input({ allowImages: false, plan: { kind: 'credits', dailyLimit: 100, monthlyLimit: 1000, creditValueVnd: 1000, ...terms } }))
-    const changed = await getCustomer(db, 'company', id)
-    expect(changed).toMatchObject({ allowImages: false, plan: { kind: 'credits', creditValueVnd: 1000 } })
-    expect(await db.selectFrom('customer_models').selectAll().execute()).toEqual([])
-    await updateCustomer(db, 'company', id, input({ plan: { kind: 'own' } }))
-    expect((await getCustomer(db, 'company', id)).balance).toMatchObject({ unit: null, day: null })
+    await updateCustomer(db, 'company', id, input({ allowImages: false, access: { kind: 'own' } }))
+    expect(await getCustomer(db, 'company', id)).toMatchObject({ allowImages: false, plan: { kind: 'own' }, balance: { unit: null, day: null, total: null } })
+    await updateCustomer(db, 'company', id, input())
+    expect((await getCustomer(db, 'company', id)).plan).toMatchObject({ kind: 'articles', quantity: 30 })
   })
 
   it('tài khoản đăng nhập: tạo, tắt, đặt lại mật khẩu, xóa', async () => {
@@ -99,7 +99,7 @@ describeDb('khách hàng', () => {
     expect(await readSession(db, 'company', renewed.token)).toBeNull()
   })
 
-  it('danh sách: tìm kiếm, phân trang, hạn mức còn lại', async () => {
+  it('danh sách: tìm kiếm, phân trang', async () => {
     for (const name of ['Bình An', 'An Phát', 'Cửa hàng Cát', 'Đại Dương']) {
       await createCustomer(db, 'company', input({ name, email: null, phone: name === 'Đại Dương' ? '0912 345 678' : null }))
     }
@@ -113,7 +113,39 @@ describeDb('khách hàng', () => {
     expect((await listCustomers(db, 'company', { q: 'dai duong' })).items.map(item => item.name)).toEqual(['Đại Dương'])
     expect((await listCustomers(db, 'company', { q: '0912' })).items.map(item => item.name)).toEqual(['Đại Dương'])
     expect((await listCustomers(db, 'company', { q: '%' })).items).toEqual([])
-    expect(first.items[0]).toMatchObject({ plan: 'articles', monthRemaining: 30, login: 'none', sites: 0 })
+    expect(first.items[0]).toMatchObject({ balance: { plan: { kind: 'none' }, active: false, total: null, available: null }, login: 'none', sites: 0 })
+  })
+
+  it('gói theo số bài có số bài và số ảnh riêng; khách không dùng gói tính ảnh theo tháng', async () => {
+    const id = await createCustomer(db, 'company', input())
+    const now = new Date()
+    const { id: subscription } = await registerPackage(db, id, { ...articles, imageLimit: 50 })
+    const reservation = (over: { job: string, unit: 'articles' | 'images', amount: string, status: 'used' | 'reserved', plan?: string | null, at?: Date }) => ({
+      id: randomUUID(), customer_id: id, subscription_id: over.plan === undefined ? subscription : over.plan, job_id: over.job, charge_key: over.unit === 'images' ? 'images' : 'article',
+      quota_mode: over.unit, quota_day: new Date(vietnamDay(over.at ?? now) + 'T00:00:00Z'), status: over.status, amount: over.amount,
+    })
+    await db.insertInto('quota_reservations').values([
+      reservation({ job: 'a', unit: 'articles', amount: '1', status: 'used' }),
+      reservation({ job: 'a', unit: 'images', amount: '2', status: 'used' }),
+      reservation({ job: 'b', unit: 'images', amount: '3', status: 'reserved' }),
+      // Không thuộc gói này; chỉ khoản trong tháng này tính vào số ảnh theo tháng.
+      reservation({ job: 'c', unit: 'images', amount: '7', status: 'used', plan: null }),
+      reservation({ job: 'd', unit: 'images', amount: '40', status: 'used', plan: null, at: new Date(Date.parse(periodsOf(now).monthStart) - 5 * 86_400_000) }),
+    ]).execute()
+    const detail = await getCustomer(db, 'company', id)
+    expect(detail.balance.total).toMatchObject({ limit: 30, used: 1, remaining: 29 })
+    expect(detail.images).toMatchObject({ limit: 50, used: 2, reserved: 3, remaining: 45, monthly: false })
+    expect((await listCustomers(db, 'company')).items[0]).toMatchObject({ balance: { total: { remaining: 29 } }, images: { limit: 50, remaining: 45 } })
+
+    await updateCustomer(db, 'company', id, input({ access: unlimited, imageMonthlyLimit: 20 }))
+    expect((await getCustomer(db, 'company', id)).images).toMatchObject({ limit: 20, used: 7, remaining: 13, monthly: true })
+    expect((await listCustomers(db, 'company')).items[0]!.images).toEqual({ limit: 20, remaining: 13 })
+    // Không cho tạo ảnh, hoặc không giới hạn: không có thanh hạn mức ảnh.
+    await updateCustomer(db, 'company', id, input({ access: unlimited, allowImages: false, imageMonthlyLimit: null }))
+    expect(await getCustomer(db, 'company', id)).toMatchObject({ allowImages: false, images: null })
+    await updateCustomer(db, 'company', id, input({ access: unlimited, allowImages: true, imageMonthlyLimit: null }))
+    expect((await getCustomer(db, 'company', id)).images).toBeNull()
+    expect((await listCustomers(db, 'company')).items[0]!.images).toBeNull()
   })
 
   it('chỉ xóa khi không còn website và bài viết', async () => {

@@ -49,7 +49,9 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewRewrite>>>()
   const [quoting, check] = useTransition()
   const [auto, setAuto] = useState(false)
+  const [useExtra, setUseExtra] = useState(true)
   const quote = preview?.quote
+  const planShort = !!quote?.extra?.hold && !useExtra
   const formId = useId()
   const danger = ['delete', 'cancel', 'unpublish'].includes(operation)
   const title = label ?? labels[operation]
@@ -59,7 +61,11 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
   function loadQuote(withImages: boolean) {
     setPreview(undefined)
     check(async () => {
-      try { setPreview(await previewRewrite(ids[0]!, withImages)) }
+      try {
+        const next = await previewRewrite(ids[0]!, withImages)
+        setPreview(next)
+        setUseExtra(next.quote?.extra?.use ?? true)
+      }
       catch { setPreview({ error: 'Chưa kiểm tra được hạn mức. Đóng và thử lại sau.' }) }
     })
   }
@@ -113,7 +119,7 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
       actions={<>
         <Button icon={errors.length ? <X /> : <ChevronLeft16 />} variant="secondary" disabled={pending} onClick={close}>{errors.length ? 'Đóng' : 'Quay lại'}</Button>
         {!errors.length && <Button icon={<Icon />} type="submit" form={formId} variant={danger ? 'danger' : 'primary'} loading={pending}
-          disabled={operation === 'rewrite' && (quoting || !quote)}>{title}</Button>}
+          disabled={operation === 'rewrite' && (quoting || !quote || planShort)}>{title}</Button>}
       </>}>
       <form id={formId} className="stack" onSubmit={e => { e.preventDefault(); run(new FormData(e.currentTarget)) }}>
         {done && <p role="status">{done}</p>}
@@ -133,7 +139,10 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
                 <p>Viết bằng {quote.textModel} · {quote.ownText ? 'key riêng' : 'key hệ thống'}.
                   {quote.images > 0 && <> Tạo {quote.images} ảnh bằng {quote.imageModel} · {quote.ownImage ? 'key riêng' : 'key hệ thống'}.</>}</p>
                 {(own || quote.ownText || quote.ownImage) && <p>Key riêng dùng kết nối mặc định trong <Link href="/goi-va-api-key">Gói & API key</Link>.</p>}
-                <Notice>{rewriteHold(quote.billing)}</Notice>
+                <Notice>{rewriteHold(quote.billing)}{!!quote.extra?.hold && useExtra && ` Lấy ${credit(quote.extra.hold, 'up')} Credit từ phần mua thêm.`}</Notice>
+                {quote.extra && <Checkbox name="extra" checked={useExtra} onChange={e => setUseExtra(e.target.checked)}
+                  description={quote.extra.hold ? `Credit của gói thiếu ${credit(quote.extra.hold, 'up')} cho lần viết này.` : 'Credit của gói đang đủ cho lần viết này.'}>Dùng Credit mua thêm khi gói không đủ</Checkbox>}
+                {planShort && <Notice tone="error">Credit của gói không đủ. Bật Dùng Credit mua thêm hoặc liên hệ công ty để gia hạn gói.</Notice>}
               </>}
             {quote?.canAutoDeliver ? <Checkbox name="auto" checked={auto} onChange={e => setAuto(e.target.checked)}>Tự gửi về website khi viết xong</Checkbox>
               : quote && <p>Bài sẽ được giữ trong CRM, không tự gửi về website.</p>}

@@ -113,6 +113,7 @@ export async function submitArticle(form: FormData): Promise<{ id?: string, erro
       key: source === 'service' ? { source: 'service' as const, model } : { source: 'own' as const, connectionId: model },
       ...imageChoice(form), ...(field('image') && imageSource === 'service' ? { imageModel: field('image') } : {}),
       ...(imageSource ? { imageSource } : {}),
+      ...(field('extra') === 'off' ? { useExtraCredits: false } : {}),
     }
     if (field('scheduled') && !input.scheduleAt) throw new UserError('invalid_input', 'Chọn ngày giờ hẹn.')
     options.requestHash = createHmac('sha256', env.encryptionKey)

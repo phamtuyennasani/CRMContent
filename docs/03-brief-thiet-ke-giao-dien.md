@@ -58,7 +58,7 @@ Cài đặt có hai phần: **Cơ bản** (email gửi OTP, lưu trữ dữ li�
 |---|---|
 | | Tổng quan · Lịch |
 | Nội dung | Bài viết · Giao bài · Từ khóa |
-| Khách hàng | Khách hàng · Website |
+| Khách hàng | Khách hàng · Gói dịch vụ · Website |
 | AI | Nhà cung cấp API · Bảng giá |
 | Hệ thống | Worker · Cài đặt |
 
@@ -117,7 +117,7 @@ Chỉ dùng đúng các nhãn này ở mọi màn hình.
 | **Chọn nhiều** | Chọn được qua nhiều trang, tối đa 100. Thanh thao tác chỉ hiện khi đã chọn. Hộp xác nhận liệt kê từng mục. Kết quả có thể thành công một phần, phải hiện lý do từng mục không xóa được |
 | **Nhãn trạng thái** | Theo mục 5. Trạng thái đang chạy có chuyển động nhẹ |
 | **Dòng thời gian bài viết** | Các bước viết và giao, bước hiện tại, giờ từng bước, lỗi tại đúng bước |
-| **Thanh hạn mức** | Ba phần: đã dùng, đang giữ, còn lại. Kèm ngày cấp lại |
+| **Thanh hạn mức** | Ba phần: đã dùng, đang giữ, còn lại. Kèm ngày gói hết hạn, hoặc ngày tự gia hạn |
 | **Ô hiện khóa bí mật** | Chỉ hiện một lần. Có nút sao chép. Không đóng khi bấm ra ngoài; phải bấm "Tôi đã lưu" |
 | **Danh sách việc cần làm** | Các bước cấu hình có trạng thái xong hoặc chưa và nút làm ngay |
 | **Hộp xác nhận xóa** | Nêu chính xác cái gì mất và cái gì được giữ |
@@ -221,7 +221,7 @@ Hai lựa chọn độc lập: **Viết ngay / Lên lịch**, và công tắc **
 
 | Nguồn | Ai dùng | Hiển thị |
 |---|---|---|
-| Hạn mức của gói | Khách có gói theo số bài hoặc Credit | Số còn lại trong ngày và trong tháng của thời điểm đã chọn |
+| Hạn mức của gói | Khách có gói theo số bài hoặc Credit | Số còn lại của gói phủ thời điểm đã chọn, ngày hết hạn hoặc ngày tự gia hạn, và số còn lại trong ngày nếu gói có giới hạn theo ngày |
 | Key đã lưu | Khách cá nhân đã lưu key | Chọn trong các key đã lưu, key mặc định chọn sẵn |
 | Nhập key cho bài này | Khách cá nhân; hoặc quản trị viết cho khách có gói "Chỉ dùng API key riêng" | Base URL (HTTPS), API key, rồi chọn model từ danh sách lấy về |
 
@@ -246,9 +246,10 @@ Hai lựa chọn độc lập: **Viết ngay / Lên lịch**, và công tắc **
 **Tình huống cần vẽ**
 - **Chưa cài API tạo ảnh: ẩn hẳn ô tạo ảnh**, không để ô bị khóa. Viết bằng key riêng thì xét theo model ảnh riêng của khách đó.
 - Ô tạo ảnh bị khóa, chỉ khi đã cài nhưng model ảnh chưa có giá mà khách dùng gói Credit.
-- Hết hạn mức tháng, hoặc hết hạn mức ngày.
+- Hết hạn mức của gói, hoặc hết giới hạn trong ngày.
 - Không đủ Credit cho model đã chọn: gợi ý đổi model, rút ngắn bài hoặc dùng key riêng.
-- Gói hết hiệu lực vào ngày đã chọn.
+- Credit của gói không đủ nhưng còn Credit mua thêm: hiện công tắc "Dùng Credit mua thêm" (mặc định bật) kèm số Credit gói còn thiếu. Tắt thì khóa nút viết, gợi ý bật lại, đổi model, giảm độ dài, hoặc hẹn sang ngày khác khi chỉ thiếu do giới hạn mỗi ngày.
+- Chưa có gói, hoặc gói hết hạn trước ngày đã chọn mà không bật tự gia hạn.
 - Mất kết nối khi gửi: "Chưa nhận được xác nhận. Giữ nguyên nội dung và bấm lại, hệ thống sẽ không tạo bài trùng."
 - Mở từ màn Từ khóa: đã điền sẵn từ khóa và ngôn ngữ, có ghi chú nguồn đề xuất.
 
@@ -339,27 +340,36 @@ Không có ở chế độ Chủ website.
 
 Không có ở chế độ Chủ website.
 
-**Danh sách:** tìm theo tên, email, điện thoại. Cột: khách hàng, gói, hạn mức còn lại tháng này **[MỚI]**, số website, số bài đã viết, trạng thái đăng nhập.
+**Danh sách:** tìm theo tên, email, điện thoại. Cột: khách hàng, gói, ngày hết hạn, hạn mức còn lại của gói **[MỚI]**, số website, số bài đã viết, trạng thái đăng nhập.
 
 **Chi tiết (trang riêng)**
 - Thông tin liên hệ, ghi chú, tài khoản đăng nhập.
-- Gói và thanh hạn mức hôm nay, tháng này. Model được phép, độ dài tối đa, thời gian hiệu lực, giá trị 1 Credit.
-- Tab: Website, Bài viết, Lịch sử hạn mức, Chi phí AI.
-- **Lịch sử hạn mức:** bài, website, ngày tính, số lượng, chi phí thật, trạng thái. Dòng "Chờ đối soát" có nút mở hộp **Đối soát Credit**: lý do (thiếu dữ liệu chi phí hoặc vượt khoản giữ), số AI báo, ô nhập "Tổng chi phí AI (đồng)", nút "Chốt chi phí". Chỉ chốt được một lần.
+- Gói đang dùng và thanh hạn mức: cả gói, ảnh trong gói nếu có cấp số ảnh, và hôm nay nếu gói giới hạn theo ngày. Số ngày còn lại, ngày hết hạn, model được phép, độ dài tối đa, giá bán 1 Credit. Công tắc **Tự gia hạn** của gói cuối cùng, bấm là đổi ngay, kèm ngày bắt đầu chu kỳ mới hoặc ngày ngừng dùng.
+- Nút **Đăng ký gói** (hoặc **Gia hạn / đổi gói** khi còn gói): chọn gói và xem trước ngày bắt đầu, ngày hết hạn. Khi khách còn gói, phải chọn **Nối tiếp** hoặc **Ngay bây giờ**; chọn ngay thì cảnh báo phần chưa dùng của gói cũ bị bỏ. Có công tắc **Tự gia hạn**, mặc định tắt với khách mới.
+- Gói Theo Credit có thêm thẻ **Credit mua thêm** với nút **Thêm Credit**: số Credit, số tiền (gợi ý theo giá bán 1 Credit, sửa được), ghi chú nội bộ. Khi còn số dư thì chọn được **Trừ bớt** để sửa lần nhập nhầm hoặc ghi lại tiền trả khách; phải nhập lý do và không trừ quá phần chưa dùng.
+- Tab: Website, Bài viết, Lịch sử hạn mức, Gói đã đăng ký (gói, thời gian, đã dùng, trạng thái, người đăng ký, nút dừng gói hoặc hủy gói chờ), Credit mua thêm (thời gian, số Credit, số tiền, ghi chú, người nhập), Chi phí AI.
+- **Lịch sử hạn mức:** bài, website, ngày tính, số lượng, chi phí thật, trạng thái. Dòng "Chờ đối soát" có nút mở hộp **Đối soát Credit**: lý do (thiếu dữ liệu chi phí hoặc vượt khoản giữ), số AI báo, ô nhập "Số Credit sẽ trừ", nút "Chốt Credit". Chỉ chốt được một lần.
 
 **Form thêm, sửa**
 - Tên (bắt buộc), email, điện thoại, ghi chú.
 - **Tài khoản đăng nhập** (bật hoặc tắt): tên đăng nhập 3–100 ký tự, mật khẩu 12–256 ký tự. Khi sửa: cho phép đăng nhập, đặt lại mật khẩu.
-- **Gói**, chọn một trong bốn. Mỗi lựa chọn có mô tả ngắn và chỉ hiện trường liên quan:
+- **Cách dùng**, chọn một trong ba. Mỗi lựa chọn có mô tả ngắn và chỉ hiện trường liên quan:
 
-| Gói | Trường |
+| Cách dùng | Trường |
 |---|---|
-| Chỉ dùng API key riêng | Không có |
-| Theo số bài | Số bài/tháng, số bài/ngày, model được phép, độ dài tối đa, hiệu lực từ, đến |
-| Theo Credit | Credit/tháng, Credit/ngày, số đồng cho 1 Credit, độ dài tối đa, hiệu lực từ, đến |
-| Không giới hạn **[MỚI]** | Độ dài tối đa, hiệu lực từ, đến. Dùng key của hệ thống, không trừ hạn mức, vẫn ghi chi phí AI |
+| Theo gói dịch vụ | Khi thêm khách: chọn gói để đăng ký luôn, hoặc để sau |
+| Chỉ dùng API key riêng | Số ảnh/tháng (không bắt buộc) |
+| Không giới hạn **[MỚI]** | Độ dài tối đa, hiệu lực từ, đến, số ảnh/tháng (không bắt buộc). Dùng key của hệ thống, không trừ hạn mức, vẫn ghi chi phí AI |
 
-**Cho phép tạo ảnh [MỚI]:** chỉ hiện khi công ty đã cài API tạo ảnh. Công tắc, mặc định bật. Ghi rõ: gói theo số bài không trừ thêm cho ảnh.
+**Cho phép tạo ảnh [MỚI]:** công tắc, mặc định bật, chỉ hiện khi công ty đã cài API tạo ảnh. Tắt thì khách không tạo được ảnh bằng API của công ty, dù gói có cấp ảnh.
+
+**Gói dịch vụ [MỚI]** (trang riêng, mục Khách hàng trên menu): danh sách gói công ty bán, gồm tên, thời hạn, hạn mức và số khách đang dùng. Form thêm, sửa:
+
+| Loại gói | Trường |
+|---|---|
+| Chung | Tên gói, số ngày sử dụng, giới hạn mỗi ngày (không bắt buộc), độ dài tối đa (không bắt buộc) |
+| Theo số bài | Số bài, số ảnh (0 là không cho tạo ảnh), model viết bài được dùng, model tạo ảnh được dùng (bắt buộc khi có cấp ảnh). Bài và ảnh tính riêng |
+| Theo Credit | Số Credit, giá bán 1 Credit. Không chọn model: khách dùng được mọi model có giá Credit |
 
 Chỉ xóa được khách khi không còn website và bài viết.
 
@@ -413,7 +423,7 @@ Mỗi kết nối hiển thị tên, Base URL, key đã che và trạng thái (H
 - **Cập nhật API viết bài** và **Cập nhật API tạo ảnh** mở hai biểu mẫu độc lập. Cho phép trùng tên giữa hai loại API. Cần nhập key khi đổi Base URL.
 - Mỗi kết nối có công tắc bật tắt riêng. Trong **Quản lý model**, bấm **Kiểm tra kết nối** hoặc **Chọn model** để lấy lại danh sách từ nhà cung cấp. Model đang dùng mà nhà cung cấp không còn liệt kê thì hiện nhãn "Không còn trong danh sách", không tự tắt hay xóa.
 - **Bảng model:** tên hiển thị, mã model, bật/tắt, "Kiểm tra model", sửa tên, xóa. Chế độ Công ty có thêm cột giá hiện tại (`In 4.000 ₫ · Out 16.000 ₫` hoặc `10.000 ₫ / 1M token`) hoặc "Chưa có giá".
-- Chế độ Công ty: model chưa có giá thì **không dùng được với gói Credit**. Phải hiện cảnh báo này ngay tại dòng model, kèm nút "Nhập giá".
+- Chế độ Công ty: model chưa có giá Credit thì **không dùng được với gói Credit**. Phải hiện cảnh báo này ngay tại dòng model, kèm nút "Đặt giá".
 - **Model tạo ảnh** có thêm kích thước ảnh. "Kiểm tra model" hiện ảnh thử, và phải hỏi trước vì có tính phí.
 - **Giới hạn** (đóng sẵn): số yêu cầu đồng thời, yêu cầu/phút, token/phút.
 
@@ -421,7 +431,7 @@ Chưa có nhà cung cấp nào thì nút "Viết bài" dẫn về màn này. V�
 
 ### 7.12 Bảng giá (quản trị, chỉ ở chế độ Công ty)
 
-Dùng để tính Credit và chi phí AI. Khách cá nhân không thấy giá. Form thêm API key riêng của khách không có phần giá.
+Trang có hai thẻ. **Giá Credit** (mặc định) liệt kê mọi model, mỗi model một giá: số Credit cho 1 triệu token hoặc cho 1 ảnh. **Giá vốn AI** là giá tiền trả nhà cung cấp, chỉ để báo cáo chi phí, theo mô tả bên dưới. Khách cá nhân thấy giá Credit của model được dùng, không thấy giá vốn. Form thêm API key riêng của khách không có phần giá.
 
 - Giá theo phiên bản: **không sửa**, chỉ thêm phiên bản mới có ngày hiệu lực.
 - Cột: model, nhà cung cấp, hiệu lực từ, cách tính, giá In, giá Out hoặc giá chung, nguồn công bố. Cần phân biệt giá đang áp dụng, giá sắp áp dụng và giá cũ **[MỚI]**.
@@ -462,7 +472,8 @@ Hai tab đầu có nút "Điền mặc định".
 
 ### 7.15 Gói & API key (khách cá nhân)
 
-- **Gói:** loại gói, hạn mức ngày và tháng, đã dùng, đang giữ, còn lại, ngày cấp lại, hiệu lực, model được dùng.
+- **Gói:** tên gói, số bài hoặc Credit, số ảnh, đã dùng, đang giữ, còn lại, số ngày còn lại, ngày hết hạn hoặc ngày tự gia hạn, gói tiếp theo nếu đã gia hạn, model được dùng. Khách không tự bật, tắt tự gia hạn được. Khách đã mua thêm Credit thì thấy riêng số dư này.
+- **Credit đã mua thêm:** ngày, số Credit, số tiền. Không hiện ghi chú và người nhập của công ty.
 - **Lịch sử sử dụng:** bài, ngày, số bài hoặc Credit đã trừ **[MỚI]**.
 - **API key riêng:** lưu được nhiều key **[MỚI]**, form gồm tên nhà cung cấp, Base URL, API key như mục 7.11, rồi chọn model viết bài hoặc model tạo ảnh. Đặt một key mặc định cho mỗi loại. Thêm, thay, xóa. Key không hiện lại sau khi lưu. Ghi rõ: dùng key riêng không trừ hạn mức; thay hoặc xóa key thì phải cấp quyền lại cho widget.
 
@@ -481,6 +492,7 @@ Cửa sổ này mở bên trong trang quản trị của **website khác**. Nó 
 - Số bài hoặc Credit còn lại. "Dùng key riêng" và chọn nguồn key (Key trên website, Key đã lưu trong CRM).
 - Ngôn ngữ bản gốc và các ngôn ngữ sẽ dịch (chỉ hiển thị).
 - Model, từ khóa, giọng văn, phong cách, độ dài, hướng dẫn thêm, dùng dữ liệu tìm kiếm web, tạo ảnh **[MỚI]** (chỉ hiện khi đã cài API tạo ảnh). Nút "Viết ngay".
+- "Dùng Credit mua thêm": chỉ hiện khi Credit của gói không đủ cho bài và khách còn Credit mua thêm.
 
 **Màn 2. Đang viết**
 - Bước hiện tại trong 5 bước (6 bước nếu tạo ảnh), thời gian đã chờ. Không có phần trăm chính xác.
@@ -501,10 +513,10 @@ Dùng thống nhất ở mọi màn hình để bản thiết kế đọc như t
 
 **Khách hàng**
 
-| Tên | Gói | Tháng này | Website |
+| Tên | Gói | Trong gói | Website |
 |---|---|---|---|
-| Nội thất Mộc An | 200.000 Credit/tháng | Dùng 128.450 · giữ 3.000 · còn 68.550 | mocan.example |
-| Nha khoa Sen Việt | 300 bài/tháng | Dùng 186 · giữ 4 · còn 110 | nhakhoasen.example, sendental.example |
+| Nội thất Mộc An | 200.000 Credit · 30 ngày | Dùng 128.450 · giữ 3.000 · còn 68.550 | mocan.example |
+| Nha khoa Sen Việt | 300 bài · 30 ngày | Dùng 186 · giữ 4 · còn 110 | nhakhoasen.example, sendental.example |
 | Cà phê Đồi Gió | Key riêng | Không theo dõi | doigio.example |
 
 **Bài viết**
@@ -540,7 +552,7 @@ Gửi lần lượt. Duyệt xong đợt trước rồi mới sang đợt sau.
 
 ### Đợt 4. Khách hàng và website
 
-> Thiết kế 7.9 Khách hàng (danh sách, chi tiết, form với 4 loại gói, Đối soát Credit) và 7.10 Website (danh sách, chi tiết với danh sách việc cần làm, các hộp thoại cấp token và khóa, hướng dẫn tích hợp). Vẽ website mới tạo chưa cấu hình gì và website đã sẵn sàng.
+> Thiết kế 7.9 Khách hàng (danh sách, chi tiết, form với 3 cách dùng, đăng ký gói, Gói dịch vụ, Đối soát Credit) và 7.10 Website (danh sách, chi tiết với danh sách việc cần làm, các hộp thoại cấp token và khóa, hướng dẫn tích hợp). Vẽ website mới tạo chưa cấu hình gì và website đã sẵn sàng.
 
 ### Đợt 5. AI và từ khóa
 

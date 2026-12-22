@@ -49,7 +49,7 @@ export async function manageArticles(operation: Operation, ids: string[], form: 
         if (instructions.length > 4000) throw new UserError('invalid_input', 'Hướng dẫn viết lại tối đa 4.000 ký tự.')
         const created = await rewriteJob(db, actor, id, {
           autoDeliver: quote.canAutoDeliver && form.has('auto'), ...(instructions && { instructions }),
-          generateImages, expectedBilling: quote.billing,
+          generateImages, expectedBilling: quote.billing, ...(quote.extra ? { useExtraCredits: form.has('extra') } : {}),
         })
         result.newId = created.jobId
       } else if (operation === 'copy') {

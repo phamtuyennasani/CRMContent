@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, expect, it, test } from 'vitest'
 import { createConnection } from 'mysql2/promise'
-import { latestMigration, schemaVersion, createDatabase } from '../src/index.ts'
+import { latestMigration, schemaVersion, sql, createDatabase } from '../src/index.ts'
 import { migrate, migrationsDir, pendingMigrations } from '../src/migrate.ts'
 import { describeDb, emptyDatabase } from './helpers.ts'
 
@@ -28,7 +28,7 @@ describeDb('migrate', { timeout: 90_000 }, () => {
     expect(await schemaVersion(db)).toBe(latestMigration)
     const tables = await db.selectFrom('information_schema.tables' as never).select('table_name' as never)
       .where('table_schema' as never, '=', new URL(url).pathname.slice(1) as never).execute()
-    expect(tables.length).toBe(37)
+    expect(tables.length).toBe(40)
     await db.destroy()
   })
 
@@ -114,6 +114,82 @@ describeDb('migrate', { timeout: 90_000 }, () => {
       expect(await db.selectFrom('keyword_requests').selectAll().execute()).toEqual([
         { site_id: 'site', client_request_id: 'req', analysis_id: 'analysis', request_hash: 'hash' },
       ])
+    } finally { await db.destroy() }
+  })
+
+  it('khách gói theo số bài đang được tạo ảnh giữ quyền dùng các model ảnh đang bật', async () => {
+    const url = await emptyDatabase()
+    const dir = await mkdtemp(join(tmpdir(), 'crm-migrations-'))
+    temp.push(dir)
+    for (const file of await readdir(migrationsDir())) {
+      if (file.endsWith('.sql') && file < '0018_') await cp(join(migrationsDir(), file), join(dir, file))
+    }
+    await migrate(url, dir)
+    const db = createDatabase(url)
+    try {
+      await db.insertInto('ai_providers').values((['text', 'image'] as const).map(code => ({
+        code, purpose: code, display_name: code, api_key_encrypted: 'x', base_url: 'https://example.com/v1',
+      }))).execute()
+      await db.insertInto('ai_models').values([
+        { code: 'chu', provider_code: 'text', purpose: 'text', display_name: 'T', upstream_model: 't' },
+        { code: 'anh', provider_code: 'image', purpose: 'image', display_name: 'I', upstream_model: 'i' },
+        { code: 'tat', provider_code: 'image', purpose: 'image', display_name: 'O', upstream_model: 'o', enabled: 0 },
+      ]).execute()
+      const plan = { key_mode: 'service' as const, quota_mode: 'articles' as const, daily_limit: 1, monthly_limit: 1 }
+      await db.insertInto('customers').values([
+        { id: 'bai', name: 'A', ...plan, allow_images: 1 }, { id: 'khong-anh', name: 'B', ...plan, allow_images: 0 },
+        { id: 'credit', name: 'C', ...plan, quota_mode: 'credits', credit_value_vnd: 1, allow_images: 1 },
+        { id: 'rieng', name: 'D', key_mode: 'own', quota_mode: 'articles', allow_images: 1 },
+      ]).execute()
+      await db.insertInto('customer_models').values({ customer_id: 'bai', model_code: 'chu' }).execute()
+      await migrate(url)
+      expect(await db.selectFrom('customer_models').selectAll().orderBy('model_code').execute())
+        .toEqual([{ customer_id: 'bai', model_code: 'anh' }, { customer_id: 'bai', model_code: 'chu' }])
+    } finally { await db.destroy() }
+  })
+
+  it('hạn mức tháng cũ chuyển thành gói 30 ngày, giữ phần đã dùng trong tháng này', async () => {
+    const url = await emptyDatabase()
+    const dir = await mkdtemp(join(tmpdir(), 'crm-migrations-'))
+    temp.push(dir)
+    for (const file of await readdir(migrationsDir())) {
+      if (file.endsWith('.sql') && file < '0021_') await cp(join(migrationsDir(), file), join(dir, file))
+    }
+    await migrate(url, dir)
+    const db = createDatabase(url)
+    try {
+      await sql`INSERT INTO ai_providers (code, purpose, display_name, api_key_encrypted, base_url) VALUES
+        ('text', 'text', 'T', 'x', 'https://example.com/v1'), ('image', 'image', 'I', 'x', 'https://example.com/v1')`.execute(db)
+      await sql`INSERT INTO ai_models (code, provider_code, purpose, display_name, upstream_model) VALUES ('chu', 'text', 'text', 'T', 't'), ('anh', 'image', 'image', 'I', 'i')`.execute(db)
+      const soon = new Date(Math.floor(Date.now() / 1000) * 1000 + 5 * 86_400_000)
+      await sql`INSERT INTO customers (id, name, key_mode, quota_mode, daily_limit, monthly_limit, credit_value_vnd, max_length, allow_images, image_monthly_limit, starts_at, ends_at) VALUES
+        ('bai', 'A', 'service', 'articles', 30, 30, NULL, 900, 1, 50, NULL, NULL),
+        ('khong-anh', 'B', 'service', 'articles', 2, 30, NULL, NULL, 0, NULL, NULL, ${soon}),
+        ('credit', 'C', 'service', 'credits', 100, 1000, 500, NULL, 1, NULL, ${soon}, NULL),
+        ('rieng', 'D', 'own', 'articles', NULL, NULL, NULL, NULL, 1, NULL, NULL, NULL),
+        ('tu-do', 'E', 'service', 'unlimited', NULL, NULL, NULL, NULL, 1, 9, NULL, NULL)`.execute(db)
+      await sql`INSERT INTO customer_models (customer_id, model_code) VALUES ('bai', 'chu'), ('bai', 'anh')`.execute(db)
+      const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10)
+      await sql`INSERT INTO quota_reservations (id, customer_id, job_id, charge_key, quota_mode, quota_day, status, amount) VALUES
+        ('nay', 'bai', 'a', 'article', 'articles', ${today}, 'used', 1), ('anh', 'bai', 'a', 'images', 'images', ${today}, 'used', 2),
+        ('cu', 'bai', 'b', 'article', 'articles', '2020-01-15', 'used', 1), ('tu-do', 'tu-do', 'c', 'images', 'images', ${today}, 'used', 2)`.execute(db)
+      await migrate(url)
+
+      const rows = new Map((await db.selectFrom('subscriptions').selectAll().execute()).map(row => [row.customer_id, row]))
+      expect([...rows.keys()].sort()).toEqual(['bai', 'credit', 'khong-anh'])
+      expect(rows.get('bai')).toMatchObject({ kind: 'articles', days: 30, quantity: 30, daily_limit: null, image_limit: 50, max_length: 900, text_models: ['chu'], image_models: ['anh'], auto_renew: 1 })
+      expect(rows.get('khong-anh')).toMatchObject({ daily_limit: 2, image_limit: 0, ends_at: soon, auto_renew: 0 })
+      expect(rows.get('credit')).toMatchObject({ kind: 'credits', quantity: 1000, daily_limit: 100, image_limit: null, credit_value_vnd: 500, starts_at: soon, text_models: [] })
+      const lasting = (id: string, from: number) => (rows.get(id)!.ends_at.getTime() - from) / 86_400_000
+      expect(lasting('bai', Date.now())).toBeCloseTo(30, 2)
+      expect(lasting('credit', soon.getTime())).toBe(30)
+      expect(await db.selectFrom('customers').select(['id', 'quota_mode', 'allow_images']).orderBy('id').execute()).toEqual([
+        { id: 'bai', quota_mode: 'subscription', allow_images: 1 }, { id: 'credit', quota_mode: 'subscription', allow_images: 1 },
+        { id: 'khong-anh', quota_mode: 'subscription', allow_images: 1 }, { id: 'rieng', quota_mode: 'articles', allow_images: 1 },
+        { id: 'tu-do', quota_mode: 'unlimited', allow_images: 1 },
+      ])
+      expect(await db.selectFrom('quota_reservations').select('id').where('subscription_id', '=', rows.get('bai')!.id).orderBy('id').execute()).toEqual([{ id: 'anh' }, { id: 'nay' }])
+      expect(await db.selectFrom('quota_reservations').select('id').where('subscription_id', 'is', null).orderBy('id').execute()).toEqual([{ id: 'cu' }, { id: 'tu-do' }])
     } finally { await db.destroy() }
   })
 

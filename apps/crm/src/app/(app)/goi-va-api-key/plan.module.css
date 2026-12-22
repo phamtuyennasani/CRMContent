@@ -1,5 +1,7 @@
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
-.keys { display: grid; gap: 12px; min-width: 0; }
+.keys, .side { display: grid; gap: 12px; min-width: 0; }
+.side { gap: 20px; }
+.side small { display: block; font: var(--type-small); color: var(--ink-3); }
 .keys header { display: flex; justify-content: space-between; align-items: start; gap: 8px; flex-wrap: wrap; }
 .keys > header { align-items: center; }
 .keys > header h2, .history header h2 { font: var(--type-card); }

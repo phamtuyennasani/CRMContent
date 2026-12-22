@@ -1,7 +1,7 @@
 import 'server-only'
 import { resolve } from 'node:path'
 import { applyMode, ensureEncryptionContext, loadEnv, loadEnvFile, SystemError, type Env } from '@crm/core'
-import { createDatabase, latestMigration, schemaVersion, type Database } from '@crm/db'
+import { createDatabase, latestMigration, schemaBehind, schemaVersion, type Database } from '@crm/db'
 
 interface Runtime { env: Env, db: Database }
 
@@ -16,11 +16,12 @@ async function boot(): Promise<Runtime> {
   const db = createDatabase(env.databaseUrl)
   try {
     const version = await schemaVersion(db)
-    if (version !== latestMigration) {
+    if (schemaBehind(version)) {
       throw new SystemError('mode_missing', version
         ? `Database đang ở phiên bản ${version}, CRM cần ${latestMigration}. Chạy "pnpm crm setup".`
         : 'Database chưa có bảng. Chạy "pnpm crm setup" trước.')
     }
+    if (version !== latestMigration) console.warn(`Database đang ở phiên bản ${version}, mới hơn bản CRM này (${latestMigration}). CRM vẫn chạy; hãy sớm lên lại bản mới.`)
     await ensureEncryptionContext(db, env.encryptionKey, { initialize: true })
     const change = await applyMode(db, env.mode)
     if (change.previous && change.previous !== change.current) console.log(`Đã đổi chế độ: ${change.previous} → ${change.current}`)

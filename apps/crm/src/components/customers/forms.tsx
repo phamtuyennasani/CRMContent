@@ -129,7 +129,7 @@ export function Confirm({ title, action, children, label, danger = true, ...butt
 }
 
 // Props mà Field gắn thêm cho ô nhập: id, required, aria-invalid, aria-describedby.
-type FieldInput = Pick<ComponentProps<'input'>, 'id' | 'required' | 'aria-invalid' | 'aria-describedby'> & { name: string }
+type FieldInput = Pick<ComponentProps<'input'>, 'id' | 'required' | 'placeholder' | 'onChange' | 'aria-invalid' | 'aria-describedby'> & { name: string }
 
 export function IntegerInput({ value, suffix, ...props }: FieldInput & { value?: number | null, suffix?: string }) {
   return <TextInput {...props} defaultValue={value == null ? '' : number(value)} inputMode="numeric"

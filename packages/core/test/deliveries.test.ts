@@ -22,6 +22,7 @@ import { claimJob, runJob, type WriterContext } from '../src/jobs/writer.ts'
 import { createSite, issueWebhookSecret, type SiteContext } from '../src/sites/sites.ts'
 import { applyMode } from '../src/system.ts'
 import { startFakeOpenAi, type ChatBody, type FakeOpenAi } from './fake-openai.ts'
+import { customerWithPackage } from './subscription-fixture.ts'
 
 test('chữ ký webhook khớp cách website PHP kiểm tra', () => {
   const message = { secret: 'khoa-webhook', timestamp: '1760000000', event: 'article.ready' as const, eventId: 'e1', jobId: 'j1', clientRequestId: 'r1', body: '[{"Title":"A"}]' }
@@ -39,7 +40,6 @@ test('xác nhận của website', () => {
 })
 
 const encryptionKey = Buffer.alloc(32, 9)
-const terms = { maxLength: null, startsAt: null, endsAt: null }
 
 interface Received { headers: IncomingHttpHeaders, body: string }
 
@@ -101,8 +101,8 @@ describeDb('gửi bài về website', () => {
     const provider = await connectProvider(ai, { name: 'Fake', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
     const [model] = await addModels(ai, provider.code, 'text', ['gpt-4o-mini'])
     const studio = await connectProvider(ai, { purpose: 'image', name: 'Fake', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
-    await addModels(ai, studio.code, 'image', ['gpt-image-1'])
-    customerId = await createCustomer(db, 'company', { name: 'Khách', plan: { kind: 'articles', dailyLimit: 20, monthlyLimit: 100, models: [model!], ...terms } })
+    const imageModels = await addModels(ai, studio.code, 'image', ['gpt-image-1'])
+    customerId = await customerWithPackage(db, { kind: 'articles', quantity: 100, models: [model!], imageModels })
     const sites: SiteContext = { db, encryptionKey, sitePolicy: { allowPrivate: true } }
     siteId = await createSite(sites, { mode: 'company', customerId: null }, { customerId, name: 'Blog', domain: 'anphat.vn', webhookUrl: hookUrl })
     secret = await issueWebhookSecret(sites, { mode: 'company', customerId: null }, siteId)
@@ -258,7 +258,7 @@ describeDb('gửi bài về website', () => {
     const jobId = await written()
     expect((await getJob(db, admin, jobId, 'https://crm.test')).sendAction).toBe('send')
     expect(await db.selectFrom('deliveries').select('id').execute()).toEqual([])
-    const other: Actor = { mode: 'company', role: 'customer', customerId: await createCustomer(db, 'company', { name: 'Khác', plan: { kind: 'own' } }) }
+    const other: Actor = { mode: 'company', role: 'customer', customerId: await createCustomer(db, 'company', { name: 'Khác', access: { kind: 'own' } }) }
     await expect(sendArticle(db, other, jobId)).rejects.toMatchObject({ code: 'not_found' })
     await expect(sendArticle(db, admin, jobId, { retry: true })).rejects.toMatchObject({ code: 'conflict' })
     const sent = await sendArticle(db, admin, jobId)

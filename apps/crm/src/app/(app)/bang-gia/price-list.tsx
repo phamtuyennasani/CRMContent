@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { PriceListItem } from '@crm/core'
 import { routes } from '@crm/core/mode'
 import { Plus, Search17, Tag, X } from '@/components/icons'
@@ -30,7 +30,7 @@ function Source({ url }: { url: string | null }) {
   }
 }
 
-export function PriceList({ data, initial }: { data: PricingData, initial: string | null }) {
+export function PriceList({ data, initial, tabs }: { data: PricingData, initial: string | null, tabs: ReactNode }) {
   const router = useAppRouter()
   const [query, setQuery] = useState('')
   const [provider, setProvider] = useState('')
@@ -49,13 +49,14 @@ export function PriceList({ data, initial }: { data: PricingData, initial: strin
   const copy = selected.length === 1 ? rows.find(row => row.id === selected[0]) : null
   const close = () => {
     setDrawer(null)
-    if (initial !== null) router.replace(routes.pricing, { scroll: false })
+    if (initial !== null) router.replace(routes.pricing + '?tab=von', { scroll: false })
   }
   const toggle = (id: string) => setSelected(old => old.includes(id) ? old.filter(item => item !== id) : [...old, id])
   return (
     <div className={styles.page}>
-      <PageHeader title="Bảng giá" description="Giá dùng để tính Credit và chi phí AI. Để đổi giá, thêm phiên bản mới và chọn ngày hiệu lực."
+      <PageHeader title="Bảng giá" description="Giá vốn là tiền công ty trả nhà cung cấp, dùng cho báo cáo chi phí AI. Để đổi giá, thêm phiên bản mới và chọn ngày hiệu lực."
         actions={<Button icon={<Plus />} onClick={() => setDrawer('new')}>Thêm phiên bản giá</Button>} />
+      <div className={common.tabs}>{tabs}</div>
       <div className={common.filter}>
         <TextInput icon={<Search17 />} type="search" aria-label="Lọc theo mã model" placeholder="Lọc theo mã model" value={query}
           onChange={event => { setQuery(event.target.value); setSelected([]) }} />

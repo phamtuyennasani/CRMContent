@@ -5,13 +5,13 @@ import { availableModels } from '../ai/providers.ts'
 import { digest } from '../crypto.ts'
 import { notFound, UserError } from '../errors.ts'
 import type { CrmMode, Role } from '../mode.ts'
-import { articleLength, planActive, planOf, type Plan } from '../customers/plan.ts'
+import { articleLength, inactiveMessage, modelAllowed, planActive } from '../customers/plan.ts'
+import { customerAccess } from '../customers/subscriptions.ts'
 import {
   creditHold, defaultImageOptions, imageCount, imageCreditHold, imageGrantOf, maxInlineImages, releaseQuota, reserveImages, reserveQuota, settleCredits,
   type CreditHold, type ImageGrant, type ImageOptions,
 } from '../customers/quota.ts'
 import { languageTag, type LanguageConfig, type TranslationSource } from '../writing/languages.ts'
-import { jobCostVnd } from './cost.ts'
 import { keywordBrief } from '../keywords/service.ts'
 
 /**
@@ -49,6 +49,8 @@ export interface CreateJobInput {
   imageModel?: string
   /** Nguồn ảnh: API của công ty, hoặc key ảnh riêng mặc định của khách. Bỏ trống: theo nguồn viết bài. */
   imageSource?: 'service' | 'own'
+  /** false: không lấy Credit mua thêm khi Credit của gói không đủ. Lưu theo bài, áp dụng cả khi đổi giờ và tạo lại ảnh. */
+  useExtraCredits?: boolean
   /** Idempotency-Key. Gửi lại cùng mã và cùng nội dung thì trả về bài cũ. */
   clientRequestId?: string
 }
@@ -152,9 +154,8 @@ type JobSources = Pick<CreateJobInput, 'key' | 'length' | 'generateImages' | 'im
 
 async function resolveKeys(db: Database | Tx, mode: CrmMode, customerId: string, input: JobSources, when: Date, options: CreateOptions,
   images: ImageOptions | null, previousQuotaMode?: Resolved['quotaMode']): Promise<Resolved> {
-  const customer = await db.selectFrom('customers').selectAll().where('id', '=', customerId).executeTakeFirstOrThrow()
-  const models = (await db.selectFrom('customer_models').select('model_code').where('customer_id', '=', customerId).execute()).map(row => row.model_code)
-  const plan: Plan = planOf(customer, models, mode)
+  const access = await customerAccess(db, mode, customerId, when)
+  const plan = access.plan
   if (mode === 'company' && previousQuotaMode && previousQuotaMode !== plan.kind) {
     throw new UserError('conflict', 'Gói viết bài đã thay đổi. Hãy tạo lịch mới để dùng gói hiện tại.', 'quota_mode_changed')
   }
@@ -175,8 +176,8 @@ async function resolveKeys(db: Database | Tx, mode: CrmMode, customerId: string,
     text = { keyMode: 'own', quotaMode: null, providerCode: ownProviderCode, modelCode: connection.model, connection: connection.connection_encrypted }
     ownText = true
   } else {
-    if (plan.kind === 'own') throw new UserError('not_allowed', 'Gói của khách chỉ dùng API key riêng. Chọn key riêng hoặc đổi gói.', 'service_not_allowed')
-    if (!planActive(plan, when)) throw new UserError('not_allowed', 'Ngày viết nằm ngoài thời hạn gói.', 'package_inactive')
+    if (plan.kind === 'own') throw new UserError('not_allowed', 'Khách chỉ dùng API key riêng. Chọn key riêng hoặc đăng ký gói.', 'service_not_allowed')
+    if (plan.kind === 'none' || !planActive(plan, when)) throw new UserError('not_allowed', inactiveMessage(plan), 'package_inactive')
     if (plan.maxLength !== null && words > plan.maxLength) {
       throw new UserError('not_allowed', `Gói hiện tại cho phép tối đa ${plan.maxLength.toLocaleString('vi-VN')} từ mỗi bài.`, 'length_limit', { max_length: plan.maxLength })
     }
@@ -185,7 +186,7 @@ async function resolveKeys(db: Database | Tx, mode: CrmMode, customerId: string,
     const wanted = input.key.model
     const model = wanted ? available.find(item => item.code === wanted) : available.find(item => item.isDefault) ?? available[0]
     if (!model) throw new UserError('not_available', 'Model này không tồn tại hoặc đang tắt.', 'model_unavailable', { model: wanted })
-    if (plan.kind === 'articles' && !plan.models.includes(model.code)) throw new UserError('not_allowed', 'Gói hiện tại chưa được dùng model này.', 'model_not_allowed')
+    if (!modelAllowed(plan, model)) throw new UserError('not_allowed', 'Gói hiện tại chưa được dùng model này.', 'model_not_allowed')
     text = { keyMode: 'service', quotaMode: plan.kind, providerCode: model.providerCode, modelCode: model.code, connection: null }
   }
 
@@ -204,12 +205,16 @@ async function resolveKeys(db: Database | Tx, mode: CrmMode, customerId: string,
       if (!own) throw new UserError('not_available', 'Chưa có API key tạo ảnh riêng. Thêm key tạo ảnh hoặc bỏ chọn "Tạo ảnh".', 'images_not_available')
       image = { providerCode: ownProviderCode, modelCode: own.model, connection: own.connection_encrypted }
     } else {
-      grant = imageGrantOf(mode, customer, when)
+      grant = imageGrantOf(mode, access, when)
       if (grant.kind === 'none') throw new UserError('not_allowed', 'Khách hàng chưa được cấp quyền tạo ảnh bằng API của công ty.', 'images_not_allowed')
       const available = await availableModels(db, 'image')
       if (!available.length) throw new UserError('not_available', 'Chưa cài model tạo ảnh.', 'images_not_available')
-      const picked = input.imageModel ? available.find(item => item.code === input.imageModel) : available.find(item => item.isDefault) ?? available[0]
+      // Không chỉ định model: lấy model mặc định trong các model gói được dùng.
+      const allowed = available.filter(item => modelAllowed(plan, item))
+      if (!allowed.length) throw new UserError('not_allowed', 'Gói hiện tại chưa có model tạo ảnh nào được dùng.', 'images_not_allowed')
+      const picked = input.imageModel ? available.find(item => item.code === input.imageModel) : allowed.find(item => item.isDefault) ?? allowed[0]
       if (!picked) throw new UserError('not_available', 'Model ảnh này không tồn tại hoặc đang tắt.', 'model_unavailable', { model: input.imageModel })
+      if (!allowed.includes(picked)) throw new UserError('not_allowed', 'Gói hiện tại chưa được dùng model ảnh này.', 'model_not_allowed')
       image = { providerCode: picked.providerCode, modelCode: picked.code, connection: null }
     }
   }
@@ -222,10 +227,10 @@ async function resolveKeys(db: Database | Tx, mode: CrmMode, customerId: string,
   // 3. Hạn mức: Credit của bài (kèm ảnh của công ty), Credit chỉ cho ảnh, hoặc số ảnh tháng này.
   let credit: CreditHold | undefined
   if (text.keyMode === 'service' && plan.kind === 'credits') {
-    credit = await creditHold(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, words, textModel: text.modelCode,
-      imageModel: serviceImage?.modelCode ?? null, ...(images ? { images: imageTotal } : {}), at: when })
+    credit = await creditHold(db, { maxLength: plan.maxLength, words, textModel: text.modelCode,
+      imageModel: serviceImage?.modelCode ?? null, ...(images ? { images: imageTotal } : {}) })
   } else if (serviceImage && grant.kind === 'credits') {
-    credit = await imageCreditHold(db, { creditValueVnd: grant.creditValueVnd, imageModel: serviceImage.modelCode, images: imageTotal, at: when })
+    credit = await imageCreditHold(db, { imageModel: serviceImage.modelCode, images: imageTotal })
   }
   const expected = options.expectedQuota
   if (expected && text.keyMode === 'service' && (expected.mode !== plan.kind
@@ -252,10 +257,10 @@ export async function quoteJob(db: Database, actor: Actor, customerId: string, i
   return (await resolveKeys(db, actor.mode, customerId, input, at, options, resolveImageOptions(input))).billing
 }
 
-async function reserveJob(tx: Tx, mode: CrmMode, customerId: string, jobId: string, when: Date, resolved: Resolved) {
+async function reserveJob(tx: Tx, mode: CrmMode, customerId: string, jobId: string, when: Date, resolved: Resolved, useExtra: boolean) {
   // Bài viết bằng key riêng nhưng ảnh dùng Credit của công ty vẫn cần giữ trước tiền ảnh.
   if (resolved.billing.articles || resolved.credit) {
-    await reserveQuota(tx, { customerId, jobId, when, keyMode: 'service', credit: resolved.credit })
+    await reserveQuota(tx, { customerId, jobId, when, keyMode: 'service', credit: resolved.credit, useExtra })
   }
   if (resolved.billing.imageQuota) {
     await reserveImages(tx, mode, { customerId, jobId, count: resolved.billing.imageQuota, when })
@@ -279,7 +284,7 @@ export async function repriceSchedule(tx: Tx, mode: CrmMode, job: Selectable<DB[
   }, resolveImageOptions(input), job.quota_mode)
   await tx.deleteFrom('quota_reservations').where('job_id', '=', job.id)
     .where('charge_key', 'in', ['article', 'images']).where('status', '=', 'reserved').where('pending_reason', 'is', null).execute()
-  await reserveJob(tx, mode, job.customer_id, job.id, when, resolved)
+  await reserveJob(tx, mode, job.customer_id, job.id, when, resolved, job.use_extra_credits === 1)
   return { model_code: resolved.modelCode, provider_code: resolved.providerCode, quota_mode: resolved.quotaMode }
 }
 
@@ -358,7 +363,8 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
     ...(input.imageSource ? [input.imageSource] : []),
     ...(options.keywordAnalysisId ? [options.keywordAnalysisId] : []),
     // Chỉ thêm khi khác mặc định, để mã của các yêu cầu cũ không đổi.
-    ...(images && (images.cover !== defaultImageOptions.cover || images.inline !== defaultImageOptions.inline) ? [images] : [])]))
+    ...(images && (images.cover !== defaultImageOptions.cover || images.inline !== defaultImageOptions.inline) ? [images] : []),
+    ...(input.useExtraCredits === false ? ['plan-credits-only'] : [])]))
   const jobId = randomUUID()
   const lead = actor.role === 'customer' && options.publishAt !== false ? customerLeadMs : 0
   const availableAt = at ? new Date(Math.max(now.getTime(), at.getTime() - lead)) : now
@@ -412,6 +418,7 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
         locale: values.locale, keyword: values.keyword, tone: values.tone, style: values.style,
         target_words: values.length, use_research: options.useResearch ? 1 : 0, provider_code: resolved.providerCode, model_code: resolved.modelCode,
         key_mode: resolved.keyMode, quota_mode: resolved.quotaMode, connection_encrypted: resolved.connection,
+        use_extra_credits: input.useExtraCredits === false ? 0 : 1,
         generate_images: resolved.image ? 1 : 0, image_provider_code: resolved.image?.providerCode ?? null,
         image_cover: resolved.image && images?.cover ? 1 : 0, inline_images: resolved.image ? images?.inline ?? 0 : 0,
         image_model_code: resolved.image?.modelCode ?? null, image_connection_encrypted: resolved.image?.connection ?? null,
@@ -427,7 +434,7 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
       if (!group.hasOriginal && !translation && values.locale === group.originalLocale) {
         await tx.updateTable('article_groups').set({ original_job_id: jobId }).where('id', '=', group.groupId).execute()
       }
-      await reserveJob(tx, actor.mode, site.customer_id, jobId, when, resolved)
+      await reserveJob(tx, actor.mode, site.customer_id, jobId, when, resolved, input.useExtraCredits !== false)
       await emit(tx, site.customer_id, jobId)
       return { jobId, status, replayed: false }
     })
@@ -440,10 +447,17 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
   }
 }
 
+/** Số ảnh của bài đã tạo xong và lưu được tệp. */
+export async function readyImageCount(tx: Tx, jobId: string): Promise<number> {
+  const row = await tx.selectFrom('article_images').select(eb => eb.fn.countAll<number>().as('n'))
+    .where('job_id', '=', jobId).where('status', '=', 'ready').executeTakeFirstOrThrow()
+  return Number(row.n)
+}
+
 /** Trả hạn mức của bài bị hủy trước khi viết xong. Bài đang chờ thử lại có thể đã tốn tiền AI: gói Credit trừ phần đã tiêu. */
 export async function refundCanceled(tx: Tx, job: { id: string, quota_mode: string | null, attempt_count: number }) {
   // Khoản Credit (của bài, hoặc chỉ của ảnh) trừ phần AI đã chạy; hạn mức số bài và số ảnh hoàn lại.
-  if (job.attempt_count > 0) await settleCredits(tx, job.id, await jobCostVnd(tx, job.id))
+  if (job.attempt_count > 0) await settleCredits(tx, job.id, await readyImageCount(tx, job.id))
   await releaseQuota(tx, job.id)
 }
 

@@ -1,12 +1,12 @@
 // Worker chạy liên tục: viết bài (kể cả nghiên cứu web và tạo ảnh), gửi bài về website qua webhook,
-// phục hồi việc bị treo, dọn dữ liệu hết hạn và dọn theo Cài đặt → Lưu trữ dữ liệu.
+// tự gia hạn gói dịch vụ, phục hồi việc bị treo, dọn dữ liệu hết hạn và dọn theo Cài đặt → Lưu trữ dữ liệu.
 // Số luồng, chu kỳ kiểm tra hàng đợi và thời gian chờ lấy từ Cài đặt → Vận hành, đổi được khi đang chạy.
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   acquireLease, assertMode, claimDelivery, claimImage, claimJob, recoverExpiredImages, runImage, deleteExpired, duckDuckGoEndpoint, recoverExpiredDeliveries, runDelivery, type DeliveryContext,
-  recoverKeywordAnalyses, runKeywordOnce,
+  recoverKeywordAnalyses, renewSubscriptions, runKeywordOnce,
   ensureEncryptionContext, EnvError, loadEnvFile, parseEnv, recoverExpiredJobs, releaseLease, runJob, runScheduledRetention, runtimeSettings,
   SystemError, WriteError, type RuntimeSettings, type WriterContext,
 } from '@crm/core'
@@ -90,7 +90,13 @@ async function main() {
         if (images) log('Đã phục hồi ảnh tạo lại bị treo', { images })
         const interrupted = await recoverExpiredDeliveries(deliveryCtx)
         if (interrupted) log('Đã phục hồi lệnh gửi bị treo', { interrupted })
-        if (env.mode === 'company') await recoverKeywordAnalyses(db)
+        if (env.mode === 'company') {
+          await recoverKeywordAnalyses(db)
+          try {
+            const renewed = await renewSubscriptions(db)
+            if (renewed) log('Đã tự gia hạn gói dịch vụ', { renewed })
+          } catch (error) { console.error('Lỗi khi tự gia hạn gói dịch vụ', error) }
+        }
       }
       if (env.mode === 'company' && !keywordTask && !controller.signal.aborted) {
         keywordTask = runKeywordOnce(ctx).then(() => undefined, error => {

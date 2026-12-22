@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { addPrice, deletePrices, routes, UserError } from '@crm/core'
+import { addPrice, deletePrices, routes, setCreditPrice, UserError } from '@crm/core'
 import { requirePage } from '@/server/session'
 import { runtime } from '@/server/runtime'
 import { actionError } from '@/server/providers'
@@ -26,6 +26,20 @@ export async function savePrice(form: FormData): Promise<Result<string>> {
     revalidatePath(routes.pricing)
     revalidatePath(routes.providers)
     return { value: id }
+  } catch (error) {
+    return { error: actionError(error) }
+  }
+}
+
+/** null: bỏ giá, model không còn dùng được với gói Credit. */
+export async function saveCreditPrice(model: string, value: string | null): Promise<Result<true>> {
+  const { env } = await requirePage('pricing')
+  const { db } = await runtime()
+  try {
+    await setCreditPrice(db, env.mode, model, value)
+    revalidatePath(routes.pricing)
+    revalidatePath(routes.providers)
+    return { value: true }
   } catch (error) {
     return { error: actionError(error) }
   }

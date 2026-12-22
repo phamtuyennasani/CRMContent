@@ -2,7 +2,13 @@ import { sql } from 'kysely'
 import type { Database } from './client.ts'
 
 /** Tên file migration mới nhất. Test kiểm tra hằng số này khớp với thư mục migrations. */
-export const latestMigration = '0016_combined_overlays'
+export const latestMigration = '0021_subscriptions'
+
+/**
+ * Database chưa đủ migration cho bản code này. Database mới hơn code thì vẫn chạy: đó là lúc deploy lỗi
+ * và máy chủ quay về bản cũ sau khi migration của bản mới đã chạy. Vì vậy migration phải giữ được bản liền trước.
+ */
+export const schemaBehind = (version: string | null) => version === null || version < latestMigration
 
 /** Phiên bản schema đang có trong database, hoặc null nếu chưa cài. */
 export async function schemaVersion(db: Database): Promise<string | null> {

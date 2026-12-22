@@ -21,18 +21,22 @@ const offline = 'Chưa nhận được xác nhận. Giữ nguyên nội dung và
 
 function Balance({ data, admin, at }: { data: WriterOptions, admin: boolean, at: Date }) {
   const balance = data.balance
-  if (!balance?.month) return <Notice>Không giới hạn số bài. Dùng model của hệ thống.</Notice>
-  const { month, day } = balance
+  if (balance?.plan.kind === 'none') return <Notice tone="warning">{admin ? 'Khách chưa có gói. Đăng ký gói ở trang khách hàng để viết bài.' : 'Bạn chưa có gói. Liên hệ công ty để đăng ký.'}</Notice>
+  if (!balance?.total) return <Notice>Không giới hạn số bài. Dùng model của hệ thống.</Notice>
+  const { total, day, plan } = balance
+  const starts = 'startsAt' in plan && plan.startsAt && plan.startsAt > at ? plan.startsAt : null
   const unit = balance.unit === 'credits' ? 'Credit' : 'bài'
   const fmt = (n: number, round?: 'down' | 'up') => unit === 'Credit' ? credit(n, round) : number(n)
+  const extra = unit === 'Credit' ? balance.extra.remaining : 0
   return <div className={styles.balance}>
-    <div><strong>Hạn mức của gói · {fmt(month.limit)} {unit}/tháng</strong><span>Tính cho ngày {date(at)}</span></div>
-    <Meter used={month.used} held={month.reserved} total={month.limit} />
+    <div><strong>{'name' in plan && plan.name} · {fmt(total.limit)} {unit}</strong><span>Tính cho ngày {date(at)}</span></div>
+    <Meter used={total.used} held={total.reserved} total={total.limit} />
     <div className={styles.legend}>
-      <span>Đã dùng {fmt(month.used, 'up')}</span><span>Đang giữ {fmt(month.reserved, 'up')}</span>
-      <span>Còn {fmt(month.remaining, 'down')} tháng này{day && ' · ' + fmt(day.remaining, 'down') + ' hôm đó'}</span>
-      <span>Cấp lại {date(month.resetsAt)}</span>
+      <span>Đã dùng {fmt(total.used, 'up')}</span><span>Đang giữ {fmt(total.reserved, 'up')}</span>
+      <span>Còn {fmt(total.remaining, 'down')} trong gói{day && ' · ' + fmt(day.remaining, 'down') + ' hôm đó'}</span>
+      <span>{starts ? `Bắt đầu ${date(starts)}` : `${'autoRenew' in plan && plan.autoRenew ? 'Tự gia hạn' : 'Hết hạn'} ${date(total.resetsAt)}`}</span>
     </div>
+    {extra > 0 && <p>Còn <strong>{fmt(extra, 'down')} Credit</strong> mua thêm, tự dùng khi Credit của gói không đủ.</p>}
     {admin && <p>Bài viết giùm trừ vào hạn mức của khách. Không dùng key riêng của khách.</p>}
   </div>
 }
@@ -71,7 +75,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const defaultState = {
     site: siteId, customer: initial.customer, request, keyword, locale, scheduled: false, when: '', auto: false,
     timing: 'publish', model: initial.model, length: String(Math.min(1200, initialLimit ?? 2500)), tone: 'Thân thiện', style: 'SEO',
-    research: initial.research, cover: false, inline: false, inlineCount: '2', image: '', imageSource: '', instructions: '', source: 'service',
+    research: initial.research, cover: false, inline: false, inlineCount: '2', image: '', imageSource: '', instructions: '', source: 'service', extra: true,
   }
   const [draft, setDraft] = useState(defaultState)
   const [linked, setLinked] = useState(Boolean(analysis))
@@ -137,13 +141,25 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const quoteKey = JSON.stringify([draft.customer, when, tier, quoteModel])
   const [quoted, setQuoted] = useState(JSON.stringify([initial.customer, '', 1200, initial.model]))
   const changing = !single && quoteKey !== quoted
-  const insufficient = hold && balance?.month && (hold > balance.month.remaining || (balance.day && hold > balance.day.remaining))
+  // Phần Credit của gói không đủ (cả gói hoặc trong ngày) lấy từ Credit mua thêm, nếu người viết không tắt.
+  const bought = holdCredits ? balance?.extra.remaining ?? 0 : 0
+  const missing = hold && balance?.total
+    ? Math.max(0, Math.round((hold - Math.min(balance.total.remaining, balance.day?.remaining ?? Infinity)) * 100) / 100) : 0
+  // Chỉ thiếu do giới hạn mỗi ngày thì hẹn sang ngày khác viết được.
+  const otherDay = !!hold && !!balance?.total && hold <= balance.total.remaining
+  const extraHold = missing <= bought ? missing : 0
+  // Đã tắt thì vẫn hiện, để người viết biết lựa chọn đó còn áp dụng khi đổi sang model nhẹ hơn.
+  const chooseExtra = extraHold > 0 || (bought > 0 && !draft.extra)
+  const planOnly = chooseExtra && !draft.extra
+  const insufficient = missing > (planOnly ? 0 : bought)
   const noImages = imageQuota && imageTotal > imageQuota.remaining
-  const problem = quoteError || (!site ? 'Chọn website để nhận bài.' : service && balance && !balance.active ? 'Ngày viết nằm ngoài thời hạn gói.'
+  const problem = quoteError || (!site ? 'Chọn website để nhận bài.' : service && balance && !balance.active ? plan?.kind === 'none' ? 'Chưa có gói để viết bài.' : 'Ngày viết nằm ngoài thời hạn gói.'
     : !selected ? service ? 'Chưa có model viết bài phù hợp.' : 'Kết nối API key và chọn model viết bài.'
-    : holdCredits && !hold ? 'Model chưa có giá. Hãy chọn model khác.'
-    : insufficient ? 'Không đủ hạn mức. Chọn model khác, giảm độ dài hoặc đổi nguồn thanh toán.'
-    : noImages ? imageQuota.remaining > 0 ? `Tháng này chỉ còn ${number(imageQuota.remaining)} ảnh. Bớt số ảnh hoặc bỏ chọn tạo ảnh.` : 'Đã hết lượt tạo ảnh tháng này.' : '')
+    : holdCredits && !hold ? 'Model chưa có giá Credit. Hãy chọn model khác.'
+    : insufficient && planOnly && extraHold ? `Credit của gói không đủ cho bài này. Bật Dùng Credit mua thêm, chọn model khác${otherDay ? ', giảm độ dài hoặc hẹn sang ngày khác' : ' hoặc giảm độ dài'}.`
+    : insufficient && holdCredits ? `Không đủ Credit. Chọn model khác, giảm độ dài hoặc ${scope.companyAdmin ? 'thêm Credit cho khách.' : 'liên hệ công ty để mua thêm Credit.'}`
+    : insufficient ? otherDay ? 'Đã hết lượt viết của ngày này. Hẹn sang ngày khác hoặc đổi nguồn thanh toán.' : 'Đã hết lượt viết của gói. Đổi nguồn thanh toán hoặc đăng ký gói mới.'
+    : noImages ? imageQuota.remaining > 0 ? `${imageQuota.monthly ? 'Tháng này' : 'Gói'} chỉ còn ${number(imageQuota.remaining)} ảnh. Bớt số ảnh hoặc bỏ chọn tạo ảnh.` : `Đã hết lượt tạo ảnh ${imageQuota.monthly ? 'tháng này' : 'của gói'}.` : '')
 
   function clear(...names: string[]) {
     setFields(current => Object.fromEntries(Object.entries(current).filter(([name]) => !names.includes(name))))
@@ -422,8 +438,8 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
               <div className={styles.sources}>{imageSources.map(s => <Chip key={s} selected={imageSource === s} onClick={() => patch({ imageSource: s })}>{imageModes[s]}</Chip>)}</div>
             </fieldset>}
             {imageSources.length > 0 && <fieldset className={styles.images} disabled={!canImage}>
-              <legend>Tạo ảnh cho bài viết <span>· tỷ lệ 16:9{!canImage && ' · model ảnh chưa có giá cho gói Credit'}
-                {serviceImage && options.imageQuota && ` · còn ${number(options.imageQuota.remaining)}/${number(options.imageQuota.limit)} ảnh tháng này`}</span></legend>
+              <legend>Tạo ảnh cho bài viết <span>· tỷ lệ 16:9{!canImage && ' · model ảnh chưa có giá Credit'}
+                {serviceImage && options.imageQuota && ` · còn ${number(options.imageQuota.remaining)}/${number(options.imageQuota.limit)} ảnh ${options.imageQuota.monthly ? 'tháng này' : 'của gói'}`}</span></legend>
               <div className={styles.imageOptions}>
                 <div className={styles.imageOption}>
                   <Checkbox name="imageCover" checked={canImage && draft.cover} description="1 ảnh ở đầu bài viết"
@@ -462,10 +478,16 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
         {summary.map(([label, content]) => <div className={styles.row} key={label}><span>{label}</span><b>{content || '—'}</b></div>)}
         {!single && <div className={styles.hold}>
           {changing ? 'Đang tính hạn mức…' : hold != null ? <>Sẽ giữ trước<strong>{holdCredits ? credit(hold, 'up') : number(hold)} {holdCredits ? 'Credit' : 'bài'}{imageQuota ? ` + ${number(imageTotal)} ảnh` : ''}</strong>
-            {holdCredits && (credits ? 'Chỉ trừ chi phí AI phát sinh, phần dư được hoàn lại.' : 'Bài viết bằng key riêng, Credit chỉ dùng cho ảnh.')}</>
+            {extraHold > 0 && !planOnly && `Lấy ${credit(extraHold, 'up')} Credit từ phần mua thêm. `}
+            {holdCredits && (credits ? 'Chỉ trừ theo số token và ảnh đã dùng, phần dư được hoàn lại.' : 'Bài viết bằng key riêng, Credit chỉ dùng cho ảnh.')}</>
             : imageQuota ? <>Sẽ giữ trước<strong>{number(imageTotal)} ảnh</strong>Chỉ trừ ảnh tạo được.</>
             : service ? plan?.kind === 'unlimited' ? 'Không giới hạn' : 'Chưa có báo giá' : 'Key riêng · Không trừ hạn mức'}
         </div>}
+        {planOnly && <input type="hidden" name="extra" value="off" />}
+        {!changing && chooseExtra && <Switch className={styles.extra} checked={draft.extra} onChange={e => patch({ extra: e.target.checked })}
+          description={extraHold ? `Gói thiếu ${credit(extraHold, 'up')} Credit, còn ${credit(bought, 'down')} mua thêm.` : 'Gói đang đủ cho bài này.'}>
+          Dùng Credit mua thêm
+        </Switch>}
         {(error || (!changing && problem)) && <Notice tone="error">{error || problem}
           {quoteError && <Button variant="secondary" size={32} onClick={() => setQuoted('')}>Thử lại</Button>}</Notice>}
         <Button type="submit" size={48} loading={pending} disabled={changing || !!problem || testing || !loaded}>{button}<ArrowRight /></Button>

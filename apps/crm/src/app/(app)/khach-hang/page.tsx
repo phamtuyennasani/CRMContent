@@ -4,7 +4,7 @@ import { Users } from '@/components/icons'
 import { ButtonLink, EmptyState, Meter, PageHeader, StatusBadge, Table } from '@/components/ui'
 import { CustomerEditor, CustomerMenu } from '@/components/customers/editor'
 import { Filter } from '@/components/customers/filter'
-import { balance, number, pageNumber, param, queryUrl, unit, type Query } from '@/components/customers/format'
+import { balance, date, number, packageQuota, pageNumber, param, queryUrl, unit, type Query } from '@/components/customers/format'
 import { ListBar, Pages } from '@/components/customers/records'
 import { CustomerAvatar } from '@/components/customers/summary'
 import { customerList, customerOptions } from '@/server/customers'
@@ -26,12 +26,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
       <PageHeader title="Khách hàng" description={`${number(list.customers)} khách hàng · ${number(list.sites)} website`}
         actions={<CustomerEditor options={options} />} />
       <Filter placeholder="Tìm theo tên, email, điện thoại" search={q} name="goi" value={goi} label="Tất cả gói"
-        options={Object.entries(planLabel).map(([id, name]) => ({ id, name }))} />
+        options={Object.entries(planLabel).map(([id, name]) => ({ id, name: id === 'none' ? 'Chưa có gói hoặc hết hạn' : name }))} />
       {list.items.length ? <Table role="table" aria-label="Khách hàng" className={`${common.table} ${styles.customers}`}>
         <thead role="rowgroup"><tr role="row">
           <th scope="col" role="columnheader">Khách hàng</th>
           <th scope="col" role="columnheader">Gói</th>
-          <th scope="col" role="columnheader">Còn lại tháng này</th>
+          <th scope="col" role="columnheader">Còn lại</th>
           <th scope="col" role="columnheader">Website</th>
           <th scope="col" role="columnheader">Bài đã viết</th>
           <th scope="col" role="columnheader">Đăng nhập</th>
@@ -39,19 +39,23 @@ export default async function Page({ searchParams }: { searchParams: Promise<Que
         </tr></thead>
         <tbody role="rowgroup">{list.items.map(item => {
           const path = `${routes.customers}/${item.id}`
+          const { plan, total, extra, active } = item.balance
           const contact = [item.email, item.phone].filter(Boolean).join(' · ')
           return <tr role="row" key={item.id}>
             <td role="cell" className={common.lead}><Link href={path} className={styles.identity}>
               <CustomerAvatar name={item.name} />
               <span>{item.name}{contact && <small title={contact}>{contact}</small>}</span>
             </Link></td>
-            <td role="cell"><span className={common.mobile} aria-hidden>Gói</span><div><span className={styles.planName}>{planLabel[item.plan]}</span>
-              {item.limit != null && <small>{number(item.limit)} {unit(item.plan)}/tháng</small>}</div>
+            <td role="cell"><span className={common.mobile} aria-hidden>Gói</span><div><span className={styles.planName}>{'name' in plan ? plan.name : planLabel[plan.kind]}</span>
+              {'name' in plan && <small>{packageQuota(plan)}</small>}
+              {'name' in plan && <small data-expired={!active || undefined}>{active ? plan.autoRenew ? 'Tự gia hạn' : 'Hết hạn' : plan.startsAt > new Date() ? 'Bắt đầu' : 'Đã hết hạn'} {date(active || plan.startsAt <= new Date() ? plan.endsAt : plan.startsAt)}</small>}</div>
             </td>
-            <td role="cell"><span className={common.mobile} aria-hidden>Còn lại tháng này</span>{item.monthRemaining == null ? <small>{item.plan === 'own' ? 'Không theo dõi' : 'Không trừ hạn mức'}</small>
-              : <div className={styles.remaining} data-empty={!item.monthRemaining}>
-                <Meter used={(item.limit ?? 0) - item.monthRemaining} total={item.limit ?? 0} label="Tháng này" compact />
-                {item.monthRemaining ? `${balance(item.monthRemaining, 'down')} ${unit(item.plan)}` : 'Hết hạn mức tháng'}
+            <td role="cell"><span className={common.mobile} aria-hidden>Còn lại</span>{!total || !active ? <small>{plan.kind === 'own' ? 'Không theo dõi' : plan.kind === 'unlimited' ? 'Không trừ hạn mức' : 'Chưa viết bài được'}{item.images && ` · còn ${number(item.images.remaining)} ảnh tháng này`}</small>
+              : <div className={styles.remaining} data-empty={!item.balance.available}>
+                <Meter used={total.limit - total.remaining} total={total.limit} label="Hạn mức của gói" compact />
+                {item.images ? `${total.remaining ? number(total.remaining) + ' bài' : 'Hết bài'} · ${item.images.remaining ? number(item.images.remaining) + ' ảnh' : 'hết ảnh'}`
+                  : total.remaining ? `${balance(total.remaining, 'down')} ${unit(plan.kind)}` : 'Hết hạn mức'}
+                {plan.kind === 'credits' && extra.remaining > 0 && <small>+ {balance(extra.remaining, 'down')} Credit mua thêm</small>}
               </div>}
             </td>
             <td role="cell"><span className={common.mobile} aria-hidden>Website</span>{number(item.sites)}</td>

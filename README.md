@@ -42,13 +42,34 @@ pnpm dev:all         # CRM ở http://127.0.0.1:3000, worker và widget
 
 ### Nâng cấp bản đang dùng
 
-Sao lưu MySQL, thư mục ảnh và khóa mã hóa. Dừng CRM và worker, cài phụ thuộc bằng `pnpm install --frozen-lockfile` rồi chạy `pnpm crm migrate` và `pnpm crm check`. Build lại bằng `pnpm build` trước khi khởi động cả hai tiến trình trên cùng phiên bản.
+1. Sao lưu thư mục ảnh và khóa mã hóa (`ENCRYPTION_KEY`).
+2. Cài phụ thuộc bằng `pnpm install --frozen-lockfile`, rồi build bằng `pnpm build`. Build lỗi thì dừng ở đây, database chưa bị thay đổi.
+3. Dừng CRM và worker.
+4. Chạy `pnpm crm migrate --backup-dir ../crm-backups`. Khi có migration cần chạy, lệnh sao lưu database vào thư mục này trước. Sao lưu lỗi thì migration không chạy.
+5. Chạy `pnpm crm check`, rồi khởi động CRM và worker trên cùng phiên bản.
+
+Lệnh sao lưu cần `mysqldump` của MySQL 8; bản của MariaDB không dùng được. Nếu máy có nhiều bản, đặt `MYSQLDUMP_PATH` trỏ tới đúng tệp. Đặt thư mục sao lưu ngoài thư mục mã nguồn, vì tệp chứa toàn bộ dữ liệu của CRM.
+
+Nếu bản mới không chạy được, có thể mở lại bản liền trước trên database đã nâng cấp. CRM chỉ từ chối khởi động khi database thiếu migration.
+
+Trên VPS, `scripts/vps/crmcontent-deploy.sh` tự làm các bước trên, trừ bước 1. Script không dừng CRM khi chạy migration, lưu bản sao lưu ở `shared/backups` và giữ 5 bản gần nhất. Sửa script này thì phải chép lại vào `/usr/local/bin/crmcontent-deploy` trên VPS; push mã nguồn không tự cập nhật nó.
 
 Hai migration `0009_job_integrity` và `0010_provider_limits` cập nhật giới hạn ảnh, đánh dấu bài tự gửi đã mất nhật ký giao, lưu mã yêu cầu từ khóa và bổ sung số token dự trù. Bài đã mất nhật ký giao sẽ bị chặn gửi lại để tránh đăng trùng. Trước khi điều chỉnh thủ công khoản giữ cũ, đối chiếu `quota_reservations` với `ai_calls` và lịch sử website. Migration giữ nguyên số dư.
 
 Migration `0011_password_reset` thêm mục đích `password_reset` vào `otp_challenges` để tách các yêu cầu đặt lại mật khẩu khỏi mã đăng nhập và đổi email.
 
 Xem [truy vấn đối soát dữ liệu trước nâng cấp](docs/04-thiet-ke-mysql.md#đối-soát-dữ-liệu-trước-nâng-cấp) để tìm khoản giữ cần kiểm tra và lịch bị lệch kỳ.
+
+#### Khôi phục bản sao lưu
+
+Dùng khi migration lỗi giữa chừng. Dừng CRM và worker trước. Dữ liệu phát sinh sau lúc sao lưu sẽ mất, nên giữ thêm một bản của database hiện tại nếu cần đối chiếu. Phải nạp vào database trống, vì bảng do migration mới tạo không có trong bản sao lưu.
+
+```bash
+mysql -h 127.0.0.1 -P 3306 -u crmcontent -p -e 'DROP DATABASE crm_dev; CREATE DATABASE crm_dev'
+gunzip -c ../crm-backups/<tên tệp>.sql.gz | mysql -h 127.0.0.1 -P 3306 -u crmcontent -p crm_dev
+```
+
+Thay cổng, tài khoản và tên database theo `.env`. Sau đó mở lại phiên bản CRM đã chạy trước khi nâng cấp.
 
 ### Tự cập nhật khi sửa code
 

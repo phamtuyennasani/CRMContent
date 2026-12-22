@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Chạy trên VPS (cài ở /usr/local/bin/crmcontent-deploy, chủ sở hữu root).
-# Nhận mã nguồn dạng tar.gz qua stdin, dựng bản phát hành mới trong releases/, chạy migration, build,
-# rồi mới chuyển "current" sang bản mới và khởi động lại CRM, worker. Bản mới không lên được thì quay về bản cũ.
+# Nhận mã nguồn dạng tar.gz qua stdin, dựng và build bản phát hành mới trong releases/. Build xong mới sao lưu
+# database (khi có migration), chạy migration, chuyển "current" sang bản mới và khởi động lại CRM, worker.
+# Bản mới không lên được thì quay về bản cũ; bản cũ chạy được trên database đã nâng cấp.
 # Tham số 1: tên bản (mã commit), chỉ giữ chữ, số, dấu chấm, gạch.
 set -euo pipefail
 
@@ -9,6 +10,9 @@ BASE=/var/www/content.clawfree.io.vn
 APP_USER=crmcontent
 KEEP=5
 HEALTH=http://127.0.0.1:3100/login
+BACKUPS="$BASE/shared/backups"
+# mysqldump trong PATH của VPS là của MariaDB, không dùng được cho MySQL 8.4.
+MYSQLDUMP=/opt/mysql-8.4/usr/bin/mysqldump
 
 exec 9>/run/lock/crmcontent-deploy.lock
 flock -w 900 9 || { echo "Đang có lượt deploy khác chạy quá lâu." >&2; exit 1; }
@@ -37,9 +41,10 @@ run() { (cd "$dir" && sudo -u "$APP_USER" -H env HOME="$BASE" NEXT_TELEMETRY_DIS
 # Cài cả devDependencies (cần cho build); build và các lệnh sau chạy ở production.
 prod() { run env NODE_ENV=production "$@"; }
 log "Cài thư viện"; run pnpm install --frozen-lockfile --reporter=append-only || fail "pnpm install"
-log "Chạy migration"; prod node packages/core/src/cli.ts migrate || fail "migration"
-prod node packages/core/src/cli.ts check || fail "kiểm tra cấu hình"
-log "Build"; prod pnpm build || fail "build"
+log "Build"; prod pnpm build || fail "build. Database chưa bị thay đổi, bản cũ vẫn đang chạy"
+log "Sao lưu và chạy migration"
+prod env MYSQLDUMP_PATH="$MYSQLDUMP" node packages/core/src/cli.ts migrate --backup-dir "$BACKUPS" || fail "sao lưu hoặc migration. Bản cũ vẫn đang chạy"
+prod node packages/core/src/cli.ts check || fail "kiểm tra cấu hình. Bản cũ vẫn đang chạy"
 
 previous=$(readlink -f "$BASE/current" 2>/dev/null || true)
 ln -sfn "$dir" "$BASE/current.next" && mv -Tf "$BASE/current.next" "$BASE/current"
@@ -65,4 +70,6 @@ current=$(readlink -f "$BASE/current")
 ls -1dt "$BASE"/releases/*/ 2>/dev/null | sed 's#/$##' | tail -n +$((KEEP + 1)) | while read -r old; do
   [ "$old" != "$current" ] && rm -rf "$old"
 done
+# Bản sao lưu chỉ có khi deploy kèm migration; giữ cùng số lượng.
+ls -1t "$BACKUPS"/*.sql.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do rm -f "$old"; done || true
 log "Xong: $(basename "$dir")"

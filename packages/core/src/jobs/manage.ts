@@ -4,7 +4,7 @@ import { imageFileName, storedImageName } from '../media/image-name.ts'
 import { mediaUrl } from '../media/media.ts'
 import { composeInlineImages } from '../writing/compose.ts'
 import type { ImagePlan, Outline } from '../writing/prompts.ts'
-import type { ImageOptions } from '../customers/quota.ts'
+import { customerBalance, type ImageOptions } from '../customers/quota.ts'
 import type { LanguageConfig, TranslationSource } from '../writing/languages.ts'
 import { createJob, ownProviderCode, quoteJob, type Actor, type CreatedJob, type CreateJobInput, type CreateOptions } from './create.ts'
 import { jobDeletionBlock } from './deletion.ts'
@@ -226,6 +226,8 @@ export interface RewriteInput {
   images?: ImageOptions
   imageModel?: string
   imageSource?: CreateJobInput['imageSource']
+  /** Bỏ trống: giữ lựa chọn của bài gốc. */
+  useExtraCredits?: boolean
   expectedBilling?: CreateOptions['expectedBilling']
   instructions?: string | null
   scheduleAt?: Date | null
@@ -238,7 +240,7 @@ export interface RewriteInput {
 async function prepareRewrite(db: Database, actor: Actor, jobId: string, input: RewriteInput) {
   let query = db.selectFrom('jobs').select(['id', 'site_id', 'group_id', 'status', 'keyword', 'tone', 'style', 'target_words', 'locale', 'key_mode', 'model_code', 'generate_images',
     'image_cover', 'inline_images', 'image_provider_code', 'image_model_code', 'source_job_id', 'mode', 'is_translation', 'translation_of_job_id',
-    'customer_id', 'use_research', 'auto_deliver', 'publication_canceled_at']).where('id', '=', jobId)
+    'customer_id', 'use_research', 'use_extra_credits', 'auto_deliver', 'publication_canceled_at']).where('id', '=', jobId)
   if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
   const job = await query.executeTakeFirst()
   if (!job) throw notFound('bài viết')
@@ -259,6 +261,7 @@ async function prepareRewrite(db: Database, actor: Actor, jobId: string, input: 
     instructions: input.instructions === undefined ? inputs.instructions : input.instructions,
     scheduleAt: input.scheduleAt ?? null, autoDeliver: input.autoDeliver,
     key, generateImages, imageSource, imageModel: input.imageModel ?? job.image_model_code ?? undefined,
+    useExtraCredits: input.useExtraCredits ?? job.use_extra_credits === 1,
     ...(input.images ? { images: input.images } : job.generate_images ? { images: { cover: Boolean(job.image_cover), inline: job.inline_images } } : {}),
   }
   const options: CreateOptions = {
@@ -279,8 +282,18 @@ async function prepareRewrite(db: Database, actor: Actor, jobId: string, input: 
 export async function quoteRewrite(db: Database, actor: Actor, jobId: string, generateImages: boolean, now = new Date()) {
   const { job, request, options } = await prepareRewrite(db, actor, jobId, { autoDeliver: false, generateImages })
   if (generateImages && !job.generate_images) throw new UserError('invalid_input', 'Bài gốc không có yêu cầu tạo ảnh.')
+  const billing = await quoteJob(db, actor, job.customer_id, request, now, options)
+  // Chỉ hỏi khi khách có Credit mua thêm và lần viết này cần tới, hoặc bài gốc đã chọn không dùng.
+  let extra: { hold: number, use: boolean } | null = null
+  if (actor.mode === 'company' && billing.creditHold !== null) {
+    const balance = await customerBalance(db, job.customer_id, now)
+    const use = job.use_extra_credits === 1
+    const missing = billing.creditHold - Math.min(balance.day?.remaining ?? Infinity, balance.total?.remaining ?? 0)
+    const hold = missing > 0 && missing <= balance.extra.remaining ? Math.round(missing * 100) / 100 : 0
+    if (hold || (!use && balance.extra.remaining > 0)) extra = { hold, use }
+  }
   return {
-    billing: await quoteJob(db, actor, job.customer_id, request, now, options),
+    billing, extra,
     textModel: job.model_code, ownText: request.key.source === 'own',
     imageModel: generateImages ? job.image_model_code : null, ownImage: generateImages && request.imageSource === 'own',
     images: generateImages ? Number(job.image_cover) + job.inline_images : 0,

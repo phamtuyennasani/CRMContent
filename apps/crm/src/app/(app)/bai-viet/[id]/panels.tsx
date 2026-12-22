@@ -81,7 +81,7 @@ function Images({ data, admin }: EditorialProps) {
         <ImageActions key={image.prompt + image.status} jobId={job.id} imageId={image.id} name={name} status={image.status} prompt={image.prompt}
           url={image.url} fileName={image.fileName} locked={locked}
           noRegenerate={noKey ?? (left ? null : `Ảnh này đã tạo lại đủ ${extra.maxImageRegenerations} lần.`)}
-          quote={extra.imageQuote} held={extra.imageHolds[image.id] ?? null} left={left} />
+          quote={extra.imageQuote} held={extra.imageHolds[image.id] ?? null} left={left} planOnly={extra.planCreditsOnly} />
       </article>
     })}</div> : <p className={styles.muted}>Bài không tạo ảnh.</p>}
   </Section>
@@ -453,6 +453,7 @@ export function Technical({ data, pricing, errorsOnly, companyAdmin }: Props & {
         {kv('Độ dài', number(job.targetWords) + ' từ')}
         {kv('Từ khóa', job.keyword)}
         {kv('Tạo ảnh', job.generateImages ? [`${number(images)} ảnh`, extra.imageModel, extra.ownImages ? 'Key riêng' : 'Key hệ thống'].filter(Boolean).join(' · ') : 'Không tạo')}
+        {extra.planCreditsOnly && kv('Credit mua thêm', 'Không dùng cho bài này')}
         {kv('Tự gửi', job.autoDeliver ? `Bật${job.publishAt ? ' · hẹn ' + brief(job.publishAt) : ''}` : 'Tắt')}
         {kv('Bài nguồn', row.translation_of_job_id ? <Link href={'/bai-viet/' + row.translation_of_job_id}>Bản gốc {shortId(row.translation_of_job_id)}</Link>
           : row.retry_of_job_id ? <Link href={'/bai-viet/' + row.retry_of_job_id}>Viết lại từ {shortId(row.retry_of_job_id)}</Link> : <span className={styles.muted}>Không có · đây là bản gốc</span>)}

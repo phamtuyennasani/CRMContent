@@ -654,7 +654,18 @@ function mount(config: Config) {
   const sourceConfirm = select<HTMLLabelElement>('.source-confirm');
   const confirmInput = select<HTMLInputElement>('.source-confirm input');
   let draftSource: string | undefined;
-  let credits: { active: boolean; today: number; month: number; max_length?: number | null } | undefined;
+  // month: phần còn lại của cả gói, tới ends_at. today: chỉ có khi gói giới hạn theo ngày. extra: Credit khách mua thêm, dùng khi phần của gói không đủ.
+  let credits: { active: boolean; name?: string; today?: number; month: number; ends_at?: string; auto_renew?: boolean; extra?: number; max_length?: number | null } | undefined;
+  // "Dùng Credit mua thêm": chỉ hiện khi bài cần tới phần này, hoặc khi đã tắt.
+  const extraOption = select<HTMLLabelElement>('.extra-option');
+  const extraToggle = select<HTMLInputElement>('.extra-toggle');
+  const extraCredits = () => extraToggle.checked ? credits?.extra ?? 0 : 0
+  /** Tên trạng thái khi gói không dùng được lúc này. */
+  const inactivePlan = () => !credits?.ends_at ? 'Chưa có gói' : new Date(credits.ends_at) > new Date() ? 'Gói chưa bắt đầu' : 'Gói đã hết hạn'
+  /** Phần của gói một bài dùng được lúc này. */
+  const planLeft = () => credits ? Math.min(credits.today ?? credits.month, credits.month) : 0
+  /** Số Credit lớn nhất một bài giữ được lúc này. */
+  const spendable = () => planLeft() + extraCredits()
   const holds = new Map<string, CreditQuote & { label: string; images?: CreditQuote }>();
   let creditValue: number | undefined;
   let articleQuota = false;
@@ -855,7 +866,7 @@ function mount(config: Config) {
     return list.includes(source) ? source : list[0];
   }
 
-  /** Số ảnh còn được tạo tháng này (hạn mức ảnh). undefined: không giới hạn. */
+  /** Số ảnh còn được tạo theo hạn mức ảnh của gói hoặc của tháng. undefined: không giới hạn. */
   function imageLimit() {
     return imageSource() === 'service' && serviceImages?.kind === 'quota' && serviceImages.remaining != null ? serviceImages.remaining : undefined;
   }
@@ -877,8 +888,8 @@ function mount(config: Config) {
       : picked === 'service' && serviceImages?.kind === 'credits' ? serviceImages.credit_hold ?? 0 : 0;
     imageNote.textContent = picked === 'web' ? '3 ảnh · key của website'
       : picked === 'connection' ? '3 ảnh · key đã lưu trong CRM'
-      : limit === 0 ? 'Đã hết lượt tạo ảnh tháng này'
-      : limit !== undefined ? `${limit < 3 ? `${limit} ảnh` : '3 ảnh'} · còn ${format(limit)} ảnh tháng này`
+      : limit === 0 ? 'Đã hết lượt tạo ảnh'
+      : limit !== undefined ? `${limit < 3 ? `${limit} ảnh` : '3 ảnh'} · còn ${format(limit)} lượt ảnh`
       : extra > 0 ? `3 ảnh · ${keyMode === 'service' ? 'giữ thêm' : 'giữ'} ${format(extra)} Credit` : '1 ảnh đại diện và 2 ảnh trong bài';
     imageToggle.disabled = limit === 0
     for (const button of imageButtons) {
@@ -889,8 +900,27 @@ function mount(config: Config) {
     imageSourceRow.hidden = imageOption.hidden || (!imageToggle.checked && limit !== 0) || imageSources().length < 2
   }
 
+  /** Credit sẽ giữ cho yêu cầu hiện tại, kể cả khi chỉ ảnh dùng Credit. */
+  function currentHold() {
+    if (!creditValue) return 0
+    if (keyMode === 'service') return modelHold(model.value) ?? 0
+    return wantsImages() && imageSource() === 'service' && serviceImages?.kind === 'credits' ? serviceImages.credit_hold ?? 0 : 0
+  }
+
+  /** Phần Credit của gói còn thiếu cho yêu cầu này mà Credit mua thêm bù được. */
+  function extraNeeded() {
+    const missing = credits ? Math.round((currentHold() - planLeft()) * 100) / 100 : 0
+    return missing > 0 && missing <= (credits?.extra ?? 0) ? missing : 0
+  }
+
+  function showExtraOption() {
+    const needed = extraNeeded()
+    extraOption.hidden = !catalogReady || !currentHold() || !credits?.extra || (!needed && extraToggle.checked)
+    select('.extra-option small').textContent = needed ? `Gói thiếu ${format(needed)} Credit cho bài này` : 'Gói đang đủ cho bài này'
+  }
+
   function insufficientCredit() {
-    return Boolean(creditValue && credits && (modelHold(model.value) ?? Infinity) > Math.min(credits.today, credits.month));
+    return Boolean(creditValue && credits && (modelHold(model.value) ?? Infinity) > spendable());
   }
 
   function showCreditBalance() {
@@ -919,7 +949,7 @@ function mount(config: Config) {
     const remaining = image === 'service' ? imageLimit() : undefined
     const count = remaining == null ? 0 : Math.min(3, remaining)
     const imageCost = image === 'service' && serviceImages?.kind === 'credits' ? serviceImages.credit_hold : undefined
-    const imageNote = ownImage || (count ? `Tạm giữ ${count} lượt ảnh tháng này` : image ? 'Ảnh dùng API của CRM' : '')
+    const imageNote = ownImage || (count ? `Tạm giữ ${count} lượt ảnh` : image ? 'Ảnh dùng API của CRM' : '')
 
     if (keyMode === 'own') {
       const writing = source === 'connection' ? 'Bài dùng key đã lưu trong CRM' : 'Bài dùng key của website'
@@ -946,6 +976,9 @@ function mount(config: Config) {
     const warning = select<HTMLElement>('.quota-alert')
     const balance = select<HTMLElement>('.balance')
     const amount = credits?.month
+    const planName = select<HTMLElement>('.plan-name')
+    planName.textContent = credits?.name ?? ''
+    planName.hidden = !credits?.name
     const single = crmMode === 'single'
     const keyPanel = select<HTMLElement>('.key-panel')
     balance.hidden = single || own || !hasService
@@ -954,6 +987,7 @@ function mount(config: Config) {
     select<HTMLElement>('.quota').hidden = balance.hidden && keyPanel.hidden && ownKeyOption.hidden
     select('.key-panel small').textContent = source === 'service' ? 'Viết bằng API đã cấu hình trong CRM'
       : source === 'connection' ? 'Viết bằng key đã lưu trong CRM' : 'Viết bằng key của website'
+    showExtraOption()
     showRequestCost()
     if (own) {
       warning.hidden = true
@@ -970,32 +1004,32 @@ function mount(config: Config) {
       }
       return
     }
-    number.textContent = amount == null ? 'Không giới hạn số bài' : format(amount) + (creditValue ? ' Credit' : ' bài')
-    const exhausted = credits?.active && (amount === 0 || credits.today === 0)
+    number.textContent = !credits.active ? inactivePlan() : amount == null ? 'Không giới hạn số bài' : format(amount) + (creditValue ? ' Credit' : ' bài')
+    const exhausted = credits?.active && !extraCredits() && (amount === 0 || credits.today === 0)
     number.classList.toggle('empty', Boolean(exhausted))
-    let reset = ''
-    if (exhausted) {
-      const periods = periodsOf(new Date())
-      reset = (amount === 0 ? periods.monthResetsAt : periods.dayResetsAt).toLocaleDateString('vi-VN', {
-        timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
-      })
-    }
-    select('.balance span').textContent = amount === 0 && reset ? 'còn lại · cấp lại ' + reset
-      : amount == null ? '' : 'còn tháng này' + (credits?.today == null ? '' : ` · ${format(credits.today)} hôm nay`)
+    const day = (at: Date) => at.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' })
+    const ends = credits.ends_at ? (credits.auto_renew ? ' · tự gia hạn ' : ' · hết hạn ') + day(new Date(credits.ends_at)) : ''
+    // Hết lượt trong ngày thì ngày mai viết tiếp được; hết cả gói thì chờ chu kỳ mới nếu gói tự gia hạn.
+    const reset = !exhausted ? '' : amount !== 0 ? day(periodsOf(new Date()).dayResetsAt) : credits.auto_renew && credits.ends_at ? day(new Date(credits.ends_at)) : ''
+    select('.balance span').textContent = !credits.active ? credits.ends_at ? day(new Date(credits.ends_at)) : '' : amount == null ? '' : 'còn trong gói' + ends + (credits?.today == null ? '' : ` · ${format(credits.today)} hôm nay`) + (credits.extra ? ` · ${format(credits.extra)} mua thêm` : '')
     const hold = creditValue ? modelHold(model.value) : 1
     // API chỉ trả số dư. Thể hiện phần dự kiến giữ trong số còn dùng được.
-    meter.hidden = amount == null || hold == null || exhausted
+    meter.hidden = !credits.active || amount == null || hold == null || exhausted
     if (amount != null && hold != null && credits) {
-      const available = Math.min(amount, credits.today ?? amount)
+      const available = Math.min(amount, credits.today ?? amount) + extraCredits()
       const ratio = available ? hold / available : 0
-      meter.title = 'Phần tạm giữ trong hạn mức còn dùng được hôm nay'
+      meter.title = 'Phần tạm giữ trong hạn mức còn dùng được'
       select('.meter b').textContent = ratio > 0 && ratio < 0.01 ? '<1%' : format(Math.round(ratio * 100)) + '%'
       select<HTMLElement>('.meter i').style.width = Math.min(1, ratio) * 100 + '%'
     }
-    const problem = serviceProblem || (insufficientCredit() ? 'Không đủ Credit cho model này.' : '')
+    // Đã tắt Credit mua thêm trong khi phần đó đủ bù: nhắc bật lại, không bảo mua thêm.
+    const planOnly = !extraToggle.checked && extraNeeded() > 0
+    const problem = serviceProblem || (planOnly ? 'Credit của gói không đủ cho bài này.' : insufficientCredit() ? 'Không đủ Credit cho model này.' : '')
     warning.hidden = !problem || Boolean(pending?.unconfirmedCredit)
     select('.quota-alert strong').textContent = problem
-    select('.quota-alert span').textContent = (reset ? `Hạn mức cấp lại ngày ${reset}. ` : '') +
+    select('.quota-alert span').textContent = (reset ? `Viết tiếp được từ ngày ${reset}. ` : !credits.active || (exhausted && !creditValue) ? 'Liên hệ công ty để đăng ký gói. ' : '') +
+      (planOnly ? 'Bật “Dùng Credit mua thêm”, chọn model khác hoặc giảm độ dài. '
+        : creditValue && (exhausted || insufficientCredit()) ? 'Liên hệ công ty để mua thêm Credit. ' : '') +
       (available().some(item => item !== 'service') ? 'Bật “Dùng key riêng” để viết ngay bằng key của bạn.' : '')
   }
 
@@ -1076,8 +1110,7 @@ function mount(config: Config) {
     const wanted = picked[source] ?? (source === 'service' ? config.defaults?.model : undefined)
     if (wanted && choices.some(option => option.value === wanted)) model.value = wanted
     else if (source === 'service' && credits && creditValue) {
-      const balance = Math.min(credits.today, credits.month)
-      const affordable = choices.find(option => (modelHold(option.value) ?? Infinity) <= balance)
+      const affordable = choices.find(option => (modelHold(option.value) ?? Infinity) <= spendable())
       if (affordable) model.value = affordable.value
     }
     if (!choices.length) model.add(new Option(source === 'service' ? 'Chưa có model được cấp.' : 'Chưa có model.', ''))
@@ -1122,6 +1155,10 @@ function mount(config: Config) {
     showImageNote()
     if (creditValue && keyMode === 'service') showCreditBalance()
     else showBalance()
+    updateSubmit()
+  }
+  extraToggle.onchange = () => {
+    showBalance()
     updateSubmit()
   }
   for (const button of imageButtons) {
@@ -1199,7 +1236,7 @@ function mount(config: Config) {
     connectionImages = false;
     serviceImages = undefined;
     researchAvailable = false;
-    imageOption.hidden = researchOption.hidden = imageSourceRow.hidden = true;
+    imageOption.hidden = researchOption.hidden = extraOption.hidden = imageSourceRow.hidden = true;
     serviceProblem = '';
     showQuote('Đang kiểm tra nguồn viết bài…')
     ownKeyOption.hidden = true;
@@ -1260,9 +1297,9 @@ function mount(config: Config) {
           }
           return option
         });
-        serviceProblem = credits && !credits.active ? 'Gói tín dụng chưa có hiệu lực hoặc đã hết hạn.'
-          : credits && credits.month === 0 ? (creditValue ? 'Đã hết Credit tháng này.' : 'Đã hết tín dụng tháng này.')
-          : credits && credits.today === 0 ? (creditValue ? 'Đã hết Credit hôm nay.' : 'Đã hết lượt viết hôm nay.')
+        serviceProblem = credits && !credits.active ? inactivePlan() + '.'
+          : credits && !credits.extra && credits.month === 0 ? (creditValue ? 'Đã hết Credit của gói.' : 'Đã hết lượt viết của gói.')
+          : credits && !credits.extra && credits.today === 0 ? (creditValue ? 'Đã hết Credit hôm nay.' : 'Đã hết lượt viết hôm nay.')
           : credits?.max_length != null && credits.max_length < 600 ? 'Gói chưa cho phép viết tối thiểu 600 từ. Hãy liên hệ quản trị viên.'
           : !serviceOptions.length ? (creditValue ? 'Chưa có model khả dụng có bảng giá.' : 'CRM chưa có model viết bài được cấp.') : '';
         serviceAvailable = !serviceProblem || Boolean(pending?.unconfirmedCredit)
@@ -1806,6 +1843,7 @@ function mount(config: Config) {
       originalRequest = { ...requestBody,
         ...(expected ? { expected_quota: expected } : {}),
         ...images,
+        ...(!extraOption.hidden && !extraToggle.checked ? { use_extra_credits: false } : {}),
         ...(articleRef ? { article_ref: articleRef } : {}),
         ...(languages ? { languages, locale: sourceLocale } : {}),
         use_research: researchAvailable && useResearch.checked,

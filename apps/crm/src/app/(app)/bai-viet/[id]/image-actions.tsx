@@ -100,6 +100,8 @@ export interface ImageActionProps {
   /** Credit đang giữ cho lần tạo lại này. */
   held: string | null
   left: number
+  /** Bài đã chọn không dùng Credit mua thêm. */
+  planOnly: boolean
 }
 
 const credit = (value: string) => Number(value).toLocaleString('vi-VN', { maximumFractionDigits: 2 })
@@ -160,7 +162,7 @@ export function ImageActions(props: ImageActionProps) {
         </Field>
         <Notice>
           {url ? 'Ảnh cũ vẫn nằm trong bài tới khi có ảnh mới. Tạo lỗi thì giữ ảnh cũ.' : 'Ảnh sẽ được thêm vào bài khi tạo xong.'}
-          {props.quote && <> Tạm giữ <strong>{credit(props.quote)} Credit</strong>, xong thì trừ theo chi phí thật và hoàn phần dư.</>}
+          {props.quote && <> Tạm giữ <strong>{credit(props.quote)} Credit</strong>, có ảnh mới thì trừ theo giá của model, lỗi thì hoàn lại.{props.planOnly && ' Bài này đã chọn không dùng Credit mua thêm.'}</>}
           {' '}Còn {props.left} lần tạo lại cho ảnh này.
         </Notice>
         {error && <Notice tone="error">{error}</Notice>}

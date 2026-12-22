@@ -28,7 +28,7 @@ export const view = `
         <div class="request-fields">
           <div class="quota">
             <div class="balance">
-              <div><strong></strong><span></span></div>
+              <div><small class="plan-name" hidden></small><strong></strong><span></span></div>
               <div class="meter" hidden>
                 <small>Tỷ lệ giữ dự kiến <b></b></small>
                 <div><i></i></div>
@@ -83,6 +83,11 @@ export const view = `
               ${icons.image}
               <span>Tạo ảnh cho bài viết<small class="image-note">1 ảnh đại diện và 2 ảnh trong bài</small></span>
               <input class="image-toggle switch" type="checkbox" role="switch" checked>
+            </label>
+            <label class="extra-option" hidden>
+              ${icons.coin}
+              <span>Dùng Credit mua thêm<small></small></span>
+              <input class="extra-toggle switch" type="checkbox" role="switch" checked>
             </label>
           </div>
           <div class="image-source" hidden>

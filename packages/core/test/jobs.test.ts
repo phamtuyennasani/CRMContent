@@ -16,11 +16,11 @@ import { deleteOldData, runScheduledRetention } from '../src/settings/retention.
 import { saveRetention } from '../src/settings/runtime.ts'
 import { resultsPage } from './research-fixture.ts'
 import { saveConnection } from '../src/ai/connections.ts'
+import { setCreditPrice } from '../src/ai/credits.ts'
 import { addPrice } from '../src/ai/pricing.ts'
 import { addModels, connectProvider, setDefaultModel, updateModel, type AiContext } from '../src/ai/providers.ts'
 import { createCustomer } from '../src/customers/customers.ts'
-import type { Plan } from '../src/customers/plan.ts'
-import { creditsForVnd, imageBalance, imagePlanTokenLimit, outlineRetryTokenLimit, outlineTokenLimit } from '../src/customers/quota.ts'
+import { imageBalance, imagePlanTokenLimit, outlineRetryTokenLimit, outlineTokenLimit } from '../src/customers/quota.ts'
 import { customerResearchKeys, researchAccess, researchChoices, saveCustomerResearchKeys } from '../src/customers/research.ts'
 import { cancelJob, createJob, customerLeadMs, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
 import { composeArticle, deleteJob, getJob, listJobs, rewriteJob } from '../src/jobs/manage.ts'
@@ -32,10 +32,10 @@ import { createSite, issueWebhookSecret, type SiteContext } from '../src/sites/s
 import { applyMode } from '../src/system.ts'
 import { serveImage, storeImage } from '../src/media/media.ts'
 import { startFakeOpenAi, type ChatBody, type FakeOpenAi } from './fake-openai.ts'
+import { customerWithPackage, type PackageFixture } from './subscription-fixture.ts'
 
 const encryptionKey = Buffer.alloc(32, 7)
 const publicUrl = 'https://crm.test'
-const terms = { maxLength: null, startsAt: null, endsAt: null }
 
 type Stage = 'outline' | 'article' | 'repair' | 'images'
 const stageOf = (body: ChatBody): Stage => {
@@ -116,14 +116,14 @@ describeDb('viết bài', () => {
     ;[textModel] = await addModels(ai, provider.code, 'text', ['gpt-4o-mini']) as [string]
     const studio = await connectProvider(ai, { purpose: 'image', name: 'Fake', baseUrl: fake.baseUrl, apiKey: fake.apiKey })
     ;[imageModel] = await addModels(ai, studio.code, 'image', ['gpt-image-1'], { imageSize: '1536x1024' }) as [string]
-    customerId = await customer({ kind: 'articles', dailyLimit: 10, monthlyLimit: 100, models: [textModel], ...terms })
+    customerId = await customer({ kind: 'articles', dailyLimit: 10, quantity: 100, models: [textModel], imageModels: [imageModel] })
     const sites: SiteContext = { db, encryptionKey, sitePolicy: { allowPrivate: true } }
     siteId = await createSite(sites, { mode: 'company', customerId: null }, { customerId, name: 'Blog', domain: 'anphat.vn', webhookUrl: 'https://anphat.vn/hook' })
     await issueWebhookSecret(sites, { mode: 'company', customerId: null }, siteId)
     writer = { db, encryptionKey, mediaDir, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true }, imageRetryDelayMs: 0 }
   })
 
-  const customer = (plan: Plan) => createCustomer(db, 'company', { name: `Khách ${Math.random()}`, plan })
+  const customer = (content: PackageFixture) => customerWithPackage(db, content)
   const admin: Actor = { mode: 'company', role: 'admin', customerId: null }
   const job = (over: Partial<CreateJobInput> = {}, actor = admin, now?: Date) =>
     createJob(db, actor, { siteId, keyword: 'đàn guitar', length: 1000, autoDeliver: false, key: { source: 'service' }, ...over }, now)
@@ -361,7 +361,7 @@ describeDb('viết bài', () => {
     expect(await job({ clientRequestId: 'request-0001' })).toEqual({ ...first, replayed: true })
     await expect(job({ clientRequestId: 'request-0001', keyword: 'khác' })).rejects.toMatchObject({ code: 'conflict' })
     // Khách không tạo bài trên website của khách khác.
-    const other = await customer({ kind: 'unlimited', ...terms })
+    const other = await createCustomer(db, 'company', { name: 'Khác', access: { kind: 'unlimited', maxLength: null, startsAt: null, endsAt: null } })
     await expect(job({}, { mode: 'company', role: 'customer', customerId: other })).rejects.toMatchObject({ code: 'not_found' })
   })
 
@@ -568,11 +568,18 @@ describeDb('viết bài', () => {
     }
   })
 
-  it('gói Credit: giữ trước theo trần, chốt theo chi phí thật', async () => {
+  /** Model viết 100 Credit cho 1 triệu token, model ảnh 10 Credit mỗi ảnh. */
+  const creditPriced = async () => {
+    await setCreditPrice(db, 'company', textModel, '100')
+    await setCreditPrice(db, 'company', imageModel, '10')
+  }
+
+  it('gói Credit: giữ trước theo trần, chốt theo token và số ảnh thật', async () => {
+    await creditPriced()
     const day = new Date(Date.now() - 86_400_000)
     await addPrice(db, 'company', { modelCode: textModel, effectiveAt: day, mode: 'split', currency: 'USD', inputPrice: '0.15', outputPrice: '0.6', usdToVnd: '26000' })
     await addPrice(db, 'company', { modelCode: imageModel, effectiveAt: day, mode: 'image', currency: 'USD', imagePrice: '0.04', usdToVnd: '26000' })
-    const credits = await customer({ kind: 'credits', dailyLimit: 1000, monthlyLimit: 10000, creditValueVnd: 100, ...terms })
+    const credits = await customer({ kind: 'credits', quantity: 10000 })
     const site = await createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId: credits, name: 'C', domain: 'c.vn' })
     const { jobId } = await job({ siteId: site, generateImages: true })
     const [hold] = await reservations(jobId)
@@ -584,16 +591,16 @@ describeDb('viết bài', () => {
     expect(Number(actual)).toBeCloseTo(textCalls * 0.00135 * 26000 + 3 * 0.04 * 26000, 6)
     const [settled] = await reservations(jobId)
     expect(settled).toMatchObject({ status: 'used', held_amount: hold!.amount })
-    expect(Number(settled!.amount)).toBe(creditsForVnd(actual, 100) / 100)
+    // Mỗi lần gọi chữ 3.000 token × 100 / 1 triệu, cộng 3 ảnh × 10. Chi phí đồng chỉ để đối chiếu.
+    expect(Number(settled!.amount)).toBeCloseTo(textCalls * 0.3 + 30, 6)
+    expect(Number(settled!.actual_vnd)).toBeCloseTo(Number(actual), 6)
     const priced = await db.selectFrom('ai_calls').select(['cost_source', 'price_id']).where('job_id', '=', jobId).execute()
     expect(priced.every(call => call.cost_source === 'provider' && call.price_id)).toBe(true)
   })
 
   it('chọn ảnh: giữ Credit và tạo đúng số ảnh đã chọn, từ chối khi không còn ảnh nào', async () => {
-    const day = new Date(Date.now() - 86_400_000)
-    await addPrice(db, 'company', { modelCode: textModel, effectiveAt: day, mode: 'split', currency: 'USD', inputPrice: '0.15', outputPrice: '0.6', usdToVnd: '26000' })
-    await addPrice(db, 'company', { modelCode: imageModel, effectiveAt: day, mode: 'image', currency: 'USD', imagePrice: '0.04', usdToVnd: '26000' })
-    const credits = await customer({ kind: 'credits', dailyLimit: 1000, monthlyLimit: 10000, creditValueVnd: 100, ...terms })
+    await creditPriced()
+    const credits = await customer({ kind: 'credits', quantity: 10000 })
     const site = await createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId: credits, name: 'C', domain: 'c.vn' })
     const held = async (over: Partial<CreateJobInput>) => {
       const { jobId } = await job({ siteId: site, ...over })
@@ -622,8 +629,8 @@ describeDb('viết bài', () => {
     expect(await row(again.jobId)).toMatchObject({ image_cover: 0, inline_images: 1 })
   })
 
-  it('hạn mức ảnh: gói theo số bài có N ảnh/tháng, trừ đúng số ảnh tạo được, hết thì từ chối', async () => {
-    await db.updateTable('customers').set({ image_monthly_limit: 4 }).where('id', '=', customerId).execute()
+  it('hạn mức ảnh: gói theo số bài có N ảnh, trừ đúng số ảnh tạo được, hết thì từ chối', async () => {
+    await db.updateTable('subscriptions').set({ image_limit: 4 }).where('customer_id', '=', customerId).execute()
     fake.image = body => body.prompt.includes('changing steel strings') ? { status: 400, error: 'content policy' } : undefined
     const { jobId } = await job({ generateImages: true })
     expect((await reservations(jobId)).map(r => [r.charge_key, r.quota_mode, r.status, Number(r.amount)]))
@@ -639,7 +646,7 @@ describeDb('viết bài', () => {
     await cancelJob(db, admin, two.jobId)
     expect((await reservations(two.jobId)).find(r => r.charge_key === 'images')).toMatchObject({ status: 'released' })
     // Không giới hạn số ảnh: không giữ hạn mức ảnh. Không được tạo ảnh: từ chối.
-    await db.updateTable('customers').set({ image_monthly_limit: null }).where('id', '=', customerId).execute()
+    await db.updateTable('subscriptions').set({ image_limit: null }).where('customer_id', '=', customerId).execute()
     const free = await job({ generateImages: true })
     expect((await reservations(free.jobId)).map(r => r.charge_key)).toEqual(['article'])
     await db.updateTable('customers').set({ allow_images: 0 }).where('id', '=', customerId).execute()
@@ -650,9 +657,8 @@ describeDb('viết bài', () => {
   })
 
   it('gói Credit: bài viết bằng key riêng, ảnh bằng API của công ty trừ Credit theo giá ảnh', async () => {
-    const day = new Date(Date.now() - 86_400_000)
-    await addPrice(db, 'company', { modelCode: imageModel, effectiveAt: day, mode: 'image', currency: 'VND', imagePrice: '500', usdToVnd: '26000' })
-    const credits = await customer({ kind: 'credits', dailyLimit: 5000, monthlyLimit: 50000, creditValueVnd: 1, ...terms })
+    await setCreditPrice(db, 'company', imageModel, '500')
+    const credits = await customer({ kind: 'credits', quantity: 50000, creditValueVnd: 1 })
     await saveConnection({ db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }, 'company', credits, 'u1',
       { name: 'Key', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'text', model: 'gpt-4o-mini' })
     const site = await createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId: credits, name: 'K', domain: 'k.vn' })
@@ -707,10 +713,8 @@ describeDb('viết bài', () => {
 
   describe('dừng bài đang viết', () => {
     const creditSite = async () => {
-      const day = new Date(Date.now() - 86_400_000)
-      await addPrice(db, 'company', { modelCode: textModel, effectiveAt: day, mode: 'split', currency: 'USD', inputPrice: '0.15', outputPrice: '0.6', usdToVnd: '26000' })
-      await addPrice(db, 'company', { modelCode: imageModel, effectiveAt: day, mode: 'image', currency: 'USD', imagePrice: '0.04', usdToVnd: '26000' })
-      const credits = await customer({ kind: 'credits', dailyLimit: 1000, monthlyLimit: 10000, creditValueVnd: 100, ...terms })
+      await creditPriced()
+      const credits = await customer({ kind: 'credits', quantity: 10000 })
       return createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId: credits, name: 'C', domain: 'c.vn' })
     }
 
@@ -730,17 +734,16 @@ describeDb('viết bài', () => {
       expect(calls).toEqual(['outline'])
       expect(await row(jobId)).toMatchObject({ status: 'canceled', writing_stage: null, lease_token: null, connection_encrypted: null })
       expect((await row(jobId)).completed_at).not.toBeNull()
-      const actual = (await jobCostVnd(db, jobId))!
-      expect(Number(actual)).toBeCloseTo(0.00135 * 26000, 6)
       const [settled] = await reservations(jobId)
       expect(settled).toMatchObject({ status: 'used', held_amount: hold!.amount, pending_reason: null })
-      expect(Number(settled!.amount)).toBe(creditsForVnd(actual, 100) / 100)
+      // Chỉ lần lập dàn ý: 3.000 token × 100 / 1 triệu.
+      expect(Number(settled!.amount)).toBe(0.3)
       expect(await db.selectFrom('articles').select('job_id').where('job_id', '=', jobId).execute()).toEqual([])
       // Đã hủy thì không dừng hay hủy lại được.
       await expect(cancelJob(db, admin, jobId)).rejects.toMatchObject({ code: 'conflict' })
     })
 
-    it('khi AI đang chạy: cắt lần gọi trong vài giây, lần gọi dở chờ đối soát', async () => {
+    it('khi AI đang chạy: cắt lần gọi trong vài giây, chỉ trừ Credit cho lần gọi đã xong', async () => {
       writer.cancelPollMs = 20
       const { jobId } = await job({ siteId: await creditSite() })
       let started: () => void = () => undefined
@@ -766,12 +769,12 @@ describeDb('viết bài', () => {
       release()
       const aiCalls = await db.selectFrom('ai_calls').select(['stage', 'status', 'error_code', 'cost_source']).where('job_id', '=', jobId).orderBy('requested_at').execute()
       expect(aiCalls).toEqual([
-        { stage: 'outline', status: 'succeeded', error_code: null, cost_source: 'provider' },
+        { stage: 'outline', status: 'succeeded', error_code: null, cost_source: 'pending' },
         { stage: 'draft', status: 'abandoned', error_code: 'canceled', cost_source: 'pending' },
       ])
       expect(await row(jobId)).toMatchObject({ status: 'canceled', lease_token: null })
-      // Nhà cung cấp có thể đã tính tiền lần gọi bị cắt: giữ khoản Credit chờ quản trị chốt.
-      expect(await reservations(jobId)).toMatchObject([{ status: 'reserved', pending_reason: 'missing_usage' }])
+      // Lần gọi bị cắt không có số token: không tính cho khách, không phải chờ đối soát.
+      expect(await reservations(jobId)).toMatchObject([{ status: 'used', amount: '0.30', pending_reason: null }])
     })
 
     it('yêu cầu dừng tới ngay trước lúc hoàn tất thì bài bị hủy; bài đã xong thì từ chối dừng', async () => {
@@ -821,7 +824,7 @@ describeDb('viết bài', () => {
   })
 
   it('key riêng: không giữ hạn mức, không tính giá, xóa key khỏi bài khi xong', async () => {
-    const own = await customer({ kind: 'own' })
+    const own = await createCustomer(db, 'company', { name: 'Riêng', access: { kind: 'own' } })
     await saveConnection({ db, encryptionKey, policy: { allowPrivate: true }, customerPolicy: { allowPrivate: true } }, 'company', own, 'u1',
       { name: 'Key', baseUrl: fake.baseUrl, apiKey: fake.apiKey, purpose: 'text', model: 'gpt-4o-mini' })
     const site = await createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId: own, name: 'O', domain: 'o.vn' })
@@ -915,7 +918,7 @@ describeDb('viết bài', () => {
   })
 
   it('mất lease khi tạo lại ảnh không thay ảnh cũ hay chốt lại hạn mức', async () => {
-    await db.updateTable('customers').set({ image_monthly_limit: 2 }).where('id', '=', customerId).execute()
+    await db.updateTable('subscriptions').set({ image_limit: 2 }).where('customer_id', '=', customerId).execute()
     const { jobId } = await job({ generateImages: true, images: { cover: true, inline: 0 } })
     expect(await runNext()).toBe('ready')
     const image = await db.selectFrom('article_images').select(['id', 'media_id']).where('job_id', '=', jobId).executeTakeFirstOrThrow()
@@ -948,7 +951,7 @@ describeDb('viết bài', () => {
   })
 
   it('bỏ qua hơn 10 bài cùng nhà cung cấp bận để nhận bài dùng key riêng phía sau', async () => {
-    await db.updateTable('customers').set({ daily_limit: 100 }).where('id', '=', customerId).execute()
+    await db.updateTable('subscriptions').set({ daily_limit: null }).where('customer_id', '=', customerId).execute()
     await db.updateTable('ai_providers').set({ max_concurrency: 1 }).execute()
     await job()
     expect(await claimJob(writer)).not.toBeNull()

@@ -84,7 +84,8 @@ const patchFields = writingFields.omit({ expected_quota: true, use_research: tru
   image_cover: true, inline_images: true })
   .partial().extend({ use_research: z.boolean().optional(), scheduled_at: timestampSchema.optional() }).strict()
   .refine(body => Object.keys(body).length > 0, 'Cần ít nhất một trường thay đổi.')
-const rewriteFields = writingFields.pick({ instructions: true, provider: true, base_url: true, api_key: true, keyAI: true, key_mode: true, exclude_content_ids: true }).strict()
+const rewriteFields = writingFields.pick({ instructions: true, provider: true, base_url: true, api_key: true, keyAI: true, key_mode: true, exclude_content_ids: true,
+  use_extra_credits: true }).strict()
 
 async function createArticleJob(ctx: PublicContext, request: PublicRequest) {
   const site = await authenticateSite(ctx.db, request)
@@ -228,9 +229,10 @@ async function patchSchedule(ctx: PublicContext, request: PublicRequest, jobId: 
       const reuse = writing.model === job.model_code && !writing.provider && !writing.base_url && !writing.api_key && !writing.keyAI
       if (!reuse) connection = sealOwnConnection({ ...writing, use_research: writing.use_research } as Writing, ctx.encryptionKey, job.connection_encrypted)
     }
-    const pricing = await repriceSchedule(tx, ctx.mode, job, when, writing.model, writing.length, connection)
+    const useExtra = patch.use_extra_credits === undefined ? job.use_extra_credits : Number(patch.use_extra_credits)
+    const pricing = await repriceSchedule(tx, ctx.mode, { ...job, use_extra_credits: useExtra }, when, writing.model, writing.length, connection)
     await tx.updateTable('jobs').set({
-      scheduled_at: when, available_at: when, ...pricing, connection_encrypted: connection,
+      scheduled_at: when, available_at: when, ...pricing, connection_encrypted: connection, use_extra_credits: useExtra,
       keyword: writing.keyword, tone: writing.tone, style: writing.style, target_words: writing.length, use_research: writing.use_research ? 1 : 0,
       locale: writing.locale ?? job.locale, version: job.version + 1, ...(job.publish_at ? { publish_at: when } : {}),
     }).where('id', '=', job.id).execute()
@@ -266,7 +268,7 @@ async function createRewrite(ctx: PublicContext, request: PublicRequest, article
   const site = await authenticateSite(ctx.db, request)
   const additions = rewriteFields.parse(readBody(request, bodyLimit) ?? {})
   const article = await siteJob(ctx, site, articleId, query => query.where('j.status', '=', 'ready'))
-  const job = await ctx.db.selectFrom('jobs').select(['key_mode', 'generate_images']).where('id', '=', article.id).executeTakeFirstOrThrow()
+  const job = await ctx.db.selectFrom('jobs').select(['key_mode', 'use_extra_credits']).where('id', '=', article.id).executeTakeFirstOrThrow()
   const instructions = [article.instructions, additions.instructions].filter(Boolean).join('\n\n').slice(-8000)
   const keyMode = additions.key_mode ?? (job.key_mode === 'own' ? 'own' : undefined)
   const languages = article.languages as unknown as LanguageConfig | null
@@ -276,6 +278,7 @@ async function createRewrite(ctx: PublicContext, request: PublicRequest, article
     exclude_content_ids: additions.exclude_content_ids ?? (article.exclude_content_ids as string[] | null) ?? [],
     ...(languages ? { languages, locale: article.locale } : {}),
     ...(keyMode ? { key_mode: keyMode } : {}),
+    ...((additions.use_extra_credits ?? job.use_extra_credits === 1) ? {} : { use_extra_credits: false }),
     ...(additions.provider ? { provider: additions.provider } : {}), ...(additions.base_url ? { base_url: additions.base_url } : {}),
     ...(additions.api_key ? { api_key: additions.api_key } : {}), ...(additions.keyAI ? { keyAI: additions.keyAI } : {}),
   }
@@ -428,13 +431,13 @@ async function widgetModels(ctx: PublicContext, request: PublicRequest, site: Wi
   const { plan, data, imageModels, grant } = await modelsFor(ctx.db, ctx.mode, site.customerId)
   const saved = await savedConnections(ctx, site.customerId)
   const image = imageModels.find(model => model.is_default) ?? imageModels[0]
-  // Ảnh bằng API của công ty: gói Credit trừ theo giá ảnh, gói khác theo số ảnh/tháng, chế độ single không trừ.
+  // Ảnh bằng API của công ty: gói Credit trừ theo giá Credit của model ảnh, gói khác theo số ảnh/tháng, chế độ single không trừ.
   let serviceImages: Record<string, unknown> | null = null
   if (image && grant.kind !== 'none') {
     if (grant.kind === 'credits') {
       // Giá ảnh có thể chưa nhập: khi đó không cho tạo ảnh bằng Credit.
-      const one = await imageCreditHold(ctx.db, { creditValueVnd: grant.creditValueVnd, imageModel: image.model }).catch(() => null)
-      const three = one && await imageCreditHold(ctx.db, { creditValueVnd: grant.creditValueVnd, imageModel: image.model, images: 3 })
+      const one = await imageCreditHold(ctx.db, { imageModel: image.model }).catch(() => null)
+      const three = one && await imageCreditHold(ctx.db, { imageModel: image.model, images: 3 })
       if (one && three) serviceImages = { model: image.model, kind: 'credits', credit_per_image: Number(one.amount), credit_hold: Number(three.amount) }
     } else if (grant.kind === 'quota') {
       const balance = await imageBalance(ctx.db, ctx.mode, site.customerId)
