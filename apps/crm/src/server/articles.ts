@@ -1,8 +1,8 @@
 import 'server-only'
 import { notFound } from 'next/navigation'
 import {
-  availableModels, canUse, creditHoldsByImages, creditQuote, maxInlineImages, currentPrice, customerBalance, evaluateSeo, getDelivery, getJob,
-  jobReportCostVnd, listConnections, readyMaxAttempts, deliverySettings, imageCreditHold, imageHolds, maxImageRegenerations, planOf, ownProviderCode, listJobs, mediaPrefix, runtimeSettings, sanitizeArticleContent,
+  availableModels, canUse, creditHoldsByImages, creditQuote, maxInlineImages, customerBalance, evaluateSeo, getDelivery, getJob,
+  jobReportCostVnd, listConnections, readyMaxAttempts, deliverySettings, imageCreditHold, imageHolds, maxImageRegenerations, modelAllowed, customerAccess, ownProviderCode, listJobs, mediaPrefix, runtimeSettings, sanitizeArticleContent,
   imageInArticle, mediaUrl, storedImageName, startOfVietnamDay, UserError, customerImageGrant, imageBalance, researchAccess,
   type Actor, type JobStatus, type DeliveryStatus, type Outline, type ResearchReview,
 } from '@crm/core'
@@ -204,7 +204,7 @@ export async function readArticle(ctx: Context, id: string) {
     ctx.companyAdmin ? jobReportCostVnd(db, job.id) : null,
   ])
   const [request, site, acknowledged, sending, holds] = await Promise.all([
-    db.selectFrom('jobs').select(['client_request_id', 'image_model_code', 'image_provider_code', 'image_cover', 'inline_images', 'customer_id'])
+    db.selectFrom('jobs').select(['client_request_id', 'image_model_code', 'image_provider_code', 'image_cover', 'inline_images', 'customer_id', 'use_extra_credits'])
       .where('id', '=', job.id).executeTakeFirstOrThrow(),
     db.selectFrom('sites').select('webhook_url').where('id', '=', job.siteId).executeTakeFirst(),
     db.selectFrom('deliveries').select(['id', 'acknowledged_at']).where('job_id', '=', job.id).execute(),
@@ -221,10 +221,8 @@ export async function readArticle(ctx: Context, id: string) {
   // Gói Credit: mức giữ cho một lần tạo lại ảnh, để hiện trước khi bấm.
   let imageQuote: string | null = null
   if (job.generateImages && request.image_model_code && request.image_provider_code !== ownProviderCode) {
-    const customer = await db.selectFrom('customers').select(['key_mode', 'quota_mode', 'daily_limit', 'monthly_limit', 'credit_value_vnd', 'max_length', 'starts_at', 'ends_at'])
-      .where('id', '=', request.customer_id).executeTakeFirst()
-    const plan = customer ? planOf(customer, [], actor.mode) : null
-    if (plan?.kind === 'credits') imageQuote = await imageCreditHold(db, { creditValueVnd: plan.creditValueVnd, imageModel: request.image_model_code })
+    const { plan } = await customerAccess(db, actor.mode, request.customer_id, new Date())
+    if (plan.kind === 'credits') imageQuote = await imageCreditHold(db, { imageModel: request.image_model_code })
       .then(hold => hold.amount, () => null)
   }
   const article = job.article
@@ -249,6 +247,8 @@ export async function readArticle(ctx: Context, id: string) {
     imageCover: Number(request.image_cover) === 1, inlineImages: Number(request.inline_images),
     webhookUrl: site?.webhook_url ?? null, readyMaxAttempts, retryMinutes: sending.retryMinutes,
     acknowledged: Object.fromEntries(acknowledged.map(d => [d.id, d.acknowledged_at])) as Record<string, Date | null>,
+    /** Người viết đã chọn không dùng Credit mua thêm cho bài này. */
+    planCreditsOnly: request.use_extra_credits === 0,
     imageHolds: holds as Record<string, string>, imageQuote, maxImageRegenerations, ownImages: request.image_provider_code === ownProviderCode, canRestamp,
     imageCounts: Object.fromEntries((await db.selectFrom('article_images').select(['id', 'regenerate_count']).where('job_id', '=', job.id).execute())
       .map(row => [row.id, row.regenerate_count])) as Record<string, number>,
@@ -272,25 +272,25 @@ export async function writerOptions(ctx: Context, customer: string, at: Date, wo
   ])
   const plan = balance?.plan
   const names = new Map(providers.map(p => [p.code, p.display_name]))
-  const models = await Promise.all(text.filter(m => plan?.kind !== 'own' && (plan?.kind !== 'articles' || plan.models.includes(m.code))).map(async m => ({
+  const models = await Promise.all(text.filter(m => !plan || (plan.kind !== 'own' && modelAllowed(plan, m))).map(async m => ({
     code: m.code, label: m.name, provider: names.get(m.providerCode),
-    quote: plan?.kind === 'credits' ? await creditQuote(db, { ...plan, textModel: m.code, at }) : null,
+    quote: plan?.kind === 'credits' ? await creditQuote(db, { maxLength: plan.maxLength, textModel: m.code }) : null,
   })))
   const selected = models.find(m => m.code === model) ?? models.find(m => plan?.kind !== 'credits' || m.quote) ?? models[0]
-  // Ảnh bằng API của công ty: theo quyền ảnh của khách (gói Credit trừ theo giá ảnh, gói khác theo số ảnh/tháng).
-  const imageModels = await Promise.all((grant.kind !== 'none' ? images : []).map(async m => {
-    const priced = grant.kind !== 'credits' || (await currentPrice(db, m.code, at))?.mode === 'image'
+  // Ảnh bằng API của công ty: theo quyền ảnh của khách (gói Credit trừ theo giá Credit của model ảnh, gói khác theo số ảnh/tháng).
+  const imageModels = await Promise.all((grant.kind !== 'none' ? images.filter(m => !plan || modelAllowed(plan, m)) : []).map(async m => {
+    const priced = grant.kind !== 'credits' || m.creditPrice !== null
     // holds[i]: tổng Credit giữ khi viết bằng hạn mức kèm i + 1 ảnh. imageHolds[i]: chỉ Credit của i + 1 ảnh (bài viết bằng key riêng).
     const holds = plan?.kind === 'credits' && selected?.quote && priced
-      ? await creditHoldsByImages(db, { ...plan, textModel: selected.code, imageModel: m.code, words, at }) : null
+      ? await creditHoldsByImages(db, { maxLength: plan.maxLength, textModel: selected.code, imageModel: m.code, words }) : null
     const imageHolds = plan?.kind === 'credits' && priced
       ? await Promise.all(Array.from({ length: maxInlineImages + 1 }, async (_, i) =>
-        Number((await imageCreditHold(db, { creditValueVnd: plan.creditValueVnd, imageModel: m.code, images: i + 1, at })).amount))) : null
+        Number((await imageCreditHold(db, { imageModel: m.code, images: i + 1 })).amount))) : null
     return { code: m.code, label: m.name, provider: names.get(m.providerCode), priced, holds, imageHolds }
   }))
   return {
     customer: id, balance, models, imageModels, maxInlineImages, model: selected?.code ?? '', research: research.available,
-    imageQuota: imageQuota ? { remaining: imageQuota.remaining, limit: imageQuota.limit } : null,
+    imageQuota: imageQuota ? { remaining: imageQuota.remaining, limit: imageQuota.limit, monthly: imageQuota.monthly } : null,
     keys: connections.filter(c => c.purpose === 'text').map(({ id, name, model, isDefault }) => ({ id, name, model, isDefault })),
     ownImage: connections.find(c => c.purpose === 'image' && c.isDefault)?.model,
   }

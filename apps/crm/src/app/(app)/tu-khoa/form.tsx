@@ -118,7 +118,7 @@ export function AnalysisForm({ sites, hasCustomer, models, markets, languages, k
         {available.map(m => <option key={m.code} value={m.code}>{m.name}</option>)}
       </Select>}
       {!models.length && <Link className={styles.link} href="/nha-cung-cap-api">Bật model viết bài để dùng AI</Link>}
-      {models.length > available.length && <Link className={styles.link} href="/bang-gia">Thêm giá để dùng model chưa có giá</Link>}
+      {models.length > available.length && <Link className={styles.link} href="/bang-gia?tab=von">Nhập giá vốn để dùng model chưa có giá</Link>}
     </div>
     {error && <Notice tone="error">{error}</Notice>}
     {reused && reused === selected && <Notice>Đã mở lại lượt phân tích trùng khớp. Không trừ thêm lượt.</Notice>}

@@ -234,13 +234,13 @@ Ví dụ, trang quản trị đã khai báo `apiImageLocal` trong `AIConfig` có
 | Nguồn ảnh | Khoản tính cho phần ảnh |
 |---|---|
 | CRM ở chế độ `single` | Không trừ hạn mức khách hàng. Nhà cung cấp vẫn có thể tính phí API |
-| Công ty, gói Credit | Cần có giá model theo mỗi ảnh. Tạm giữ theo số ảnh yêu cầu và quyết toán theo chi phí thực tế |
-| Công ty, gói theo số bài, không giới hạn bài hoặc chỉ dùng key viết riêng | Nếu được cấp hạn mức ảnh tháng, tạm giữ số ảnh yêu cầu tại kỳ viết và chỉ trừ số ảnh tạo thành công. Hạn mức `null` nghĩa là không giới hạn số ảnh |
+| Công ty, gói Credit | Model ảnh cần có giá Credit cho mỗi ảnh. Tạm giữ theo số ảnh yêu cầu và chỉ trừ số ảnh tạo thành công |
+| Công ty, gói theo số bài, không giới hạn bài hoặc chỉ dùng key viết riêng | Gói theo số bài có số ảnh riêng cho cả gói; hai nhóm còn lại có thể đặt số ảnh mỗi tháng dương lịch. Tạm giữ số ảnh yêu cầu và chỉ trừ số ảnh tạo thành công. Hạn mức `null` nghĩa là không giới hạn số ảnh |
 | Key ảnh của khách hoặc website | Nhà cung cấp tính trực tiếp cho chủ key. CRM không trừ Credit hay lượt ảnh cho phần này |
 
-Quyền **Cho phép tạo ảnh** áp dụng cho ảnh dùng API công ty. Các gói có thời hạn cần còn hiệu lực vào ngày viết. Hạn mức bài và ảnh tính riêng. Ví dụ, viết bằng gói số bài kèm 3 ảnh của công ty giữ 1 bài và 3 lượt ảnh nếu có hạn mức tháng. Nếu chỉ tạo được 2 ảnh, CRM trả lại 1 lượt ảnh.
+Với gói theo số bài, công ty nhập số bài và số ảnh ngay trong [gói dịch vụ](05-che-do-ban-giao.md#gói-dịch-vụ-theo-số-ngày); nhập 0 ảnh là không cho tạo ảnh. Công ty cũng chọn các model tạo ảnh khách được dùng; yêu cầu không chỉ định model sẽ lấy model mặc định trong số đó. Gói theo Credit không cần chọn model, khách dùng được mọi model ảnh có giá Credit. Công tắc **Cho phép tạo ảnh** ở từng khách tắt được quyền tạo ảnh bằng API công ty, dù gói có cấp ảnh. Gói cần còn hiệu lực vào ngày viết. Hạn mức bài và ảnh tính riêng. Ví dụ, viết bằng gói số bài kèm 3 ảnh của công ty giữ 1 bài và 3 lượt ảnh. Nếu chỉ tạo được 2 ảnh, CRM trả lại 1 lượt ảnh.
 
-Với gói Credit, khi cả chữ và ảnh dùng nguồn CRM, hệ thống cộng chi phí dự trù phần chữ và chi phí theo số ảnh rồi làm tròn lên Credit nguyên. Nếu chỉ một phần dùng CRM, CRM chỉ giữ cho phần đó. Khi quyết toán, chi phí có thể gồm các lượt gọi được tính phí dù tệp ảnh cuối cùng không lưu được. Chi phí chưa xác định hoặc vượt khoản giữ sẽ chờ đối soát.
+Với gói Credit, khi cả chữ và ảnh dùng nguồn CRM, hệ thống cộng Credit dự trù phần chữ và Credit theo số ảnh rồi làm tròn lên Credit nguyên. Nếu chỉ một phần dùng CRM, CRM chỉ giữ cho phần đó. Hạn mức của gói không đủ thì lấy tiếp từ [Credit mua thêm](05-che-do-ban-giao.md#credit-mua-thêm). Khi quyết toán, khách chỉ bị trừ số ảnh đã lưu được. Thiếu số token của phần chữ hoặc vượt khoản giữ sẽ chờ đối soát. Xem [cách trừ Credit](05-che-do-ban-giao.md#giá-credit-và-cách-trừ-credit).
 
 Mỗi yêu cầu **tạo lại** bằng nguồn CRM kiểm tra lại quyền, model và giá hiện tại. CRM giữ riêng chi phí một ảnh hoặc một lượt ảnh theo gói. Với ảnh dùng key riêng, CRM cần kết nối ảnh mặc định hiện tại của khách. Key gửi kèm từ website lúc viết bài đã được xóa khi bài hoàn tất.
 
@@ -261,8 +261,8 @@ Nếu không có nguồn ảnh khả dụng, vẫn có thể viết phần chữ
 | 403 `images_not_allowed` | Kiểm tra quyền tạo ảnh công ty và thời hạn gói |
 | 422 `images_not_available` | Kiểm tra đã bật model ảnh hoặc có kết nối ảnh cần dùng |
 | 400 `model_unavailable` | Cập nhật mã model ảnh đã chọn theo danh sách đang bật |
-| 422 `credit_price_unavailable` | Nhập giá cho model tính Credit hoặc chọn model đã có giá |
-| 429 `images_exhausted` | Giảm số ảnh cho phù hợp với số dư tháng, đổi nguồn ảnh hoặc bỏ tạo ảnh |
+| 422 `credit_price_unavailable` | Đặt giá Credit cho model ở Bảng giá hoặc chọn model đã có giá |
+| 429 `images_exhausted` | Giảm số ảnh cho phù hợp với số ảnh còn lại, đổi nguồn ảnh hoặc bỏ tạo ảnh |
 
 Nếu model ảnh bị tắt sau khi đã hẹn, worker có thể hoàn thành phần chữ và ghi lỗi các ảnh thiếu. Tệp ảnh đã lưu vẫn còn. Muốn tạo lại bằng nguồn CRM, cần bật lại model và nhà cung cấp tương ứng.
 

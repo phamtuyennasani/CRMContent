@@ -1,6 +1,6 @@
 import 'server-only'
 import {
-  AuthError, ProviderError, UserError, availableModels, canUse, currentPrice, exchangeRate, getProvider, listPrices, listProviders, unseal,
+  AuthError, ProviderError, UserError, articleTokenCeiling, availableModels, canUse, creditPriceText, currentPrice, exchangeRate, getProvider, listPrices, listProviders, unseal,
   type ModelInfo,
 } from '@crm/core'
 import { runtime } from './runtime'
@@ -63,6 +63,24 @@ export async function pricingData() {
 }
 
 export type PricingData = Awaited<ReturnType<typeof pricingData>>
+
+/** Mọi model đã chọn và giá Credit hiện tại, model viết bài trước. */
+export async function creditPricingData() {
+  await requirePage('pricing')
+  const { db } = await runtime()
+  const models = await db.selectFrom('ai_models as m').innerJoin('ai_providers as p', 'p.code', 'm.provider_code')
+    .select(['m.code', 'm.purpose', 'm.display_name', 'm.upstream_model', 'm.credit_price', 'm.enabled', 'p.enabled as provider_enabled', 'p.display_name as provider'])
+    .orderBy('m.purpose').orderBy('m.display_name').orderBy('m.code').execute()
+  return {
+    models: models.map(m => ({
+      code: m.code, purpose: m.purpose, name: m.display_name, upstreamModel: m.upstream_model, provider: m.provider,
+      creditPrice: creditPriceText(m.credit_price), active: m.enabled === 1 && m.provider_enabled === 1,
+    })),
+    holdTokens: articleTokenCeiling(1200),
+  }
+}
+
+export type CreditPricingData = Awaited<ReturnType<typeof creditPricingData>>
 
 export function actionError(error: unknown) {
   if (error instanceof UserError || error instanceof AuthError || error instanceof ProviderError) return error.message

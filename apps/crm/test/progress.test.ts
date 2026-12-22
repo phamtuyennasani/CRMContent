@@ -92,8 +92,10 @@ describeDb('Hạn mức và trạng thái giao của bài dùng key riêng để
     })) form.set(k, v)
     expect((await submitArticle(form)).error).toContain('mức tạm giữ')
     form.set('heldImages', '1')
+    form.set('extra', 'off')
     const result = await submitArticle(form)
     expect(result.error).toBeUndefined()
+    expect(await db.selectFrom('jobs').select('use_extra_credits').where('id', '=', result.id!).executeTakeFirst()).toEqual({ use_extra_credits: 0 })
     expect(quotaText(await readProgress(ctx(account), result.id!))).toContain('Đang giữ 1 ảnh')
   })
 

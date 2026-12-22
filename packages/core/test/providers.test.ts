@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
 import { sql, type Database } from '@crm/db'
 import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
 import {
-  addModels, availableModels, companyImagesAvailable, connectProvider, deleteModel, deleteProvider, getProvider, listProviders,
+  addModels, availableModels, connectProvider, deleteModel, deleteProvider, getProvider, listProviders,
   refreshModels, setDefaultModel, testModel, updateModel, updateProvider, type AiContext,
 } from '../src/ai/providers.ts'
 import { startFakeOpenAi, type FakeOpenAi } from './fake-openai.ts'
@@ -67,14 +67,14 @@ describeDb('nhà cung cấp API và model', () => {
 
   it('tạo ảnh chỉ có khi có model ảnh đang bật', async () => {
     const { code } = await connect('Studio', 'image')
-    expect(await companyImagesAvailable(db)).toBe(false)
+    expect(await availableModels(db, 'image')).toHaveLength(0)
     await addModels(ctx, code, 'image', ['gpt-image-1'])
-    expect(await companyImagesAvailable(db)).toBe(true)
+    expect(await availableModels(db, 'image')).toHaveLength(1)
     await updateModel(db, 'gpt-image-1', { enabled: false })
-    expect(await companyImagesAvailable(db)).toBe(false)
+    expect(await availableModels(db, 'image')).toHaveLength(0)
     await updateModel(db, 'gpt-image-1', { enabled: true })
     await updateProvider(ctx, code, { enabled: false })
-    expect(await companyImagesAvailable(db)).toBe(false)
+    expect(await availableModels(db, 'image')).toHaveLength(0)
   })
 
   it('đổi riêng địa chỉ và key tạo ảnh, không gửi key cũ sang địa chỉ mới', async () => {

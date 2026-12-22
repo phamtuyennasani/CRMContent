@@ -21,8 +21,7 @@ import { researchWith, type ResearchReview } from '../writing/research.ts'
 import { composeArticle } from './manage.ts'
 import { evaluateSeo, preservesEditorialContent, SEO_LIMITS, slugify, type SeoFinding, type SeoReport } from '../writing/seo.ts'
 import { runtimeSettings, type RuntimeSettings } from '../settings/runtime.ts'
-import { finishCanceled, ownProviderCode } from './create.ts'
-import { jobCostVnd } from './cost.ts'
+import { finishCanceled, ownProviderCode, readyImageCount } from './create.ts'
 import { vietnamDay } from '../customers/period.ts'
 import { researchChoices } from '../customers/research.ts'
 import { crmMode } from '../system.ts'
@@ -311,7 +310,6 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       await tx.updateTable('articles').set({
         seo_score: finalReport.score, seo_report: JSON.stringify({ ...finalReport, autoDeliveryHeld: held }),
       }).where('job_id', '=', jobId).execute()
-      const actualVnd = await jobCostVnd(tx, jobId)
       const done = await tx.updateTable('jobs').set({
         // Giữ nguyên lịch viết. Bỏ lịch tự gửi để nút Gửi bài thủ công vẫn dùng được sau khi duyệt.
         ...(held ? { auto_deliver: 0, publish_at: null } : {}),
@@ -320,12 +318,10 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       }).where('id', '=', jobId).where('lease_token', '=', leaseToken).where('status', '=', 'writing').executeTakeFirst()
       if (!Number(done.numUpdatedRows)) throw new LeaseLost()
       if (job.quota_mode === 'articles') await finishArticleQuota(tx, jobId, 'used')
-      await settleCredits(tx, jobId, actualVnd)
+      const made = await readyImageCount(tx, jobId)
+      await settleCredits(tx, jobId, made)
       // Hạn mức ảnh: trừ đúng số ảnh tạo được bằng API của công ty.
-      if (job.generate_images && job.image_provider_code !== ownProviderCode) {
-        const made = await tx.selectFrom('article_images').select(eb => eb.fn.countAll<number>().as('n')).where('job_id', '=', jobId).where('status', '=', 'ready').executeTakeFirstOrThrow()
-        await finishImageQuota(tx, jobId, Number(made.n))
-      }
+      if (job.generate_images && job.image_provider_code !== ownProviderCode) await finishImageQuota(tx, jobId, made)
       if (current.auto_deliver && !held) await queueDelivery(tx, { ...job, publish_at: current.publish_at }, 'article.ready', now)
       await emit(tx, job.customer_id, 'job', jobId)
     })
@@ -719,7 +715,7 @@ export async function claimImage(ctx: WriterContext, now = new Date()): Promise<
 
 /**
  * Tạo ảnh mới theo mô tả đã sửa. Xong thì thay ảnh trong bài; lỗi thì giữ ảnh cũ và ghi lý do.
- * Gói Credit: trừ theo chi phí thật của lần tạo lại, hoàn phần dư (kể cả khi lỗi).
+ * Gói Credit: trừ một ảnh theo giá Credit của model khi có ảnh mới, lỗi thì hoàn.
  */
 export async function runImage(ctx: WriterContext, claim: ImageClaim): Promise<ImageOutcome> {
   const controller = new AbortController()
@@ -795,7 +791,6 @@ async function generateReplacement(ctx: WriterContext, claim: ImageClaim, save: 
     failure = classify(error)
   }
   return save(async tx => {
-    const actualVnd = await jobCostVnd(tx, job.id, chargeKey)
     const done = await tx.updateTable('article_images').set(mediaId
       ? { status: 'ready', media_id: mediaId, attempt_count: attempts, error_code: null, error_message: null, lease_token: null, lease_expires_at: null }
       : {
@@ -805,7 +800,7 @@ async function generateReplacement(ctx: WriterContext, claim: ImageClaim, save: 
         })
       .where('id', '=', row.id).where('lease_token', '=', claim.leaseToken).where('status', '=', 'generating').executeTakeFirst()
     if (!done.numUpdatedRows) throw new LeaseLost()
-    await settleCredits(tx, job.id, actualVnd, chargeKey)
+    await settleCredits(tx, job.id, mediaId ? 1 : 0, chargeKey)
     await finishImageQuota(tx, job.id, mediaId ? 1 : 0, chargeKey)
     await clearOwnImageKey(tx, job.id)
     await emit(tx, job.customer_id, 'job', job.id)
@@ -821,7 +816,7 @@ async function abandonCalls(tx: Tx, jobId: string, token: string, now: Date) {
   }).where('job_id', '=', jobId).where('lease_token', '=', token).where('status', '=', 'running').execute()
 }
 
-/** Ảnh đang tạo mà worker đã dừng (hết lease): giữ ảnh cũ, báo lỗi, chốt Credit (chờ đối soát nếu có lần gọi dở). */
+/** Ảnh đang tạo mà worker đã dừng (hết lease): giữ ảnh cũ, báo lỗi, hoàn khoản đã giữ. */
 export async function recoverExpiredImages(ctx: WriterContext, now = new Date()): Promise<number> {
   const rows = await ctx.db.selectFrom('article_images').select(['id', 'job_id', 'media_id', 'lease_token', 'regenerate_count'])
     .where('status', '=', 'generating').where('lease_expires_at', '<', now).limit(50).execute()
@@ -836,8 +831,7 @@ export async function recoverExpiredImages(ctx: WriterContext, now = new Date())
         .where('lease_expires_at', '<', now).executeTakeFirst()
       if (!Number(updated.numUpdatedRows)) return false
       await abandonCalls(tx, row.job_id, row.lease_token!, now)
-      const actualVnd = await jobCostVnd(tx, row.job_id, chargeKey)
-      await settleCredits(tx, row.job_id, actualVnd, chargeKey)
+      await settleCredits(tx, row.job_id, 0, chargeKey)
       await finishImageQuota(tx, row.job_id, 0, chargeKey)
       await clearOwnImageKey(tx, row.job_id)
       const job = await tx.selectFrom('jobs').select('customer_id').where('id', '=', row.job_id).executeTakeFirstOrThrow()
@@ -879,11 +873,10 @@ async function settleFailure(ctx: WriterContext, jobId: string, leaseToken: stri
     if (!Number(updated.numUpdatedRows)) return 'lost'
     await abandonCalls(tx, jobId, leaseToken, now)
     if (!retry) {
-      const actualVnd = await jobCostVnd(tx, jobId)
       await tx.deleteFrom('articles').where('job_id', '=', jobId).execute()
       await tx.deleteFrom('article_images').where('job_id', '=', jobId).where('status', '<>', 'ready').execute()
       if (job.quota_mode === 'articles') await finishArticleQuota(tx, jobId, 'released')
-      await settleCredits(tx, jobId, actualVnd)
+      await settleCredits(tx, jobId, await readyImageCount(tx, jobId))
       await finishImageQuota(tx, jobId, 0)
       // Bài lỗi không gửi webhook: website chỉ nhận bài đã viết xong.
     }

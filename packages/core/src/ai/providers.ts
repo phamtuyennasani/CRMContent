@@ -4,6 +4,7 @@ import { seal, unseal } from '../crypto.ts'
 import { notFound, UserError } from '../errors.ts'
 import { defaultImageSize } from '../media/image-size.ts'
 import { outlineTokenLimit, outlineTokenRange } from '../writing/outline-limit.ts'
+import { creditPriceText } from './credits.ts'
 import { checkApiKey, generateImage, imageSizePattern, listModels, normalizeBaseUrl, ProviderError, testChatModel, type Connection } from './openai.ts'
 import type { FetchPolicy, Resolver } from './public-fetch.ts'
 
@@ -59,6 +60,8 @@ export interface ModelInfo {
   imageSize: string | null
   /** Trần token đầu ra khi lập dàn ý của model viết bài. null: dùng mặc định của hệ thống. */
   outlineTokens: number | null
+  /** Credit cho 1 triệu token hoặc 1 ảnh (chế độ company). null: chưa dùng được với gói Credit. */
+  creditPrice: string | null
   /** Nhà cung cấp không còn liệt kê model này trong /models. */
   missing: boolean
 }
@@ -98,14 +101,14 @@ function statusOf(row: { enabled: number, last_error_code: string | null }): Pro
 
 const toModel = (row: {
   code: string, provider_code: string, purpose: Purpose, upstream_model: string, display_name: string,
-  enabled: number, is_default: number, image_size: string | null, outline_tokens: number | null, missing_since: Date | null,
+  enabled: number, is_default: number, image_size: string | null, outline_tokens: number | null, credit_price: string | null, missing_since: Date | null,
 }): ModelInfo => ({
   code: row.code, providerCode: row.provider_code, purpose: row.purpose, upstreamModel: row.upstream_model, name: row.display_name,
   enabled: row.enabled === 1, isDefault: row.is_default === 1, imageSize: row.image_size, outlineTokens: row.outline_tokens,
-  missing: row.missing_since !== null,
+  creditPrice: creditPriceText(row.credit_price), missing: row.missing_since !== null,
 })
 
-const modelColumns = ['code', 'provider_code', 'purpose', 'upstream_model', 'display_name', 'enabled', 'is_default', 'image_size', 'outline_tokens', 'missing_since'] as const
+const modelColumns = ['code', 'provider_code', 'purpose', 'upstream_model', 'display_name', 'enabled', 'is_default', 'image_size', 'outline_tokens', 'credit_price', 'missing_since'] as const
 
 async function providerRow(db: Database | Tx, code: string) {
   const row = await db.selectFrom('ai_providers').selectAll().where('code', '=', code).executeTakeFirst()
@@ -406,12 +409,13 @@ async function assertNotInUse(tx: Tx, column: 'model' | 'provider', code: string
   }
 }
 
-/** Xóa model. Giá đã nhập vẫn giữ làm lịch sử; gói của khách bỏ model này. */
+/** Xóa model. Giá đã nhập vẫn giữ làm lịch sử. Gói dịch vụ đã chọn model này không dùng được model đó nữa. */
 export async function deleteModel(db: Database, code: string): Promise<void> {
   await withTransaction(db, async tx => {
     const model = await tx.selectFrom('ai_models').select(['purpose', 'is_default']).where('code', '=', code).forUpdate().executeTakeFirst()
     if (!model) throw notFound('model')
     await assertNotInUse(tx, 'model', code)
+    // Bảng của bản trước khi có gói dịch vụ, còn khóa ngoại tới model.
     await tx.deleteFrom('customer_models').where('model_code', '=', code).execute()
     await tx.deleteFrom('ai_models').where('code', '=', code).execute()
     if (model.is_default) await promoteDefault(tx, model.purpose)
@@ -465,9 +469,4 @@ export async function availableModels(db: Database, purpose: Purpose): Promise<M
     .where('m.purpose', '=', purpose).where('m.enabled', '=', 1).where('p.enabled', '=', 1)
     .orderBy('m.is_default', 'desc').orderBy('m.display_name').execute()
   return rows.map(toModel)
-}
-
-/** Tính năng tạo ảnh chỉ hiện khi có ít nhất một model ảnh đang dùng được. */
-export async function companyImagesAvailable(db: Database): Promise<boolean> {
-  return (await availableModels(db, 'image')).length > 0
 }

@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { PageTopbar } from '@/components/shell/page-topbar'
 import { ButtonLink, EmptyState, Notice, PageHeader, Tabs } from '@/components/ui'
 import { credit, date, href, number, value, type Params } from '@/components/articles/format'
+import { ending } from '@/components/customers/format'
 import { LiveUpdates } from '@/components/articles/live'
 import { activeJob, articleContext, pageSize, readArticles } from '@/server/articles'
 import { featureMetadata } from '@/server/session'
@@ -20,7 +21,8 @@ export default async function ArticlesPage({ searchParams }: { searchParams: Pro
   const link = (updates: Params) => href('/bai-viet', params, { page: '', ...updates })
   const grouped = value(params.group) === '1'
   const unit = balance?.unit === 'credits' ? 'Credit' : 'bài'
-  const month = balance?.month
+  const quota = balance?.active ? balance.total : null
+  const extra = balance?.unit === 'credits' ? balance.extra.remaining : 0
   const fmt = (n: number, round?: 'down' | 'up') => balance?.unit === 'credits' ? credit(n, round) : number(n)
   const description = grouped ? `${number(total)} nhóm bài · Mới nhất trước`
     : `${number(total)} lần viết${scope.companyAdmin ? ' · ' + number(scope.customers.length) + ' khách hàng' : ''} · Mới nhất trước`
@@ -32,8 +34,9 @@ export default async function ArticlesPage({ searchParams }: { searchParams: Pro
         { label: 'Từng lần viết', href: link({ group: '' }) }, { label: 'Nhóm theo bài gốc', href: link({ group: '1' }) },
       ]} />
     } />
-    {month && <Notice><Link href="/goi-va-api-key"><strong>{fmt(month.remaining, 'down')} / {fmt(month.limit)} {unit} còn lại</strong></Link>
-      {' · '}{fmt(month.used, 'up')} đã dùng · {fmt(month.reserved, 'up')} đang giữ · Cấp lại {date(month.resetsAt)}</Notice>}
+    {quota && <Notice><Link href="/goi-va-api-key"><strong>{fmt(quota.remaining, 'down')} / {fmt(quota.limit)} {unit} còn lại</strong></Link>
+      {' · '}{fmt(quota.used, 'up')} đã dùng · {fmt(quota.reserved, 'up')} đang giữ · Gói {ending(balance!.plan)} {date(quota.resetsAt)}
+      {extra > 0 && <> · Mua thêm còn <strong>{credit(extra, 'down')} Credit</strong></>}</Notice>}
     <Filters key={JSON.stringify(params)} scope={scope} params={params} counts={counts} now={now} />
     {(!grouped || total > 0) && <Rows user={ctx.session.userId} rows={articles} groups={grouped ? groupIds : null} now={now} company={ctx.env.mode === 'company'} admin={ctx.companyAdmin} />}
     {!total ? !scope.sites.length ? <EmptyState title="Thêm website đầu tiên" description="Kết nối website để bắt đầu viết bài."

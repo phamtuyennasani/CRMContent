@@ -166,6 +166,7 @@ footer button { flex: none; max-width: 100%; }
 .balance { display: flex; align-items: center; flex: 1 1 352px; flex-wrap: wrap; gap: 8px 24px; }
 .balance > div:first-child { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
 .balance strong { color: var(--ink); font-size: 20px; line-height: 24px; }
+.plan-name { color: var(--ink); font-size: 13px; font-weight: 500; line-height: 20px; overflow-wrap: anywhere; }
 .balance strong.empty { color: var(--error); }
 .meter { flex: 1 1 156px; max-width: 220px; margin-left: auto; }
 .meter small { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }

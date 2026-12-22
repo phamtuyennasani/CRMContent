@@ -1,10 +1,11 @@
 'use server'
 
 import { redirect } from 'next/navigation'
-import { customerBalance, periodsOf } from '@crm/core'
+import { customerBalance } from '@crm/core'
 import { canUse } from '@crm/core/mode'
 import type { Database } from '@crm/db'
 import { credit } from '@/components/articles/format'
+import { date, dateTime, daysLeft, ending } from '@/components/customers/format'
 import { runtime } from './runtime'
 import { getSession } from './session'
 
@@ -31,16 +32,18 @@ async function failedJobs(db: Database, customerId?: string) {
 }
 
 async function customerStatus(db: Database, customerId: string, now: Date) {
-  const { plan, month, unit, active } = await customerBalance(db, customerId, now)
-  if (!active) return { title: 'Gói chưa có hiệu lực hoặc đã hết hạn', detail: 'Xem Gói & API key' }
-  if (!month) return {
+  const { plan, total, unit, active, extra } = await customerBalance(db, customerId, now)
+  if (plan.kind === 'none') return { title: 'Chưa có gói', detail: 'Liên hệ công ty để đăng ký' }
+  if (!active && plan.kind !== 'own') return plan.startsAt && plan.startsAt > now ? { title: 'Gói chưa bắt đầu', detail: `Bắt đầu ${dateTime(plan.startsAt)}` }
+    : { title: 'Gói đã hết hạn', detail: 'Liên hệ công ty để gia hạn' }
+  if (!total) return {
     title: plan.kind === 'own' ? 'Dùng API key riêng' : 'Không giới hạn',
     detail: 'Không trừ lượt viết bài',
   }
-  const period = periodsOf(now)
+  const bought = unit === 'credits' && extra.remaining > 0 ? `+ ${credit(extra.remaining, 'down')} mua thêm` : ''
   return {
-    title: `Còn ${credit(month.remaining, 'down')} ${unit === 'credits' ? 'Credit' : 'bài'}`,
-    detail: `Tháng ${Number(period.monthStart.slice(5, 7))} · cấp lại 01/${period.nextMonthStart.slice(5, 7)}`,
+    title: `Còn ${credit(total.remaining, 'down')} ${unit === 'credits' ? 'Credit' : 'bài'}`,
+    detail: `${bought || `Còn ${daysLeft(total.resetsAt, now)} ngày`} · ${ending(plan)} ${date(total.resetsAt).slice(0, 5)}`,
   }
 }
 

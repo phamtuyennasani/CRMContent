@@ -1,6 +1,7 @@
 import { withTransaction, type Database, type Tx } from '@crm/db'
 import { imageCreditHold, imageGrantOf, reserveImages, reserveQuota } from '../customers/quota.ts'
-import { planActive, planOf } from '../customers/plan.ts'
+import { modelAllowed, planActive } from '../customers/plan.ts'
+import { customerAccess } from '../customers/subscriptions.ts'
 import { notFound, UserError } from '../errors.ts'
 import { MediaError, restampImage } from '../media/media.ts'
 import { siteImageOverlays } from '../sites/overlays.ts'
@@ -9,7 +10,7 @@ import { ownProviderCode, type Actor } from './create.ts'
 /**
  * Sửa từng ảnh của bài đã viết xong: tạo lại với mô tả mới, hủy tạo lại, sửa chữ thay thế, bỏ ảnh khỏi bài và đưa lại.
  * Tạo lại chỉ đưa ảnh vào hàng đợi (status queued); worker tạo ảnh mới, ảnh cũ vẫn dùng tới khi có ảnh mới.
- * Gói Credit giữ trước giá một ảnh cho mỗi lần tạo lại (charge_key "image:<id>:<lần>"), xong thì trừ theo chi phí thật.
+ * Gói Credit giữ trước giá một ảnh cho mỗi lần tạo lại (charge_key "image:<id>:<lần>"), tạo được ảnh thì trừ, lỗi thì hoàn.
  */
 
 /** Số lần tạo lại tối đa của mỗi ảnh (tính cả lần đã hủy). */
@@ -25,7 +26,7 @@ async function emit(tx: Tx, customerId: string, jobId: string) {
 
 /** Khóa bài. Chỉ sửa được ảnh của bài đã viết xong và không đang chờ giao hoặc đang giao. */
 async function lockJob(tx: Tx, actor: Actor, jobId: string) {
-  let query = tx.selectFrom('jobs').select(['id', 'customer_id', 'site_id', 'status', 'key_mode', 'generate_images', 'image_provider_code', 'image_model_code'])
+  let query = tx.selectFrom('jobs').select(['id', 'customer_id', 'site_id', 'status', 'key_mode', 'generate_images', 'image_provider_code', 'image_model_code', 'use_extra_credits'])
     .where('id', '=', jobId)
   if (actor.customerId) query = query.where('customer_id', '=', actor.customerId)
   const job = await query.forUpdate().executeTakeFirst()
@@ -93,8 +94,7 @@ export async function regenerateImage(db: Database, actor: Actor, jobId: string,
     if (image.status === 'queued' || image.status === 'generating') throw new UserError('conflict', 'Ảnh đang được tạo lại.')
     if (image.status === 'removed') throw new UserError('conflict', 'Ảnh đã bỏ khỏi bài. Đưa ảnh lại vào bài trước khi tạo lại.')
     if (image.regenerate_count >= maxImageRegenerations) throw new UserError('not_allowed', `Mỗi ảnh tạo lại được tối đa ${maxImageRegenerations} lần.`)
-    const customer = await tx.selectFrom('customers').select(['allow_images', 'image_monthly_limit', 'key_mode', 'quota_mode', 'daily_limit', 'monthly_limit',
-      'credit_value_vnd', 'max_length', 'starts_at', 'ends_at']).where('id', '=', job.customer_id).forUpdate().executeTakeFirstOrThrow()
+    const access = await customerAccess(tx, actor.mode, job.customer_id, now, true)
 
     const count = image.regenerate_count + 1
     let held: string | null = null
@@ -109,13 +109,16 @@ export async function regenerateImage(db: Database, actor: Actor, jobId: string,
       const model = await tx.selectFrom('ai_models as m').innerJoin('ai_providers as p', 'p.code', 'm.provider_code')
         .select(['m.enabled', 'p.enabled as provider_enabled']).where('m.code', '=', job.image_model_code).executeTakeFirst()
       if (!model?.enabled || !model.provider_enabled) throw new UserError('not_available', `Model ảnh "${job.image_model_code}" đã tắt. Bật lại model để tạo lại ảnh.`, 'model_unavailable')
-      const plan = planOf(customer, [], actor.mode)
-      if (plan.kind !== 'own' && !planActive(plan, now)) throw new UserError('not_allowed', 'Gói của khách đã hết hạn.')
-      const grant = imageGrantOf(actor.mode, customer, now)
+      const plan = access.plan
+      if (!planActive(plan, now)) throw new UserError('not_allowed', plan.kind === 'none' ? 'Khách hàng chưa đăng ký gói.' : 'Gói của khách đã hết hạn.')
+      const grant = imageGrantOf(actor.mode, access, now)
       if (grant.kind === 'none') throw new UserError('not_allowed', 'Khách hàng chưa được cấp quyền tạo ảnh bằng API của công ty.', 'images_not_allowed')
+      if (!modelAllowed(plan, { code: job.image_model_code, purpose: 'image' })) {
+        throw new UserError('not_allowed', `Gói hiện tại chưa được dùng model ảnh "${job.image_model_code}" của bài này.`, 'model_not_allowed')
+      }
       if (grant.kind === 'credits') {
-        const credit = await imageCreditHold(tx, { creditValueVnd: grant.creditValueVnd, imageModel: job.image_model_code, at: now })
-        const reservation = await reserveQuota(tx, { customerId: job.customer_id, jobId, chargeKey: imageChargeKey(imageId, count), when: now, keyMode: 'service', credit })
+        const credit = await imageCreditHold(tx, { imageModel: job.image_model_code })
+        const reservation = await reserveQuota(tx, { customerId: job.customer_id, jobId, chargeKey: imageChargeKey(imageId, count), when: now, keyMode: 'service', credit, useExtra: job.use_extra_credits === 1 })
         held = reservation?.amount ?? null
       }
       // Hạn mức ảnh: mỗi lần tạo lại tính 1 ảnh, tạo không được thì hoàn.

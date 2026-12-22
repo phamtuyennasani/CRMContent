@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { Database } from '@crm/db'
 import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
-import { addPrice } from '../src/ai/pricing.ts'
-import { createCustomer } from '../src/customers/customers.ts'
+import { setCreditPrice } from '../src/ai/credits.ts'
 import { cancelJob, createJob, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
 import { jobCostVnd, jobReportCostVnd } from '../src/jobs/cost.ts'
 import { deleteJob, quoteRewrite, rewriteJob } from '../src/jobs/manage.ts'
+import { reconcileCredits } from '../src/customers/quota.ts'
+import { addCreditTopup } from '../src/customers/topups.ts'
+import { customerWithPackage, registerPackage } from './subscription-fixture.ts'
 
 describeDb('Viết lại và thử lại bài viết', () => {
   let db: Database
@@ -35,10 +37,7 @@ describeDb('Viết lại và thử lại bài viết', () => {
         code, purpose, provider_code: purpose, upstream_model: code, display_name: code, is_default: code === 'other-image' ? 0 : 1,
       }).execute()
     }
-    customerId = await createCustomer(db, 'company', {
-      name: 'Khách', allowImages: true, imageMonthlyLimit: 50,
-      plan: { kind: 'articles', models: ['text'], dailyLimit: 10, monthlyLimit: 100, maxLength: null, startsAt: null, endsAt: null },
-    })
+    customerId = await customerWithPackage(db, { kind: 'articles', quantity: 100, imageLimit: 50, models: ['text'], imageModels: ['image', 'other-image'] })
     customer = { role: 'customer', mode: 'company', customerId }
     await db.insertInto('sites').values({
       id: siteId, customer_id: customerId, domain: 'site.test', name: 'Site',
@@ -69,10 +68,62 @@ describeDb('Viết lại và thử lại bài viết', () => {
     expect((await quoteRewrite(db, customer, jobId, false)).images).toBe(0)
   })
 
+  it('gói theo số bài chỉ dùng được model ảnh đã chọn, gói Credit không cần chọn', async () => {
+    const images = { ...base, generateImages: true, imageSource: 'service' as const }
+    const allow = (...codes: string[]) => db.updateTable('subscriptions').set({ image_models: JSON.stringify(codes) }).where('customer_id', '=', customerId).execute()
+    await allow('other-image')
+    await expect(createJob(db, customer, { ...images, imageModel: 'image' })).rejects.toMatchObject({ apiCode: 'model_not_allowed' })
+    await expect(createJob(db, customer, { ...images, imageModel: 'missing' })).rejects.toMatchObject({ apiCode: 'model_unavailable' })
+    // Không chỉ định thì lấy model được dùng, dù model mặc định của hệ thống là "image".
+    expect(await row((await createJob(db, customer, images)).jobId)).toMatchObject({ image_model_code: 'other-image' })
+    // Quy tắc áp dụng cả khi chữ dùng key riêng và khi quản trị viết giùm.
+    await expect(createJob(db, customer, { ...images, imageModel: 'image', key: { source: 'own' } })).rejects.toMatchObject({ apiCode: 'model_not_allowed' })
+    await expect(createJob(db, admin, { ...images, imageModel: 'image' })).rejects.toMatchObject({ apiCode: 'model_not_allowed' })
+    await allow()
+    await expect(createJob(db, customer, images)).rejects.toMatchObject({ apiCode: 'images_not_allowed' })
+    // Key ảnh riêng của khách không bị giới hạn theo gói.
+    expect(await row((await createJob(db, customer, { ...images, imageSource: 'own' })).jobId)).toMatchObject({ image_model_code: 'own-image' })
+
+    await registerPackage(db, customerId, { kind: 'credits', quantity: 10000 }, new Date(), 'now')
+    await setCreditPrice(db, 'company', 'text', '50')
+    await setCreditPrice(db, 'company', 'image', '2')
+    expect(await row((await createJob(db, customer, images)).jobId)).toMatchObject({ model_code: 'text', image_model_code: 'image', quota_mode: 'credits' })
+  })
+
+  it('chọn không dùng Credit mua thêm: lưu theo bài, viết lại hỏi lại, đối soát cũng không lấy', async () => {
+    await setCreditPrice(db, 'company', 'text', '50')
+    const { id: subscriptionId } = await registerPackage(db, customerId, { kind: 'credits', quantity: 10000 }, new Date(), 'now')
+    const daily = (limit: number) => db.updateTable('subscriptions').set({ daily_limit: limit }).where('id', '=', subscriptionId).execute()
+    const first = await createJob(db, customer, { ...base, useExtraCredits: false })
+    const [charge] = await charges(first.jobId)
+    const hold = Number(charge!.amount)
+    expect(await row(first.jobId)).toMatchObject({ use_extra_credits: 0 })
+    expect((await quoteRewrite(db, customer, (await finish(first.jobId), first.jobId), false)).extra).toBeNull()
+
+    // Gói vừa đúng một bài mỗi ngày, bài sau phải lấy Credit mua thêm.
+    await daily(hold)
+    const actorId = randomUUID()
+    await db.insertInto('users').values({ id: actorId, role: 'admin', username: 'quan-tri', password_hash: 'x', display_name: 'Quản trị' }).execute()
+    await addCreditTopup(db, 'company', customerId, { requestId: randomUUID(), kind: 'add', credits: '100', amountVnd: 0, actorId })
+    await expect(createJob(db, customer, { ...base, useExtraCredits: false })).rejects.toThrow(/đã chọn không dùng Credit mua thêm/)
+    const quote = await quoteRewrite(db, customer, first.jobId, false)
+    expect(quote.extra).toEqual({ hold, use: false })
+    await expect(rewriteJob(db, customer, first.jobId, { autoDeliver: false, expectedBilling: quote.billing })).rejects.toMatchObject({ code: 'quota_exhausted' })
+    const next = await rewriteJob(db, customer, first.jobId, { autoDeliver: false, expectedBilling: quote.billing, useExtraCredits: true })
+    expect(await row(next.jobId)).toMatchObject({ use_extra_credits: 1 })
+    expect((await charges(next.jobId)).map(item => Number(item.extra_amount))).toEqual([hold])
+
+    // Đối soát vượt khoản giữ: bài đã tắt không được trừ vào Credit mua thêm.
+    await db.updateTable('quota_reservations').set({ status: 'reserved', pending_reason: 'over_budget' }).execute()
+    await expect(reconcileCredits(db, 'company', charge!.id, String(hold + 1))).rejects.toThrow(/bài này đã chọn không dùng Credit mua thêm/)
+    await reconcileCredits(db, 'company', charge!.id, String(hold))
+    await reconcileCredits(db, 'company', (await charges(next.jobId))[0]!.id, String(hold + 1))
+    expect((await charges(next.jobId)).map(item => Number(item.extra_amount))).toEqual([hold + 1])
+  })
+
   it('key viết riêng giữ đúng model ảnh hệ thống và báo giá chỉ phần ảnh, kiểm tra lại khi gói đổi', async () => {
-    await db.updateTable('customers').set({ quota_mode: 'credits', credit_value_vnd: 100, daily_limit: 1000, monthly_limit: 10000 }).where('id', '=', customerId).execute()
-    await addPrice(db, 'company', { modelCode: 'other-image', effectiveAt: new Date(Date.now() - 86_400_000),
-      mode: 'image', currency: 'VND', imagePrice: '500', usdToVnd: '26000' })
+    await registerPackage(db, customerId, { kind: 'credits', quantity: 10000 }, new Date(), 'now')
+    await setCreditPrice(db, 'company', 'other-image', '5')
     const { jobId } = await createJob(db, customer, { ...base, autoDeliver: true, key: { source: 'own' }, generateImages: true,
       images: { cover: false, inline: 2 }, imageSource: 'service', imageModel: 'other-image' })
     await finish(jobId, 'failed')
@@ -84,7 +135,7 @@ describeDb('Viết lại và thử lại bài viết', () => {
     expect(await row(next.jobId)).toMatchObject({ image_provider_code: 'image', image_model_code: 'other-image', image_cover: 0,
       inline_images: 2, auto_deliver: 1, key_mode: 'own', retry_of_job_id: jobId })
     expect(await charges(next.jobId)).toMatchObject([{ quota_mode: 'credits', amount: '10.00' }])
-    await db.updateTable('customers').set({ credit_value_vnd: 50 }).where('id', '=', customerId).execute()
+    await registerPackage(db, customerId, { kind: 'credits', quantity: 10000, creditValueVnd: 50 }, new Date(), 'now')
     await expect(rewriteJob(db, customer, jobId, options)).rejects.toMatchObject({ code: 'conflict' })
     expect((await quoteRewrite(db, customer, jobId, false)).billing.creditHold).toBeNull()
   })

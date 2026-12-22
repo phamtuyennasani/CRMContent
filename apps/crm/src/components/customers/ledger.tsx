@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Check16, Clock, Exclamation, Minus, X } from '@/components/icons'
 import { Badge, Button, Card, EmptyState, Field, Notice, Table, TextInput } from '@/components/ui'
 import { reconcileAction } from '@/app/(app)/khach-hang/actions'
+import { creditPrice } from '@/components/providers/format'
 import type { LedgerRow } from '@/server/customers'
-import { day, number, unit, vnd } from './format'
+import { creditAmount, credits, day, number, unit, vnd } from './format'
 import { Feedback, useMutation } from './forms'
 import common from './records.module.css'
 import styles from './ledger.module.css'
@@ -28,19 +29,21 @@ function Status({ row }: { row: LedgerRow }) {
   return <Badge icon={<Minus />}>{row.status === 'used' ? 'Đã dùng' : 'Đã hoàn'}</Badge>
 }
 
+const usage = (row: LedgerRow) => [row.tokens > 0 && `${credits(row.tokens)} token`, row.images > 0 && `${credits(row.images)} ảnh`].filter(Boolean).join(' · ')
+
+/** Phần lấy từ Credit mua thêm của khoản đang giữ hoặc đã trừ. */
+const extra = (row: LedgerRow) => row.status !== 'released' && Number(row.extraAmount) > 0 && `gồm ${credits(row.extraAmount)} mua thêm`
+
 function preview(value: string, row: LedgerRow) {
-  if (!row.rate || !/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,8})?$/.test(value)) return 'Nhập số tiền bằng đồng, dùng dấu phẩy cho phần thập phân.'
-  const [whole, decimals = ''] = value.replaceAll('.', '').split(',')
-  const scaled = BigInt(whole + decimals.padEnd(8, '0'))
-  const divisor = BigInt(row.rate) * 1000000n
-  const charge = scaled === 0n ? 0 : Math.max(1, Number((scaled + divisor / 2n) / divisor)) / 100
+  const charge = creditAmount(value)
+  if (charge === null) return 'Tối đa 2 chữ số sau dấu phẩy.'
   const difference = Number(row.amount) - charge
-  if (difference < 0) return `Sẽ trừ ${number(charge)} Credit, vượt khoản giữ ${number(-difference)} Credit.`
-  return `Sẽ trừ ${number(charge)} Credit, hoàn lại ${number(difference)} Credit vào hạn mức.`
+  if (difference < 0) return `Sẽ trừ ${credits(charge)} Credit, vượt khoản giữ ${credits(-difference)} Credit.`
+  return `Sẽ trừ ${credits(charge)} Credit, hoàn lại ${credits(difference)} Credit vào hạn mức.`
 }
 
 function Reconcile({ row, customerId, close }: { row: LedgerRow, customerId: string, close: () => void }) {
-  const [amount, setAmount] = useState('')
+  const [amount, setAmount] = useState(row.reportedCredits == null ? '' : credits(row.reportedCredits))
   const { submit, result, pending } = useMutation(reconcileAction.bind(null, customerId, row.id), close)
   // Esc đóng bảng, trừ khi đang chốt hoặc đang có hộp thoại khác mở (Esc lúc đó thuộc về hộp thoại).
   useEffect(() => {
@@ -52,8 +55,10 @@ function Reconcile({ row, customerId, close }: { row: LedgerRow, customerId: str
     return () => document.removeEventListener('keydown', onKey)
   }, [pending, close])
   const reason = row.pendingReason === 'missing_usage'
-    ? 'nhà cung cấp không trả số token đã dùng, hệ thống chưa tính được chi phí thật.'
-    : 'chi phí AI báo vượt khoản Credit đang giữ.'
+    ? 'nhà cung cấp không trả số token của ít nhất một lần gọi AI, nên hệ thống chưa tính đủ Credit.'
+    : 'số Credit tính được vượt khoản đang giữ.'
+  const { token, image } = row.prices
+  const prices = [token && creditPrice('text', token), image && creditPrice('image', image)].filter(Boolean).join(' · ')
   return <>
     <div className={styles.scrim} aria-hidden="true" onClick={() => pending || close()} />
     <Card className={styles.panel} id="doi-soat" aria-label="Đối soát Credit">
@@ -65,20 +70,23 @@ function Reconcile({ row, customerId, close }: { row: LedgerRow, customerId: str
         <strong>Lý do:</strong> {reason}
       </Notice>
       <dl>
-        <div><dt>Khoản đang giữ</dt><dd>{number(row.amount)} Credit</dd></div>
-        <div><dt>Số AI báo</dt><dd>{row.reportedVnd == null ? 'Không có' : vnd(row.reportedVnd)}</dd></div>
+        <div><dt>Khoản đang giữ</dt><dd>{credits(row.amount)} Credit{extra(row) && ` · ${extra(row)}`}</dd></div>
+        <div><dt>Hệ thống tính được</dt><dd>{row.reportedCredits == null ? 'Không có' : `${credits(row.reportedCredits)} Credit`}</dd></div>
+        <div><dt>Đã dùng</dt><dd>{usage(row) || 'Chưa có số liệu'}</dd></div>
+        {prices && <div><dt>Giá đã chốt</dt><dd>{prices}</dd></div>}
+        {row.reportedVnd != null && <div><dt>Chi phí AI</dt><dd>{vnd(row.reportedVnd)}</dd></div>}
         <div><dt>Lần gọi AI</dt><dd>{[`${number(row.count)} lần`, ...row.models].join(' · ')}</dd></div>
       </dl>
       <form onSubmit={submit}>
-        <Field label="Tổng chi phí AI (đồng)" hint={<span aria-live="polite">{preview(amount, row)}</span>}>
+        <Field label="Số Credit sẽ trừ" hint={<span aria-live="polite">{preview(amount, row)}</span>}>
           <TextInput required name="amount" maxLength={30} inputMode="decimal" value={amount}
-            onChange={e => setAmount(e.target.value)} suffix={<span className="muted">₫</span>} />
+            onChange={e => setAmount(e.target.value)} suffix={<span className="muted">Credit</span>} />
         </Field>
-        <p className={common.error}>Chỉ chốt được một lần. Kiểm tra số tiền trên trang nhà cung cấp trước khi chốt.</p>
+        <p className={common.error}>Chỉ chốt được một lần. Có thể kiểm tra số token trên trang nhà cung cấp trước khi chốt.</p>
         <Feedback result={result} />
         <div className="ui-actions">
           <Button icon={<X />} variant="secondary" onClick={close} disabled={pending}>Hủy</Button>
-          <Button icon={<Check16 />} type="submit" loading={pending}>Chốt chi phí</Button>
+          <Button icon={<Check16 />} type="submit" loading={pending}>Chốt Credit</Button>
         </div>
       </form>
     </Card>
@@ -106,14 +114,16 @@ export function Ledger({ items, customerId }: { items: LedgerRow[], customerId: 
         <th scope="col" role="columnheader">Bài</th>
         <th scope="col" role="columnheader">Ngày tính</th>
         <th scope="col" role="columnheader" className="num">Số lượng</th>
-        <th scope="col" role="columnheader" className="num">Chi phí thật</th>
+        <th scope="col" role="columnheader" className="num">Chi phí AI</th>
         <th scope="col" role="columnheader">Trạng thái</th>
       </tr></thead>
       <tbody role="rowgroup">{items.map(row => <tr role="row" key={row.id} data-current={row.id === active?.id}>
         <td role="cell" className={common.lead}><strong>{row.keyword ?? 'Bài đã xóa'}</strong><small>{row.domain}{row.chargeKey === 'images' ? ' · Ảnh của bài' : row.chargeKey !== 'article' && ' · Tạo lại ảnh'}</small></td>
         <td role="cell"><span className={common.mobile} aria-hidden>Ngày tính</span>{day(row.day)}</td>
-        <td role="cell" className="num" title={unit(row.unit)}><span className={common.mobile} aria-hidden>Số lượng</span>{number(row.amount)}{row.unit === 'articles' ? ' bài' : row.unit === 'images' && ' ảnh'}</td>
-        <td role="cell" className="num"><span className={common.mobile} aria-hidden>Chi phí thật</span>{row.actualVnd != null ? vnd(row.actualVnd) :
+        <td role="cell" className="num"><span className={common.mobile} aria-hidden>Số lượng</span><span>{row.unit === 'credits' ? credits(row.amount) : number(row.amount)} {unit(row.unit)}
+          {row.unit === 'credits' && usage(row) && <small>{usage(row)}</small>}
+          {extra(row) && <small>{extra(row)}</small>}</span></td>
+        <td role="cell" className="num"><span className={common.mobile} aria-hidden>Chi phí AI</span>{row.actualVnd != null ? vnd(row.actualVnd) :
           row.pendingReason === 'missing_usage' ? <small>Thiếu dữ liệu</small> : '—'}</td>
         <td role="cell"><span className={common.mobile} aria-hidden>Trạng thái</span><div className={styles.state}><Status row={row} />
           {row.status === 'pending' && <Button size={32} variant="secondary"

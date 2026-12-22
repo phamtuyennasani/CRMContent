@@ -57,10 +57,13 @@ function TestResultDialog({ provider, model, result, onClose }: {
 
 function ModelPrice({ model }: { model: Model }) {
   const p = model.price
-  if (!p) return <div className={styles.missing}><strong>Chưa có giá</strong><br />Không dùng được với gói Credit</div>
-  if (p.mode === 'image') return money(p, p.imagePrice)
-  if (p.mode === 'total') return 'Một giá ' + money(p, p.totalPrice)
-  return <>In {money(p, p.inputPrice)} · Out {money(p, p.outputPrice)}</>
+  const cost = !p ? 'chưa nhập' : p.mode === 'image' ? money(p, p.imagePrice) : p.mode === 'total' ? money(p, p.totalPrice)
+    : `In ${money(p, p.inputPrice)} · Out ${money(p, p.outputPrice)}`
+  return <>
+    {model.creditPrice ? <strong>{number(Number(model.creditPrice))} Credit</strong>
+      : <div className={styles.missing}><strong>Chưa có giá Credit</strong><br />Không dùng được với gói Credit</div>}
+    <small className={styles.cost}>Giá vốn: {cost}</small>
+  </>
 }
 
 function Limits({ provider }: { provider: Provider }) {
@@ -139,7 +142,8 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
     run(() => setEnabled('model', item.code, !item.enabled), close)
   }
 
-  const priceHref = (item: Model) => routes.pricing + '?them=1&model=' + encodeURIComponent(item.code)
+  const creditHref = (item: Model) => routes.pricing + '?model=' + encodeURIComponent(item.code)
+  const costHref = (item: Model) => routes.pricing + '?tab=von&them=1&model=' + encodeURIComponent(item.code)
   const checkingModel = typeof checking === 'object' ? checking.code : undefined
   const connectionAction = checking === 'check' || checking === 'refresh'
   const checkingConnection = pending && connectionAction
@@ -172,7 +176,7 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
           </tr></thead>
           <tbody role="rowgroup">
             {p.models.map(item => {
-              const missingPrice = company && !item.price
+              const missingPrice = company && !item.creditPrice
               return (
                 <tr role="row" key={item.code} data-warning={missingPrice}>
                   <td role="cell"><strong>{item.name}</strong>
@@ -185,7 +189,7 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
                   {company && <td role="cell"><span className={styles.mobile} aria-hidden>{text ? 'Giá / 1 triệu token' : 'Giá mỗi ảnh'}</span><ModelPrice model={item} /></td>}
                   <td role="cell"><Switch checked={item.enabled} aria-label={'Bật model ' + item.name} disabled={pending} onChange={() => toggle(item)} /></td>
                   <td role="cell"><div className={styles.tools}>
-                    {missingPrice ? <ButtonLink size={32} href={priceHref(item)}>Nhập giá</ButtonLink>
+                    {missingPrice ? <ButtonLink size={32} href={creditHref(item)}>Đặt giá</ButtonLink>
                       : <Button variant="secondary" size={32} icon={text ? <Activity width={16} height={16} /> : <Sparkles20 width={16} height={16} />}
                         loading={pending && !changing && checkingModel === item.code} disabled={pending} onClick={() => test(item)}>
                         {text ? 'Kiểm tra' : 'Thử tạo ảnh'}
@@ -231,10 +235,11 @@ export function ProviderDetail({ provider: p, company }: { provider: Provider, c
           {!text && <small>Có tính phí</small>}
           <ChevronRight16 />
         </Button>
-        {company && <ButtonLink variant="ghost" icon={<Tag />} href={priceHref(model)}
-          aria-disabled={pending} tabIndex={pending ? -1 : undefined} onClick={event => { if (pending) event.preventDefault() }}>
-          <span>Nhập giá</span><ChevronRight16 />
-        </ButtonLink>}
+        {company && ([['Đặt giá Credit', creditHref(model)], ['Nhập giá vốn AI', costHref(model)]] as const).map(([label, href]) =>
+          <ButtonLink key={label} variant="ghost" icon={<Tag />} href={href}
+            aria-disabled={pending} tabIndex={pending ? -1 : undefined} onClick={event => { if (pending) event.preventDefault() }}>
+            <span>{label}</span><ChevronRight16 />
+          </ButtonLink>)}
       </ActionDialog>}
       {modal && <Dialog open title={titles[modal]} width={452} onClose={close} dismissible={!pending}
         actions={<>

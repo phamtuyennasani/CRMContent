@@ -14,6 +14,7 @@ const icons: Partial<Record<Feature, typeof Home>> = {
   deliveries: Send,
   keywords: Hash,
   customers: Users,
+  packages: Plan,
   websites: Globe,
   providers: Cpu,
   pricing: Tag,

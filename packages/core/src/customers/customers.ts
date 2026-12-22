@@ -5,8 +5,9 @@ import { emailSchema, passwordSchema, usernameSchema } from '../accounts.ts'
 import { hashPassword } from '../crypto.ts'
 import { notFound, requireCompany, UserError } from '../errors.ts'
 import type { CrmMode } from '../mode.ts'
-import { planColumns, planOf, type Plan } from './plan.ts'
-import { customerBalance, monthlyRemaining, type Balance } from './quota.ts'
+import { accessColumns, type Access, type Plan } from './plan.ts'
+import { customerBalance, customerQuotas, imageBalance, type Balance, type CustomerQuota, type ImageBalance } from './quota.ts'
+import { accessColumnNames, notEnded, subscribeInTx, type SubscribeInput } from './subscriptions.ts'
 
 /**
  * Khách hàng của công ty (chế độ company). Chế độ single chỉ có một khách hàng ẩn,
@@ -26,10 +27,13 @@ export interface CustomerInput {
   email?: string | null
   phone?: string | null
   notes?: string | null
-  plan: Plan
+  /** Cách dùng: theo gói dịch vụ, chỉ key riêng, hoặc không giới hạn. */
+  access: Access
+  /** Đăng ký luôn một gói khi tạo khách. Chỉ dùng với createCustomer. */
+  subscribe?: Omit<SubscribeInput, 'start'> | null
   /** "Cho phép tạo ảnh" bằng model ảnh của công ty. Mặc định bật. */
   allowImages?: boolean
-  /** Số ảnh mỗi tháng bằng model ảnh của công ty (gói không phải Credit). null: không giới hạn. undefined: giữ nguyên. */
+  /** Số ảnh mỗi tháng bằng model ảnh của công ty, cho khách không dùng gói. null: không giới hạn. undefined: giữ nguyên. */
   imageMonthlyLimit?: number | null
   /** Cho dùng API tìm kiếm của công ty. undefined: giữ nguyên. */
   allowResearch?: boolean
@@ -54,6 +58,8 @@ export interface CustomerDetail {
   allowResearch: boolean
   login: CustomerLogin | null
   balance: Balance
+  /** Số ảnh đã dùng và còn lại của gói, hoặc của tháng này với khách không dùng gói. null: không giới hạn hoặc không được tạo ảnh bằng API của công ty. */
+  images: ImageBalance | null
   sites: number
   articles: number
   createdAt: Date
@@ -64,9 +70,9 @@ export interface CustomerListItem {
   name: string
   email: string | null
   phone: string | null
-  plan: Plan['kind']
-  /** Hạn mức còn lại tháng này; null nếu gói không có hạn mức. */
-  monthRemaining: number | null
+  balance: Balance
+  /** Số ảnh được cấp và còn lại; null nếu không có hạn mức ảnh. */
+  images: CustomerQuota['images']
   sites: number
   articles: number
   login: 'none' | 'enabled' | 'disabled'
@@ -83,19 +89,6 @@ function parseContact(input: CustomerInput) {
   const result = contact.safeParse(input)
   if (!result.success) throw new UserError('invalid_input', result.error.issues[0]?.message ?? 'Thông tin khách hàng không hợp lệ.')
   return result.data
-}
-
-/** Model của gói theo số bài phải là model viết bài đang có trong hệ thống. */
-async function checkModels(tx: Tx, models: string[]) {
-  if (!models.length) return
-  const found = await tx.selectFrom('ai_models').select('code').where('code', 'in', models).where('purpose', '=', 'text').execute()
-  const missing = models.filter(model => !found.some(row => row.code === model))
-  if (missing.length) throw new UserError('invalid_input', `Model không tồn tại hoặc không phải model viết bài: ${missing.slice(0, 5).join(', ')}.`)
-}
-
-async function saveModels(tx: Tx, customerId: string, models: string[]) {
-  await tx.deleteFrom('customer_models').where('customer_id', '=', customerId).execute()
-  if (models.length) await tx.insertInto('customer_models').values(models.map(model_code => ({ customer_id: customerId, model_code }))).execute()
 }
 
 async function saveLogin(tx: Tx, customerId: string, login: CustomerLoginInput | null, displayName: string) {
@@ -148,33 +141,34 @@ function grants(input: CustomerInput) {
   }
 }
 
-export async function createCustomer(db: Database, mode: CrmMode, input: CustomerInput): Promise<string> {
+export async function createCustomer(db: Database, mode: CrmMode, input: CustomerInput, now = new Date()): Promise<string> {
   requireCompany(mode, 'Quản lý khách hàng')
   const info = parseContact(input)
-  const { columns, models } = planColumns(input.plan)
+  const columns = accessColumns(input.access)
   const id = randomUUID()
   await withTransaction(db, async tx => {
-    await checkModels(tx, models)
     await tx.insertInto('customers').values({ id, ...info, ...columns, ...grants(input), allow_images: input.allowImages === false ? 0 : 1 }).execute()
-    await saveModels(tx, id, models)
+    if (input.subscribe) await subscribeInTx(tx, id, input.subscribe, now)
     if (input.login) await saveLogin(tx, id, input.login, info.name)
   })
   return id
 }
 
-/** Form sửa gửi lại toàn bộ thông tin và gói. */
+/**
+ * Form sửa gửi lại toàn bộ thông tin và cách dùng. Các gói đã đăng ký giữ nguyên, kể cả khi khách tạm chuyển sang cách dùng khác,
+ * nhưng tự gia hạn bị tắt lúc đó: khách không dùng gói thì không phát sinh chu kỳ mới.
+ */
 export async function updateCustomer(db: Database, mode: CrmMode, id: string, input: CustomerInput): Promise<void> {
   requireCompany(mode, 'Quản lý khách hàng')
   const info = parseContact(input)
-  const { columns, models } = planColumns(input.plan)
+  const columns = accessColumns(input.access)
   await withTransaction(db, async tx => {
-    // Khóa dòng khách hàng: đổi gói không chen giữa lúc đang giữ hạn mức.
+    // Khóa dòng khách hàng: đổi cách dùng không chen giữa lúc đang giữ hạn mức.
     const current = await tx.selectFrom('customers').select('id').where('id', '=', id).forUpdate().executeTakeFirst()
     if (!current) throw notFound('khách hàng')
-    await checkModels(tx, models)
     await tx.updateTable('customers').set({ ...info, ...columns, ...grants(input), ...(input.allowImages === undefined ? {} : { allow_images: input.allowImages ? 1 : 0 }) })
       .where('id', '=', id).execute()
-    await saveModels(tx, id, models)
+    if (input.access.kind !== 'subscription') await tx.updateTable('subscriptions').set({ auto_renew: 0 }).where('customer_id', '=', id).where('auto_renew', '=', 1).execute()
     if (input.login !== undefined) await saveLogin(tx, id, input.login, info.name)
   })
 }
@@ -213,11 +207,12 @@ export async function getCustomer(db: Database, mode: CrmMode, id: string, at = 
   if (!row) throw notFound('khách hàng')
   const login = await db.selectFrom('users').select(['username', 'enabled']).where('customer_id', '=', id).executeTakeFirst()
   const balance = await customerBalance(db, id, at)
+  const images = await imageBalance(db, mode, id, at)
   const { sites, articles } = await counts(db, [id])
   return {
     id, name: row.name, email: row.email, phone: row.phone, notes: row.notes, plan: balance.plan, allowImages: row.allow_images === 1,
     imageMonthlyLimit: row.image_monthly_limit, allowResearch: row.allow_research === 1,
-    login: login ? { username: login.username, enabled: login.enabled === 1 } : null, balance,
+    login: login ? { username: login.username, enabled: login.enabled === 1 } : null, balance, images,
     sites: sites.get(id) ?? 0, articles: articles.get(id) ?? 0, createdAt: row.created_at,
   }
 }
@@ -227,32 +222,49 @@ export interface CustomerPage {
   nextCursor: string | null
 }
 
-/** Danh sách theo tên. Tìm theo tên, email, điện thoại. Phân trang bằng (tên, id). */
-export async function listCustomers(db: Database, mode: CrmMode, options: { q?: string, cursor?: string, limit?: number } = {}, at = new Date()): Promise<CustomerPage> {
+export interface CustomerFilter {
+  q?: string
+  /** Gói đang dùng: articles, credits; none: chưa có gói hoặc gói đã hết hạn; own, unlimited: khách không dùng gói. */
+  kind?: Plan['kind'] | null
+  cursor?: string
+  /** Bỏ qua số dòng này, thay cho cursor khi chuyển theo số trang. */
+  offset?: number
+  limit?: number
+}
+
+/** Danh sách theo tên. Tìm theo tên, email, điện thoại. Phân trang bằng (tên, id) hoặc số dòng bỏ qua. */
+export async function listCustomers(db: Database, mode: CrmMode, options: CustomerFilter = {}, at = new Date()): Promise<CustomerPage> {
   requireCompany(mode, 'Quản lý khách hàng')
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200)
   let query = db.selectFrom('customers as c').leftJoin('users as u', 'u.customer_id', 'c.id')
-    .select(['c.id', 'c.name', 'c.email', 'c.phone', 'c.key_mode', 'c.quota_mode', 'c.daily_limit', 'c.monthly_limit', 'c.credit_value_vnd',
-      'c.max_length', 'c.starts_at', 'c.ends_at', 'u.enabled as login_enabled', 'u.id as login_id'])
+    .select(accessColumnNames.map(name => `c.${name}` as const)).select(['c.name', 'c.email', 'c.phone', 'u.enabled as login_enabled', 'u.id as login_id'])
   const q = options.q?.trim().slice(0, 160)
   if (q) {
     const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`
     query = query.where(eb => eb.or([eb('c.name', 'like', like), eb('c.email', 'like', like), eb('c.phone', 'like', like)]))
   }
+  const kind = options.kind
+  if (kind === 'own') query = query.where('c.key_mode', '=', 'own')
+  else if (kind) {
+    query = query.where('c.key_mode', '=', 'service').where('c.quota_mode', kind === 'unlimited' ? '=' : '<>', 'unlimited')
+    if (kind !== 'unlimited') query = query.where(({ not, exists, selectFrom }) => {
+      const current = selectFrom('subscriptions as s').select('s.id').whereRef('s.customer_id', '=', 'c.id').where('s.starts_at', '<=', at).where(notEnded(at))
+      return kind === 'none' ? not(exists(current)) : exists(current.where('s.kind', '=', kind))
+    })
+  }
   if (options.cursor) {
     const [name, id] = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8')) as [string, string]
     query = query.where(eb => eb.or([eb('c.name', '>', name), eb.and([eb('c.name', '=', name), eb('c.id', '>', id)])]))
   }
-  const rows = await query.orderBy('c.name').orderBy('c.id').limit(limit + 1).execute()
+  const rows = await query.orderBy('c.name').orderBy('c.id').limit(limit + 1).offset(options.offset ?? 0).execute()
   const page = rows.slice(0, limit)
   const ids = page.map(row => row.id)
-  const remaining = await monthlyRemaining(db, page, at)
+  const quotas = await customerQuotas(db, mode, page, at)
   const { sites, articles } = await counts(db, ids)
   const last = page.at(-1)
   return {
     items: page.map(row => ({
-      id: row.id, name: row.name, email: row.email, phone: row.phone, plan: planOf(row, []).kind,
-      monthRemaining: remaining.get(row.id) ?? null, sites: sites.get(row.id) ?? 0, articles: articles.get(row.id) ?? 0,
+      id: row.id, name: row.name, email: row.email, phone: row.phone, ...quotas.get(row.id)!, sites: sites.get(row.id) ?? 0, articles: articles.get(row.id) ?? 0,
       login: row.login_id ? (row.login_enabled ? 'enabled' : 'disabled') : 'none',
     })),
     nextCursor: rows.length > limit && last ? Buffer.from(JSON.stringify([last.name, last.id])).toString('base64url') : null,

@@ -7,10 +7,11 @@ import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
 import { expect, it } from 'vitest'
 import {
-  addModels, applyMode, claimDelivery, claimJob, connectProvider, createCustomer, createSite, handlePublic,
+  addModels, applyMode, claimDelivery, claimJob, connectProvider, createSite, handlePublic,
   issueSiteToken, issueWebhookSecret, runDelivery, runJob, sendArticle,
 } from '../../../packages/core/src/index.ts'
 import { startFakeOpenAi } from '../../../packages/core/test/fake-openai.ts'
+import { customerWithPackage } from '../../../packages/core/test/subscription-fixture.ts'
 import { describeDb, freshDatabase } from '../../../packages/db/test/helpers.ts'
 
 describeDb('Widget nhúng vào trang quản trị website', () => {
@@ -52,11 +53,8 @@ describeDb('Widget nhúng vào trang quản trị website', () => {
       const provider = await connectProvider(ctx, config)
       const [model] = await addModels(ctx, provider.code, 'text', ['gpt-4o-mini'])
       const studio = await connectProvider(ctx, { ...config, purpose: 'image' })
-      await addModels(ctx, studio.code, 'image', ['gpt-image-1'])
-      const customerId = await createCustomer(db, ctx.mode, {
-        name: 'Khách', imageMonthlyLimit: 2, plan: { kind: 'articles', models: [model!],
-          dailyLimit: 5, monthlyLimit: 30, maxLength: null, startsAt: null, endsAt: null },
-      })
+      const imageModels = await addModels(ctx, studio.code, 'image', ['gpt-image-1'])
+      const customerId = await customerWithPackage(db, { kind: 'articles', quantity: 30, imageLimit: 2, models: [model!], imageModels })
       const siteId = await createSite(ctx, admin, { customerId, name: 'Blog', domain: 'blog.example', webhookUrl })
       const token = await issueSiteToken(db, admin, siteId)
       await issueWebhookSecret(ctx, admin, siteId)

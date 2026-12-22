@@ -15,6 +15,10 @@ export function money(price: PriceVersion, amount: string | null) {
   return number(vnd) + ' ₫'
 }
 
+/** Giá Credit của model: cho 1 triệu token hoặc cho 1 ảnh. */
+export const creditPrice = (purpose: 'text' | 'image', price: string) =>
+  `${number(Number(price))} Credit / ${purpose === 'image' ? 'ảnh' : '1M token'}`
+
 // Dùng dấu chấm phân nhóm hàng nghìn và dấu phẩy cho phần thập phân.
 export function decimal(value: string) {
   const text = value.trim()

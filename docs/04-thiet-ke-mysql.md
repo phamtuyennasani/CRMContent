@@ -1,6 +1,6 @@
 # Thiết kế dữ liệu MySQL
 
-Bản mới dùng MySQL thay cho MongoDB. [Các migration](../packages/db/migrations) tạo 36 bảng, tính cả `schema_migrations`.
+Bản mới dùng MySQL thay cho MongoDB. [Các migration](../packages/db/migrations) tạo 38 bảng, tính cả `schema_migrations`.
 
 Schema đã được nạp và chạy thử trên một MySQL 8.4.13 tạm, dữ liệu giả. **Chưa thử với dữ liệu thật** và chưa viết script chuyển dữ liệu.
 
@@ -28,6 +28,8 @@ Schema đã được nạp và chạy thử trên một MySQL 8.4.13 tạm, dữ
 | Mỗi cặp website và mã yêu cầu trong `keyword_requests` trỏ đến đúng một lượt phân tích | Gửi lại cùng mã vẫn tìm được lượt cũ, kể cả khi lượt đó được dùng lại từ bộ nhớ đệm |
 | `ai_calls.budget_tokens` và thời điểm gọi | Khóa dòng nhà cung cấp khi giữ lượt để các worker dùng chung giới hạn song song, yêu cầu và token trong 60 giây gần nhất |
 | `otp_challenges` phân biệt `login`, `change_email` và `password_reset` | Liên kết khôi phục chỉ lưu dưới dạng băm, mã OTP gắn với từng liên kết. Lúc đổi mật khẩu, CRM kiểm tra lại hạn, thu hồi mã, phiên và thiết bị tin cậy trong cùng giao dịch |
+| `credit_topups` và `quota_reservations.extra_amount` | Mỗi lần khách mua thêm hoặc công ty trừ bớt là một dòng, không sửa dòng cũ. `extra_amount` là phần của khoản giữ lấy từ Credit mua thêm; hạn mức gói và giới hạn ngày chỉ tính `amount - extra_amount`. Số dư = tổng `credits` trừ `extra_amount` đang giữ hoặc đã dùng. `request_id` chống cộng trùng khi gửi lại. `jobs.use_extra_credits` ghi người viết có cho bài đó lấy Credit mua thêm hay không |
+| `subscription_plans`, `subscriptions` và `quota_reservations.subscription_id` | Gói có thời hạn thay cho hạn mức theo tháng. `subscription_plans` là danh mục; mỗi lần đăng ký chép nguyên nội dung gói vào `subscriptions`, nên sửa hoặc xóa gói không đổi gói khách đang dùng. Gói có hiệu lực trong `[starts_at, ends_at)`, các gói của một khách không chồng nhau. Hạn mức cộng theo `subscription_id`; `request_id` chống đăng ký trùng. `auto_renew` ở lượt cuối cùng thì hết hạn tạo lượt mới cùng nội dung, `renewed_from` trỏ về lượt trước và là khóa duy nhất nên không gia hạn trùng. Các cột `daily_limit`, `monthly_limit`, `credit_value_vnd` của `customers` và bảng `customer_models` không còn dùng, giữ lại để quay về bản cũ được |
 | Giữ JSON cho dữ liệu chỉ đọc nguyên khối | Báo cáo SEO, dàn ý, nguồn nghiên cứu, cài đặt |
 
 **Hai thay đổi so với bản cũ:**
@@ -89,7 +91,7 @@ WHERE q.status = 'reserved' AND q.id = @reservation_id
 ORDER BY a.requested_at;
 ```
 
-Kiểm tra thêm lịch còn chờ có ngày giữ hạn mức lệch ngày viết ở Việt Nam. Khi điều chỉnh, kiểm tra lại hạn mức của kỳ mới.
+Kiểm tra thêm lịch còn chờ có ngày giữ hạn mức lệch ngày viết ở Việt Nam. Khi điều chỉnh, kiểm tra lại hạn mức của gói phủ giờ mới.
 
 ```sql
 SELECT j.customer_id, j.id, j.scheduled_at, q.charge_key, q.quota_day,
@@ -112,13 +114,13 @@ WHERE j.status = 'scheduled' AND q.status = 'reserved'
 8. **Transaction bị deadlock (lỗi 1213) thì chạy lại từ đầu**, tối đa vài lần.
 9. **Danh sách không lấy** nội dung bài, và phân trang bằng `(created_at, id)`.
 10. Từ tìm kiếm trong `site_contents` cắt còn 64 ký tự trước khi lưu. Dài hơn sẽ bị MySQL từ chối.
-11. **Migration phải giữ được bản CRM liền trước.** Khi deploy, bản cũ còn chạy trong lúc migration và là bản quay về nếu bản mới lỗi. Chỉ thêm bảng, cột cho phép NULL hoặc có giá trị mặc định. Muốn bỏ hay đổi nghĩa một cột thì làm ở lần deploy sau, khi không còn bản nào dùng.
+11. **Migration phải giữ được bản CRM liền trước.** Khi deploy, bản cũ còn chạy trong lúc migration và là bản quay về nếu bản mới lỗi. Chỉ thêm bảng, cột cho phép NULL hoặc có giá trị mặc định. Muốn bỏ hay đổi nghĩa một cột thì làm ở lần deploy sau, khi không còn bản nào dùng. Riêng `0021_subscriptions` đổi `customers.quota_mode` của khách dùng hạn mức tháng: với chế độ `company`, muốn quay về bản trước 0021 phải khôi phục bản sao lưu.
 
 ## 5. Đã kiểm tra
 
 | Kiểm tra | Kết quả |
 |---|---|
-| Nạp toàn bộ migration vào database trống rồi chạy lại | Đủ 36 bảng, lần chạy sau không tạo thêm bảng |
+| Nạp toàn bộ migration vào database trống rồi chạy lại | Đủ 38 bảng, lần chạy sau không tạo thêm bảng |
 | 8 tiến trình song song nhận 40 bài | 40 bài, không trùng |
 | 40 yêu cầu song song với hạn mức 5 bài | Giữ đúng 5 |
 | Bài của khách này trỏ sang website của khách khác | Bị chặn |
@@ -142,7 +144,7 @@ WHERE j.status = 'scheduled' AND q.status = 'reserved'
 | MongoDB | MySQL | Lưu ý |
 |---|---|---|
 | `partners`, `partner_sites` | Không chuyển | Database gốc chuyển thành một bản cài `company`. Nếu đang có đối tác hoạt động, database của mỗi đối tác thành một bản cài riêng và cần tên miền CRM riêng |
-| `customers` | `customers`, `customer_models`, `customer_ai_connections` | `allowed_models` và `personal_ai` tách bảng |
+| `customers` | `customers`, `subscriptions`, `customer_ai_connections` | Hạn mức tháng và `allowed_models` thành một lượt đăng ký 30 ngày; `personal_ai` tách bảng |
 | `users` | `users` | Tài khoản thiếu `role` đang được coi là root: liệt kê để bạn xác nhận trước khi cho làm `admin` |
 | `sites` | `sites`, `site_widget_keys` | |
 | `site_content` | Không chuyển | Đồng bộ lại từ website có URL danh mục; website chỉ đẩy qua API thì phải chuyển hoặc đẩy lại |

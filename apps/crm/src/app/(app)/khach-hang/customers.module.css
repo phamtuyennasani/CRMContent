@@ -7,10 +7,15 @@
 .identity > span:last-child { min-width: 0; flex: 1; }
 .identity small { margin-top: 4px; overflow-wrap: anywhere; }
 .planName { font: var(--type-label); }
+.customers small[data-expired] { color: var(--status-error-ink); }
 .remaining { display: grid; gap: 8px; font: var(--type-label-bold); width: 100%; }
 .remaining :global(.meter)[data-compact] { height: 4px; }
+.remaining small { font: var(--type-small); color: var(--ink-3); }
+.actions { display: flex; justify-content: flex-end; margin-bottom: 12px; }
 .remaining[data-empty=true] { color: var(--status-error-ink); }
 .remaining[data-empty=true] :global(.meter) span { background: var(--line-danger); }
 .customers :global(.badge) { white-space: normal; }
 .badge { color: var(--accent-ink); background: var(--accent-soft); }
+.notices { display: grid; gap: 12px; margin-top: 16px; }
+.notices:empty { display: none; }
 .notes { margin-top: 12px; font: var(--type-secondary); color: var(--ink-2); overflow-wrap: anywhere; white-space: pre-wrap; }

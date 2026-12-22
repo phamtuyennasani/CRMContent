@@ -78,6 +78,10 @@ export interface AiModels {
    */
   code: string;
   created_at: Generated<Date>;
+  /**
+   * Credit cho 1 triệu token hoặc 1 ảnh; NULL là chưa dùng được với gói Credit
+   */
+  credit_price: Decimal | null;
   default_for: ColumnType<string | null, never, never>;
   display_name: string;
   enabled: Generated<number>;
@@ -202,6 +206,29 @@ export interface AttemptCounters {
   id: string;
 }
 
+export interface CreditTopups {
+  /**
+   * Tiền khách trả (dương) hoặc tiền trả lại khách (âm)
+   */
+  amount_vnd: Generated<Decimal>;
+  created_at: Generated<Date>;
+  created_by: string | null;
+  /**
+   * Dương: khách mua thêm. Âm: trừ bớt khi nhập nhầm hoặc hoàn tiền
+   */
+  credits: Decimal;
+  customer_id: string;
+  id: string;
+  /**
+   * Ghi chú nội bộ, khách không thấy
+   */
+  note: string | null;
+  /**
+   * Mã của form, gửi lại không cộng trùng
+   */
+  request_id: string;
+}
+
 export interface CustomerAiConnections {
   base_url: string;
   connection_encrypted: string;
@@ -247,9 +274,9 @@ export interface Customers {
   notes: string | null;
   phone: string | null;
   /**
-   * unlimited: dùng key của CRM, không giữ hạn mức
+   * subscription: theo gói ở bảng subscriptions. unlimited: dùng key của CRM, không giữ hạn mức. articles, credits: chỉ còn ở dữ liệu cũ
    */
-  quota_mode: Generated<"articles" | "credits" | "unlimited">;
+  quota_mode: Generated<"articles" | "credits" | "subscription" | "unlimited">;
   /**
    * API key Tavily/Brave riêng của khách, mã hóa
    */
@@ -391,6 +418,10 @@ export interface Jobs {
   tone: string;
   translation_of_job_id: string | null;
   updated_at: Generated<Date>;
+  /**
+   * 0: chỉ dùng Credit của gói, không lấy Credit mua thêm
+   */
+  use_extra_credits: Generated<number>;
   use_research: Generated<number>;
   /**
    * ETag khi sửa lịch
@@ -530,8 +561,16 @@ export interface QuotaReservations {
   credit_value_vnd: number | null;
   customer_id: string;
   daily_limit: number | null;
+  /**
+   * Phần của amount lấy từ Credit mua thêm
+   */
+  extra_amount: Generated<Decimal>;
   held_amount: Decimal | null;
   id: string;
+  /**
+   * Credit cho 1 ảnh, chốt lúc nhận bài
+   */
+  image_credit_price: Decimal | null;
   job_id: string;
   monthly_limit: number | null;
   /**
@@ -544,9 +583,18 @@ export interface QuotaReservations {
   quota_day: Date;
   quota_mode: "articles" | "credits" | "images";
   reconciled: Generated<number>;
+  /**
+   * Số Credit hệ thống tính được khi chuyển sang chờ đối soát
+   */
+  reported_credits: Decimal | null;
   reported_vnd: Decimal | null;
   settled_at: Date | null;
   status: Generated<"released" | "reserved" | "used">;
+  subscription_id: string | null;
+  /**
+   * Credit cho 1 triệu token, chốt lúc nhận bài
+   */
+  token_credit_price: Decimal | null;
   updated_at: Generated<Date>;
   /**
    * Tỷ giá chốt lúc nhận bài
@@ -684,6 +732,82 @@ export interface Sites {
   webhook_url: string | null;
 }
 
+export interface SubscriptionPlans {
+  created_at: Generated<Date>;
+  /**
+   * Gói theo Credit: giá bán 1 Credit, chỉ để tham khảo
+   */
+  credit_value_vnd: number | null;
+  /**
+   * NULL: không giới hạn theo ngày
+   */
+  daily_limit: number | null;
+  /**
+   * Số ngày sử dụng, mỗi ngày đủ 24 giờ từ lúc đăng ký
+   */
+  days: number;
+  id: string;
+  /**
+   * Gói theo số bài: số ảnh của cả gói. 0 là không tạo ảnh, NULL là không giới hạn
+   */
+  image_limit: number | null;
+  /**
+   * Gói theo số bài: mã model tạo ảnh được dùng
+   */
+  image_models: Json;
+  kind: "articles" | "credits";
+  max_length: number | null;
+  name: string;
+  /**
+   * Số bài hoặc số Credit của cả gói
+   */
+  quantity: number;
+  /**
+   * Gói theo số bài: mã model viết bài được dùng
+   */
+  text_models: Json;
+  updated_at: Generated<Date>;
+}
+
+export interface Subscriptions {
+  /**
+   * Hết hạn mà chưa có gói nối tiếp thì tạo chu kỳ mới cùng nội dung
+   */
+  auto_renew: Generated<number>;
+  created_at: Generated<Date>;
+  created_by: string | null;
+  credit_value_vnd: number | null;
+  customer_id: string;
+  daily_limit: number | null;
+  days: number;
+  /**
+   * Mốc hết hạn, không gồm thời điểm này
+   */
+  ends_at: Date;
+  id: string;
+  image_limit: number | null;
+  image_models: Json;
+  kind: "articles" | "credits";
+  max_length: number | null;
+  name: string;
+  plan_id: string | null;
+  quantity: number;
+  /**
+   * Chu kỳ do tự gia hạn tạo: id của chu kỳ trước
+   */
+  renewed_from: string | null;
+  /**
+   * Mã của form, gửi lại không đăng ký trùng
+   */
+  request_id: string;
+  starts_at: Date;
+  /**
+   * Công ty dừng sớm hoặc thay bằng gói khác; ends_at được kéo về lúc dừng
+   */
+  stopped_at: Date | null;
+  text_models: Json;
+}
+
 export interface SystemMeta {
   content: string;
   name: string;
@@ -743,6 +867,7 @@ export interface DB {
   article_images: ArticleImages;
   articles: Articles;
   attempt_counters: AttemptCounters;
+  credit_topups: CreditTopups;
   customer_ai_connections: CustomerAiConnections;
   customer_models: CustomerModels;
   customers: Customers;
@@ -767,6 +892,8 @@ export interface DB {
   site_image_overlays: SiteImageOverlays;
   site_request_nonces: SiteRequestNonces;
   sites: Sites;
+  subscription_plans: SubscriptionPlans;
+  subscriptions: Subscriptions;
   system_meta: SystemMeta;
   trusted_devices: TrustedDevices;
   users: Users;

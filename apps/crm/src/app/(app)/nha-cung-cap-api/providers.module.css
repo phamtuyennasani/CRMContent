@@ -65,6 +65,7 @@
 .detail .quiet { color: var(--ink-3); font-weight: 500; }
 .detail .quiet:hover { color: var(--status-error-ink); background: var(--status-error-bg); }
 .missing { color: var(--status-attention-ink); font: var(--type-small); }
+.cost { display: block; margin-top: 2px; font: var(--type-small); color: var(--ink-3); }
 .tools { justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .table .mobile { display: none; }
 .note, .empty { font: var(--type-small); color: var(--ink-3); }

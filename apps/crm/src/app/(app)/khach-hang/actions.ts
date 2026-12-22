@@ -3,20 +3,31 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import {
-  createCustomer, deleteCustomer, reconcileCredits, routes, startOfVietnamDay, updateCustomer, UserError, vietnamDay,
-  type CustomerInput, type Plan,
+  addCreditTopup, createCustomer, deleteCustomer, reconcileCredits, routes, setAutoRenew, startOfVietnamDay, stopSubscription, subscribe, updateCustomer, UserError, vietnamDay,
+  type Access, type CustomerInput,
 } from '@crm/core'
+import { creditAmount } from '@/components/customers/format'
 import { customerReservation, field, formError } from '@/server/customers'
 import { runtime } from '@/server/runtime'
 import { requirePage } from '@/server/session'
 
-function planInput(data: FormData): Plan {
-  const kind = field(data, 'plan')
-  if (kind === 'own') return { kind }
-  function integer(name: string) {
-    const value = field(data, name)
-    return /^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(value) ? Number(value.replaceAll('.', '')) : NaN
-  }
+function integerField(data: FormData, name: string) {
+  const value = field(data, name)
+  return /^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(value) ? Number(value.replaceAll('.', '')) : NaN
+}
+
+/** Quyền tạo ảnh bằng API của công ty và số ảnh mỗi tháng (khách không dùng gói). */
+function imageInput(data: FormData): Pick<CustomerInput, 'allowImages' | 'imageMonthlyLimit'> {
+  if (!data.has('imageOption')) return {}
+  const allowImages = data.has('images')
+  if (field(data, 'access') === 'subscription') return { allowImages }
+  return { allowImages, imageMonthlyLimit: !allowImages || !field(data, 'imageMonthly') ? null : integerField(data, 'imageMonthly') }
+}
+
+function accessInput(data: FormData): Access {
+  const kind = field(data, 'access')
+  if (kind === 'own' || kind === 'subscription') return { kind }
+  if (kind !== 'unlimited') throw new UserError('invalid_input', 'Chọn cách dùng.')
   function boundary(name: string) {
     const day = field(data, name)
     if (!day) return null
@@ -24,29 +35,20 @@ function planInput(data: FormData): Plan {
     if (!Number.isFinite(date.getTime()) || vietnamDay(date) !== day) throw new UserError('invalid_input', 'Ngày hiệu lực không hợp lệ.')
     return name === 'end' ? new Date(date.getTime() + 86400000) : date
   }
-  const terms = { startsAt: boundary('start'), endsAt: boundary('end'), maxLength: field(data, 'maxLength') ? integer('maxLength') : null }
-  if (kind === 'unlimited') return { kind, ...terms }
-  const limits = { monthlyLimit: integer('month'), dailyLimit: integer('daily') }
-  if (kind === 'credits') return { kind, ...limits, ...terms, creditValueVnd: integer('value') }
-  if (kind === 'articles') return { kind, ...limits, ...terms, models: data.getAll('models').map(String) }
-  throw new UserError('invalid_input', 'Chọn gói.')
+  return { kind, startsAt: boundary('start'), endsAt: boundary('end'), maxLength: field(data, 'maxLength') ? integerField(data, 'maxLength') : null }
 }
 
 export async function saveCustomerAction(id: string | null, data: FormData) {
-  const { env } = await requirePage('customers')
+  const { env, session } = await requirePage('customers')
   const { db } = await runtime()
   let created: string | undefined
   try {
     const input: CustomerInput = {
       name: field(data, 'name'), email: field(data, 'email'), phone: field(data, 'phone'), notes: field(data, 'notes'),
-      plan: planInput(data),
+      access: accessInput(data), ...imageInput(data),
     }
-    if (data.has('imageOption')) {
-      input.allowImages = data.has('images')
-      // Gói Credit trừ Credit theo giá ảnh nên không có số ảnh/tháng.
-      const limit = field(data, 'imageMonthly')
-      input.imageMonthlyLimit = !input.allowImages || field(data, 'plan') === 'credits' || !limit ? null
-        : /^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(limit) ? Number(limit.replaceAll('.', '')) : NaN
+    if (!id && input.access.kind === 'subscription' && field(data, 'package')) {
+      input.subscribe = { requestId: field(data, 'request'), packageId: field(data, 'package'), actorId: session.userId, autoRenew: data.has('renew') }
     }
     if (data.has('researchOption')) input.allowResearch = data.has('research')
     if (data.has('username')) input.login = {
@@ -79,13 +81,74 @@ export async function reconcileAction(customerId: string, reservationId: string,
   const { env } = await requirePage('customers')
   const { db } = await runtime()
   try {
-    const value = field(data, 'amount').trim()
-    if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,8})?$/.test(value)) {
-      throw new UserError('invalid_input', 'Tổng chi phí AI phải là số không âm, tối đa 8 chữ số sau dấu phẩy.')
+    const value = creditAmount(field(data, 'amount'))
+    if (value === null) {
+      throw new UserError('invalid_input', 'Số Credit phải là số không âm, tối đa 2 chữ số sau dấu phẩy.')
     }
     const hold = await customerReservation(customerId, reservationId)
     if (!hold) throw new UserError('conflict', 'Không còn khoản Credit cần đối soát cho bài này.')
-    await reconcileCredits(db, env.mode, reservationId, value.replaceAll('.', '').replace(',', '.'))
+    await reconcileCredits(db, env.mode, reservationId, String(value))
+  } catch (error) {
+    return formError(error)
+  }
+  revalidatePath(`${routes.customers}/${customerId}`)
+  revalidatePath(routes.customers)
+  return {}
+}
+
+function refresh(customerId: string) {
+  revalidatePath(`${routes.customers}/${customerId}`)
+  revalidatePath(routes.customers)
+  revalidatePath(routes.packages)
+  return {}
+}
+
+export async function subscribeAction(customerId: string, data: FormData) {
+  const { env, session } = await requirePage('customers')
+  const { db } = await runtime()
+  try {
+    const start = field(data, 'start')
+    await subscribe(db, env.mode, customerId, {
+      requestId: field(data, 'request'), packageId: field(data, 'package'), actorId: session.userId, start: start === 'now' || start === 'after' ? start : null,
+      autoRenew: data.has('renew'),
+    })
+  } catch (error) {
+    return formError(error)
+  }
+  return refresh(customerId)
+}
+
+export async function stopSubscriptionAction(customerId: string, id: string) {
+  const { env } = await requirePage('customers')
+  const { db } = await runtime()
+  try {
+    await stopSubscription(db, env.mode, customerId, id)
+  } catch (error) {
+    return formError(error)
+  }
+  return refresh(customerId)
+}
+
+export async function autoRenewAction(customerId: string, id: string, enabled: boolean): Promise<{ error?: string }> {
+  const { env } = await requirePage('customers')
+  const { db } = await runtime()
+  try {
+    await setAutoRenew(db, env.mode, customerId, id, enabled)
+  } catch (error) {
+    return formError(error)
+  }
+  return refresh(customerId)
+}
+
+/** Công ty đã nhận (hoặc trả lại) tiền ngoài CRM, chỉ ghi lại và đổi số dư Credit mua thêm. */
+export async function topupAction(customerId: string, data: FormData) {
+  const { env, session } = await requirePage('customers')
+  const { db } = await runtime()
+  try {
+    await addCreditTopup(db, env.mode, customerId, {
+      requestId: field(data, 'request'), kind: field(data, 'kind') === 'subtract' ? 'subtract' : 'add',
+      credits: field(data, 'credits'), amountVnd: field(data, 'amount') ? Number(field(data, 'amount')) : NaN, note: field(data, 'note'), actorId: session.userId,
+    })
   } catch (error) {
     return formError(error)
   }

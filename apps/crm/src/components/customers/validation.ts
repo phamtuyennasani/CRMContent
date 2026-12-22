@@ -1,8 +1,8 @@
-import { number, parseDay } from './format'
+import { creditAmount, credits, number, parseDay } from './format'
 import type { FieldErrors } from './forms'
 
-// Kiểm tra form khách hàng ở trình duyệt, cùng quy tắc và lời nhắn với packages/core (customers, plan, accounts).
-// Máy chủ vẫn kiểm lại; lỗi máy chủ được gán về đúng ô bằng customerField.
+// Kiểm tra form khách hàng và form gói dịch vụ ở trình duyệt, cùng quy tắc và lời nhắn với packages/core (customers, plan, accounts).
+// Máy chủ vẫn kiểm lại; lỗi máy chủ được gán về đúng ô bằng customerField và packageField.
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const usernamePattern = /^[\w.@-]{3,100}$/
@@ -21,7 +21,7 @@ function integer(raw: string, label: string, min: number, max: number): { error:
 export function validateCustomer(data: FormData, hasLogin: boolean): FieldErrors {
   const errors: FieldErrors = {}
   const text = (name: string) => String(data.get(name) ?? '').trim()
-  const kind = text('plan')
+  const access = text('access')
 
   if (!text('name')) errors.name = 'Nhập tên khách hàng.'
   const email = text('email')
@@ -40,39 +40,12 @@ export function validateCustomer(data: FormData, hasLogin: boolean): FieldErrors
     else if (password.length > 256) errors.password = 'Mật khẩu tối đa 256 ký tự.'
   }
 
-  if (kind === 'credits' || kind === 'articles') {
-    const credits = kind === 'credits'
-    const unit = credits ? 'Credit' : 'Số bài'
-    const noun = credits ? 'Credit' : 'số bài'
-    const monthMax = credits ? 1_000_000_000 : 1_000_000
-    let month = monthMax
-    if (!text('month')) errors.month = `Nhập ${noun}/tháng.`
-    else {
-      const parsed = integer(text('month'), `${unit} mỗi tháng`, 1, monthMax)
-      if ('error' in parsed) errors.month = parsed.error
-      else month = parsed.value
-    }
-    if (!text('daily')) errors.daily = `Nhập ${noun}/ngày.`
-    else {
-      const parsed = integer(text('daily'), `${unit} mỗi ngày`, 1, month)
-      if ('error' in parsed) errors.daily = parsed.error
-    }
-    if (credits) {
-      if (!text('value')) errors.value = 'Nhập giá trị 1 Credit.'
-      else {
-        const parsed = integer(text('value'), 'Giá trị 1 Credit (đồng)', 1, 1_000_000)
-        if ('error' in parsed) errors.value = parsed.error
-      }
-    }
-    if (!credits && !data.getAll('models').length) errors.models = 'Chọn ít nhất một model cho gói theo số bài.'
-  }
-
-  if (data.has('images') && kind !== 'credits' && text('imageMonthly')) {
+  if (access !== 'subscription' && data.has('images') && text('imageMonthly')) {
     const parsed = integer(text('imageMonthly'), 'Số ảnh mỗi tháng', 1, 1_000_000)
     if ('error' in parsed) errors.imageMonthly = parsed.error
   }
 
-  if (kind !== 'own') {
+  if (access === 'unlimited') {
     if (text('maxLength')) {
       const parsed = integer(text('maxLength'), 'Độ dài tối đa', lengthRange.min, lengthRange.max)
       if ('error' in parsed) errors.maxLength = parsed.error
@@ -83,7 +56,7 @@ export function validateCustomer(data: FormData, hasLogin: boolean): FieldErrors
       if (text(name) && !bounds[name]) errors[name] = 'Nhập ngày theo dạng dd/mm/yyyy.'
       else data.set(name, bounds[name] ?? '')
     }
-    if (bounds.start && bounds.end && bounds.end < bounds.start) errors.end = 'Ngày hết hạn phải sau ngày bắt đầu gói.'
+    if (bounds.start && bounds.end && bounds.end < bounds.start) errors.end = 'Ngày hết hạn phải sau ngày bắt đầu.'
   }
   return errors
 }
@@ -95,14 +68,79 @@ const fields: [RegExp, string][] = [
   [/^Ghi chú/, 'notes'],
   [/^Tên đăng nhập/, 'username'],
   [/^(?:Mật khẩu|Nhập mật khẩu)/, 'password'],
-  [/^(?:Credit|Số bài) mỗi tháng/, 'month'],
-  [/^(?:Credit|Số bài) mỗi ngày/, 'daily'],
-  [/^Giá trị 1 Credit/, 'value'],
   [/^Độ dài tối đa/, 'maxLength'],
   [/^Số ảnh mỗi tháng/, 'imageMonthly'],
   [/^Ngày hiệu lực/, 'start'],
   [/^Ngày hết hạn/, 'end'],
-  [/^(?:Chọn ít nhất một model|Tối đa 100 model|Model không tồn tại)/, 'models'],
+  [/^Chọn gói/, 'package'],
 ]
 
 export const customerField = (message: string) => fields.find(([pattern]) => pattern.test(message))?.[1]
+
+export function validatePackage(data: FormData): FieldErrors {
+  const errors: FieldErrors = {}
+  const text = (name: string) => String(data.get(name) ?? '').trim()
+  const credits = text('kind') === 'credits'
+  const unit = credits ? 'Số Credit' : 'Số bài'
+  if (!text('name')) errors.name = 'Nhập tên gói.'
+  const check = (name: string, missing: string | null, label: string, min: number, max: number) => {
+    if (!text(name)) {
+      if (missing) errors[name] = missing
+      return null
+    }
+    const parsed = integer(text(name), label, min, max)
+    if ('value' in parsed) return parsed.value
+    errors[name] = parsed.error
+    return null
+  }
+  check('days', 'Nhập số ngày.', 'Số ngày sử dụng', 1, 3_650)
+  const max = credits ? 1_000_000_000 : 1_000_000
+  const quantity = check('quantity', `Nhập ${credits ? 'số Credit' : 'số bài'}.`, `${unit} của gói`, 1, max)
+  check('daily', null, `${unit} mỗi ngày`, 1, quantity ?? max)
+  check('maxLength', null, 'Độ dài tối đa', lengthRange.min, lengthRange.max)
+  if (credits) {
+    check('value', 'Nhập giá bán 1 Credit.', 'Giá bán 1 Credit (đồng)', 1, 1_000_000)
+    return errors
+  }
+  const images = check('images', 'Nhập số ảnh, hoặc 0.', 'Số ảnh của gói', 0, 1_000_000)
+  if (!data.getAll('models').length) errors.models = 'Chọn ít nhất một model viết bài cho gói theo số bài.'
+  if (images && !data.has('imageModels')) errors.imageModels = 'Chọn ít nhất một model tạo ảnh, hoặc nhập 0 ảnh.'
+  return errors
+}
+
+const packageFields: [RegExp, string][] = [
+  [/^(?:Nhập tên gói|Tên gói)/, 'name'],
+  [/^Số ngày sử dụng/, 'days'],
+  [/^Số (?:Credit|bài) của gói/, 'quantity'],
+  [/^Số (?:Credit|bài) mỗi ngày/, 'daily'],
+  [/^Số ảnh của gói/, 'images'],
+  [/^Giá bán 1 Credit/, 'value'],
+  [/^Độ dài tối đa/, 'maxLength'],
+  [/^(?:Chọn ít nhất một model tạo ảnh|Model không tồn tại hoặc không phải model tạo ảnh)/, 'imageModels'],
+  [/^(?:Chọn ít nhất một model|Tối đa 100 model|Model không tồn tại)/, 'models'],
+]
+export const packageField = (message: string) => packageFields.find(([pattern]) => pattern.test(message))?.[1]
+
+/** Form "Credit mua thêm". remaining: số Credit mua thêm chưa dùng, giới hạn khi trừ bớt. Đổi số nhập kiểu Việt Nam sang dạng máy chủ nhận. */
+export function validateTopup(data: FormData, remaining: number): FieldErrors {
+  const errors: FieldErrors = {}
+  const text = (name: string) => String(data.get(name) ?? '').trim()
+  const subtract = text('kind') === 'subtract'
+  const amount = creditAmount(text('credits'))
+  if (!text('credits')) errors.credits = 'Nhập số Credit.'
+  else if (amount === null) errors.credits = 'Nhập số dương, tối đa 2 chữ số sau dấu phẩy.'
+  else if (amount <= 0 || amount > 100_000_000) errors.credits = 'Số Credit phải lớn hơn 0, tối đa 100.000.000.'
+  else if (subtract && amount > remaining) errors.credits = `Khách chỉ còn ${credits(remaining)} Credit mua thêm.`
+  else data.set('credits', String(amount))
+  if (!text('amount')) errors.amount = 'Nhập số tiền, hoặc 0.'
+  else {
+    const parsed = integer(text('amount'), 'Số tiền', 0, 100_000_000_000)
+    if ('error' in parsed) errors.amount = parsed.error
+    else data.set('amount', String(parsed.value))
+  }
+  if (subtract && !text('note')) errors.note = 'Nhập lý do trừ bớt.'
+  return errors
+}
+
+const topupFields: [RegExp, string][] = [[/^Số Credit/, 'credits'], [/^Số tiền/, 'amount'], [/^Ghi chú/, 'note']]
+export const topupField = (message: string) => topupFields.find(([pattern]) => pattern.test(message))?.[1]

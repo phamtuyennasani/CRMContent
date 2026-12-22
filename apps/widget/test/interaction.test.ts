@@ -165,3 +165,79 @@ it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')(
     expect(await page.locator('#title').inputValue()).toBe('Bài mới')
   },
 )
+
+it.skipIf(process.env.CRM_BROWSER_TESTS !== '1')('hết Credit của gói vẫn viết được bằng Credit mua thêm, hết cả hai thì hướng dẫn mua thêm', async () => {
+  const page = await widgetPage()
+  let credits: { active: boolean, name?: string, today?: number, month: number, ends_at: string, auto_renew?: boolean, extra: number, max_length: null } = { active: true, today: 3, month: 40, ends_at: '2027-01-14T03:00:00Z', extra: 20, max_length: null }
+  await page.route('**/v1/widget/models', route => route.fulfill({ json: {
+    crm_mode: 'company', service: { quota_mode: 'credits', credit_value_vnd: 1000, credits,
+      data: [{ model: '19', display_name: 'Model 19', credit_hold: 5, credit_holds: [{ through: 2500, amount: 5 }] }] },
+  } }))
+  const open = async () => {
+    await page.goto('https://widget.test/')
+    await page.locator('.launch').click()
+    await page.locator('input[name=keyword]').fill('Nội dung')
+    await page.locator('.balance span').first().waitFor()
+  }
+  const alert = page.locator('.quota-alert')
+  // Gói còn 3 Credit hôm nay, bài cần 5: lấy thêm từ phần mua thêm.
+  await open()
+  await expect.poll(() => page.locator('.balance').textContent()).toContain('40 Creditcòn trong gói · hết hạn 14/01/2027 · 3 hôm nay · 20 mua thêm')
+  expect(await alert.isVisible()).toBe(false)
+  expect(await page.locator('.submit').isEnabled()).toBe(true)
+  // API cũ không trả tên gói thì không để dòng trống.
+  expect(await page.locator('.plan-name').isVisible()).toBe(false)
+
+  // Tắt công tắc: chỉ dùng Credit của gói nên không gửi được; đổi lại thì gửi như cũ.
+  const toggle = page.locator('.extra-toggle')
+  expect(await page.locator('.extra-option').textContent()).toContain('Gói thiếu 2 Credit cho bài này')
+  await toggle.uncheck()
+  expect(await alert.textContent()).toContain('Credit của gói không đủ cho bài này.')
+  expect(await alert.textContent()).toContain('Bật “Dùng Credit mua thêm”')
+  expect(await page.locator('.submit').isEnabled()).toBe(false)
+  await toggle.check()
+  expect(await alert.isVisible()).toBe(false)
+  expect(await page.locator('.submit').isEnabled()).toBe(true)
+  // Đã tắt rồi gói lại đủ: lựa chọn vẫn hiện và được gửi kèm yêu cầu.
+  await toggle.uncheck()
+  credits = { ...credits, today: 10 }
+  let sent: Record<string, unknown> = {}
+  await page.route('**/v1/widget/previews', route => {
+    sent = route.request().postDataJSON() as Record<string, unknown>
+    return route.fulfill({ status: 400, json: { error: { code: 'invalid_request', message: 'Dừng' } } })
+  })
+  await page.getByRole('button', { name: 'Đóng', exact: true }).click()
+  await page.locator('.launch').click()
+  await page.getByText('Gói đang đủ cho bài này').waitFor()
+  await page.locator('.submit').click()
+  await expect.poll(() => sent.use_extra_credits).toBe(false)
+
+  credits = { ...credits, today: 0, month: 0 }
+  await open()
+  await expect.poll(() => page.locator('.balance').textContent()).toContain('20 mua thêm')
+  expect(await alert.isVisible()).toBe(false)
+  credits = { ...credits, extra: 4 }
+  await open()
+  await alert.waitFor()
+  expect(await alert.textContent()).toContain('Không đủ Credit cho model này.')
+  expect(await alert.textContent()).toContain('Liên hệ công ty để mua thêm Credit.')
+  credits = { ...credits, extra: 0 }
+  await open()
+  await alert.waitFor()
+  expect(await alert.textContent()).toMatch(/Đã hết Credit của gói\.\s*Liên hệ công ty để mua thêm Credit\./)
+  // Gói tự gia hạn: báo ngày có hạn mức mới.
+  credits = { ...credits, name: 'Credit <b>Pro</b>', auto_renew: true }
+  await open()
+  await alert.waitFor()
+  expect(await page.locator('.plan-name').textContent()).toBe('Credit <b>Pro</b>')
+  expect(await page.locator('.balance').textContent()).toContain('tự gia hạn 14/01/2027')
+  expect(await alert.textContent()).toContain('Viết tiếp được từ ngày 14/01/2027.')
+  // Không tự gia hạn thì hết hạn là ngừng.
+  credits = { ...credits, active: false, month: 40, ends_at: '2026-01-14T03:00:00Z', auto_renew: false }
+  await open()
+  await alert.waitFor()
+  expect(await page.locator('.balance').textContent()).toContain('Gói đã hết hạn14/01/2026')
+  expect(await page.locator('.plan-name').isVisible()).toBe(true)
+  expect(await alert.textContent()).toMatch(/Gói đã hết hạn\.\s*Liên hệ công ty để đăng ký gói\./)
+  expect(await page.locator('.submit').isEnabled()).toBe(false)
+})

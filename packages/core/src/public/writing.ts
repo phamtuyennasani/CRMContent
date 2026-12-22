@@ -5,7 +5,8 @@ import { seal, unseal } from '../crypto.ts'
 import type { CrmMode } from '../mode.ts'
 import { normalizeBaseUrl } from '../ai/openai.ts'
 import { availableModels } from '../ai/providers.ts'
-import { planActive, planOf, type Plan } from '../customers/plan.ts'
+import { modelAllowed, type Plan } from '../customers/plan.ts'
+import { customerAccess } from '../customers/subscriptions.ts'
 import { creditQuote, customerBalance, customerImageGrant, maxInlineImages } from '../customers/quota.ts'
 import { createJob, replayJob, type CreateOptions, type CreatedJob, type JobLink } from '../jobs/create.ts'
 import { composeArticle, imageInArticle } from '../jobs/manage.ts'
@@ -48,6 +49,8 @@ export const writingFields = z.object({
   image_cover: z.boolean().optional(),
   inline_images: z.number().int().min(0).max(maxInlineImages).optional(),
   image_model: z.string().trim().min(1).max(160).optional(),
+  /** false: không lấy Credit mua thêm khi Credit của gói không đủ. Bỏ trống: có lấy. */
+  use_extra_credits: z.boolean().optional(),
 })
 export type Writing = z.infer<typeof writingFields>
 
@@ -70,10 +73,7 @@ export interface PublicContext {
 }
 
 async function planFor(db: Database | Tx, customerId: string, mode: CrmMode): Promise<Plan> {
-  const customer = await db.selectFrom('customers').selectAll().where('id', '=', customerId).executeTakeFirst()
-  if (!customer) throw apiNotFound()
-  const models = await db.selectFrom('customer_models').select('model_code').where('customer_id', '=', customerId).execute()
-  return planOf(customer, models.map(row => row.model_code), mode)
+  return (await customerAccess(db, mode, customerId, new Date())).plan
 }
 
 /** "own" khi gói chỉ dùng key riêng; các gói khác dùng hạn mức của CRM (bản cũ gọi là "service"). */
@@ -181,6 +181,7 @@ export async function createSiteJob(ctx: PublicContext, writing: Writing, option
     key: keyMode === 'own' ? { source: 'own' } : { source: 'service', model: writing.model },
     ...(writing.generate_images ? { generateImages: true } : {}), ...(writing.image_model && !options.ownImage ? { imageModel: writing.image_model } : {}),
     ...(options.serviceImages ? { imageSource: 'service' as const } : {}),
+    ...(writing.use_extra_credits === false ? { useExtraCredits: false } : {}),
     ...(writing.generate_images && (writing.image_cover !== undefined || writing.inline_images !== undefined)
       ? { images: { ...(writing.image_cover !== undefined ? { cover: writing.image_cover } : {}), ...(writing.inline_images !== undefined ? { inline: writing.inline_images } : {}) } } : {}),
   }, now, createOptions)
@@ -269,10 +270,9 @@ export async function modelsFor(db: Database, mode: CrmMode, customerId: string)
   const plan = await planFor(db, customerId, mode)
   const grant = await customerImageGrant(db, mode, customerId)
   const providers = new Map((await db.selectFrom('ai_providers').select(['code', 'display_name']).execute()).map(row => [row.code, row.display_name]))
-  const images = grant.kind !== 'none' ? await availableModels(db, 'image') : []
+  const images = grant.kind !== 'none' ? (await availableModels(db, 'image')).filter(model => modelAllowed(plan, model)) : []
   const imageModel = images.find(model => model.isDefault) ?? images[0]
-  let text = await availableModels(db, 'text')
-  if (plan.kind === 'articles') text = text.filter(model => plan.models.includes(model.code))
+  const text = (await availableModels(db, 'text')).filter(model => modelAllowed(plan, model))
   const data = []
   for (const model of text) {
     const base = {
@@ -280,11 +280,11 @@ export async function modelsFor(db: Database, mode: CrmMode, customerId: string)
       upstream_model: model.upstreamModel, provider_display_name: providers.get(model.providerCode) ?? model.providerCode,
     }
     if (plan.kind !== 'credits') { data.push(base); continue }
-    const quote = await creditQuote(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, textModel: model.code })
+    const quote = await creditQuote(db, { maxLength: plan.maxLength, textModel: model.code })
     if (!quote) continue
     // Mức giữ khi bật "Tạo ảnh cho bài viết" bằng ảnh của công ty (model ảnh mặc định, 3 ảnh), để widget gửi đúng expected_quota.
     const withImages = imageModel && grant.kind === 'credits'
-      ? await creditQuote(db, { creditValueVnd: plan.creditValueVnd, maxLength: plan.maxLength, textModel: model.code, imageModel: imageModel.code })
+      ? await creditQuote(db, { maxLength: plan.maxLength, textModel: model.code, imageModel: imageModel.code })
       : null
     data.push({ ...base, ...quote, ...(withImages ? { image_credit_hold: withImages.credit_hold, image_credit_holds: withImages.credit_holds } : {}) })
   }
@@ -304,8 +304,12 @@ export async function widgetQuota(db: Database, customerId: string, personal: bo
     quota_mode: plan.kind === 'credits' ? 'credits' : 'articles',
     ...(plan.kind === 'credits' ? { credit_value_vnd: plan.creditValueVnd } : {}),
     credits: {
-      active: balance.active, today: balance.day?.remaining, month: balance.month?.remaining,
-      max_length: plan.kind === 'unlimited' || plan.kind === 'articles' || plan.kind === 'credits' ? plan.maxLength : null,
+      // month giữ tên cũ: phần còn lại của cả gói, tới ends_at. today chỉ có khi gói giới hạn theo ngày.
+      active: balance.active, today: balance.day?.remaining, month: balance.total?.remaining,
+      ...(plan.kind === 'credits' || plan.kind === 'articles' ? { name: plan.name, ends_at: plan.endsAt, auto_renew: plan.autoRenew } : {}),
+      // Credit mua thêm, dùng khi phần của gói không đủ.
+      ...(plan.kind === 'credits' ? { extra: balance.extra.remaining } : {}),
+      max_length: plan.maxLength,
     },
   }
 }
@@ -320,7 +324,10 @@ export async function usageFor(db: Database, customerId: string, at: Date, model
     ...(plan.kind === 'credits' ? { quota_mode: 'credits', credit_value_vnd: plan.creditValueVnd } : {}),
     key_mode: keyModeOf(plan), allowed_models: models, max_length: terms?.maxLength ?? null,
     active_from: terms?.startsAt ?? null, active_until: terms?.endsAt ?? null,
-    active: plan.kind === 'own' || planActive(plan, at),
-    day: period(balance.day), month: period(balance.month),
+    active: balance.active,
+    ...(plan.kind === 'credits' || plan.kind === 'articles' ? { plan_name: plan.name, plan_days: plan.days, auto_renew: plan.autoRenew } : {}),
+    // month giữ tên cũ: hạn mức của cả gói, resets_at là lúc gói hết hạn. day là null khi gói không giới hạn theo ngày.
+    day: period(balance.day), month: period(balance.total),
+    ...(plan.kind === 'credits' ? { extra: { reserved: balance.extra.reserved, remaining: balance.extra.remaining } } : {}),
   }
 }

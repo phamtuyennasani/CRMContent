@@ -44,9 +44,10 @@ Mỗi lần bàn giao là một bản cài riêng: database riêng, `ENCRYPTION_
 **Luồng `company`:**
 
 1. Admin công ty thêm nhà cung cấp API, model và giá.
-2. Tạo khách hàng, cấp số bài hoặc Credit, tạo website cho khách, và cấp tài khoản nếu cần.
-3. Admin viết giùm khách trong CRM. Bài trừ vào hạn mức của khách đó.
-4. Khách đăng nhập tự viết bằng hạn mức được cấp, hoặc tự thêm nhà cung cấp API riêng để viết mà không trừ hạn mức.
+2. Tạo [gói dịch vụ](#gói-dịch-vụ-theo-số-ngày) với số ngày và số Credit hoặc số bài.
+3. Tạo khách hàng và đăng ký gói cho khách, tạo website cho khách, và cấp tài khoản nếu cần.
+4. Admin viết giùm khách trong CRM. Bài trừ vào hạn mức của khách đó.
+5. Khách đăng nhập tự viết bằng hạn mức được cấp, hoặc tự thêm nhà cung cấp API riêng để viết mà không trừ hạn mức.
 
 ## 4. Nhà cung cấp API
 
@@ -54,14 +55,69 @@ Chỉ dùng **một loại: API tương thích OpenAI**, thêm được **nhiề
 
 - Bỏ phần gọi riêng cho OpenAI, Anthropic, xAI và đồng bộ giá xAI. Mã worker chỉ còn một đường gọi AI.
 - Vẫn dùng được các hãng đó nếu họ có địa chỉ tương thích OpenAI. Phải thử từng model thật trước khi bàn giao, vì mức tương thích mỗi nơi khác nhau.
-- Chế độ `company`: nhà cung cấp phải trả số token đã dùng thì mới tính được chi phí. Nếu không trả, bài dùng gói Credit sẽ vào "Chờ đối soát". Nút "Kiểm tra model" phải kiểm tra cả điều này.
+- Chế độ `company`: nhà cung cấp phải trả số token đã dùng thì mới tính được Credit và chi phí. Nếu một lần gọi thành công không trả số token, bài dùng gói Credit sẽ vào "Chờ đối soát". Nút "Kiểm tra model" phải kiểm tra cả điều này.
 - Model lấy từ `GET {base_url}/models`, người dùng chỉ tích chọn. Nhà cung cấp không hỗ trợ `/models` thì không dùng được.
 - Base URL phải là `https://` công khai. CRM chặn địa chỉ nội bộ (localhost, 10.x, 192.168.x, 169.254.x...) và không theo chuyển hướng, để key không bị gửi nhầm chỗ và không ai dùng CRM dò mạng nội bộ. Máy chủ AI tự dựng trong mạng LAN: quản trị bật `AI_ALLOW_PRIVATE_NETWORK=true`. Key riêng của khách luôn bị chặn, không theo biến này.
 
-**Giá model chỉ có ở chế độ `company`**, vì chỉ nơi này cấp số bài hoặc Credit cho khách.
+**Giá model chỉ có ở chế độ `company`**, vì chỉ nơi này cấp số bài hoặc Credit cho khách. Trang **Bảng giá** có hai loại giá, đặt độc lập với nhau:
+
+| Loại | Dùng để | Đơn vị |
+|---|---|---|
+| **Giá Credit** | Trừ Credit của khách dùng gói theo Credit | Credit cho 1 triệu token (model viết bài), Credit cho 1 ảnh (model tạo ảnh) |
+| **Giá vốn AI** | Báo cáo chi phí công ty trả nhà cung cấp | VND hoặc USD |
+
+### Giá Credit và cách trừ Credit
+
+- Credit của một bài = (token vào + token ra) × giá Credit của model viết ÷ 1.000.000 + số ảnh tạo được × giá Credit của model ảnh. Làm tròn 2 chữ số lẻ, có dùng thì trừ tối thiểu 0,01 Credit.
+- Ví dụ: model viết 50 Credit/1M token, model ảnh 2,5 Credit/ảnh. Bài dùng 43.234 token và 1 ảnh bị trừ 2,16 + 2,5 = 4,66 Credit.
+- Model chưa có giá Credit thì khách dùng gói theo Credit không chọn được. Các gói khác không cần giá này.
+- Khi nhận bài, CRM giữ trước mức trần: token tối đa của dàn ý, bài viết và 2 lượt sửa SEO, cộng số ảnh sẽ tạo, làm tròn lên Credit nguyên. Viết xong thì trừ số thật và hoàn phần dư. Credit của gói không đủ thì lấy từ [Credit mua thêm](#credit-mua-thêm).
+- Giá Credit được chốt lúc nhận bài. Đổi giá chỉ áp dụng cho bài tạo sau đó. Khi đổi giờ một lịch chưa viết, CRM tính lại theo giá hiện tại.
+- Lần gọi AI bị lỗi hoặc bị cắt mà nhà cung cấp không báo số token thì không tính cho khách. Ảnh có gọi AI nhưng không lưu được tệp cũng không tính.
+- Thiếu số token của một lần gọi thành công, hoặc số Credit thật vượt khoản giữ, thì khoản đó vào **Chờ đối soát**. Quản trị nhập số Credit sẽ trừ ở trang khách hàng.
+- **Giá bán 1 Credit** (đồng) trong gói của khách chỉ để khách tham khảo và để giữ tương thích API. Giá này không đổi số Credit bị trừ.
+- Khoản giữ tạo trước khi có giá Credit vẫn chốt theo cách cũ: chi phí đồng chia cho giá trị 1 Credit.
+
+### Gói dịch vụ theo số ngày
+
+Công ty tạo gói ở trang **Gói dịch vụ**: tên, số ngày sử dụng, rồi số Credit hoặc số bài và số ảnh. Sau đó bấm **Đăng ký gói** ở trang khách hàng.
+
+- Thời gian tính từ lúc đăng ký và cộng đúng số ngày của gói. Gói 30 ngày đăng ký lúc 10:00 ngày 15/12 hết hạn lúc 10:00 ngày 14/01. Không theo tháng dương lịch và không cấp lại giữa chừng.
+- Hạn mức dùng cho cả gói. Có thể đặt thêm giới hạn mỗi ngày; để trống là không giới hạn theo ngày. Phần chưa dùng hết hiệu lực cùng với gói.
+- Khách còn gói thì phải chọn thời điểm bắt đầu gói mới. **Nối tiếp**: bắt đầu khi gói cuối cùng hết hạn. **Ngay bây giờ**: gói đang dùng dừng lại, phần chưa dùng không chuyển sang gói mới; bài đã nhận vẫn viết bình thường.
+- **Tự gia hạn** là công tắc trong form đăng ký, mặc định tắt. Đổi lại được bất cứ lúc nào ở trang khách hàng, khi gói chưa hết hạn.
+  - Tắt: hết hạn là khách không viết thêm bằng key của công ty, cho tới khi được đăng ký lại.
+  - Bật: đúng lúc hết hạn, chu kỳ mới bắt đầu với cùng số ngày và cấp lại đủ hạn mức. Phần chưa dùng của chu kỳ cũ không cộng sang. Việc này lặp lại cho tới khi tắt.
+  - Chu kỳ mới giữ nội dung gói lúc đăng ký, kể cả khi gói trong danh mục đã sửa hoặc xóa. Muốn khách dùng nội dung mới thì đăng ký lại.
+  - Khách có gói **Nối tiếp** thì gói đó thay cho chu kỳ tự gia hạn. Dừng gói, hoặc đổi khách sang cách dùng khác, cũng tắt tự gia hạn.
+  - CRM không thu tiền và không nhắc thu tiền: công ty tự theo dõi thanh toán, chưa nhận tiền thì tắt trước ngày gia hạn.
+- Bài hẹn giờ tính vào gói phủ giờ hẹn. Giờ hẹn nằm ngoài mọi gói thì không tạo được lịch. Gói đang bật tự gia hạn thì hẹn được vào các chu kỳ sau, trừ vào hạn mức của chu kỳ đó; còn bài hẹn như vậy thì chưa tắt được tự gia hạn.
+- Sửa hoặc xóa gói trong danh mục không đổi gói khách đã đăng ký.
+- Khách hết hạn gói vẫn đăng nhập và xem bài được, nhưng không viết thêm bằng key của công ty.
+- Khách **Chỉ dùng API key riêng** và khách **Không giới hạn** không cần gói. Nếu có đặt số ảnh cho hai nhóm này thì số ảnh vẫn tính theo tháng dương lịch.
+
+Khi nâng cấp từ bản dùng hạn mức tháng, mỗi khách theo số bài hoặc Credit được chuyển thành một gói 30 ngày kể từ lúc nâng cấp với đúng hạn mức tháng cũ, phần đã dùng trong tháng vẫn tính. Khách có ngày hết hạn sớm hơn thì giữ ngày đó. Hạn mức cũ tự cấp lại mỗi tháng, nên khách không có ngày hết hạn được bật sẵn tự gia hạn.
+
+### Credit mua thêm
+
+Khách dùng hết Credit của gói có thể mua thêm. CRM không thu tiền: công ty nhận tiền của khách, rồi bấm **Thêm Credit** ở trang khách hàng.
+
+| | Credit theo gói | Credit mua thêm |
+|---|---|---|
+| Hết hạn | Khi gói hết hạn | Không |
+| Giới hạn theo ngày | Nếu gói có đặt | Không |
+| Thứ tự dùng | Trước | Khi Credit của gói, hoặc giới hạn trong ngày, không đủ |
+
+- Một bài có thể dùng cả hai. Ví dụ gói còn 6 Credit, bài cần giữ 10: CRM giữ 6 từ gói và 4 từ phần mua thêm. Viết xong hết 7 Credit thì trừ 6 của gói và 1 mua thêm, hoàn lại 3 vào Credit mua thêm.
+- Khi một bài cần tới Credit mua thêm, form viết bài và widget hiện công tắc **Dùng Credit mua thêm**, mặc định bật. Tắt thì bài chỉ dùng Credit của gói, thiếu thì không gửi được. Lựa chọn lưu theo từng bài: đổi giờ, tạo lại ảnh và đối soát của bài đó đều theo; khi viết lại, CRM hỏi lại.
+- Nhập nhầm hoặc trả lại tiền thì chọn **Trừ bớt**. Không trừ được quá phần khách chưa dùng. Mỗi lần thêm hoặc trừ đều lưu lại, không sửa hay xóa được.
+- Gói hết hạn hoặc khách đổi sang gói khác thì Credit mua thêm vẫn được giữ, nhưng chỉ dùng tiếp khi khách có gói Theo Credit còn hiệu lực.
+- Khi đối soát vượt khoản giữ, phần vượt lấy từ gói đã giữ cho bài đó trước, thiếu mới lấy từ Credit mua thêm.
+
+### Giá vốn AI
 
 - Chế độ `single`: không nhập giá, không tính chi phí, chọn model xong là viết được.
-- `/models` chuẩn của OpenAI không có giá, nên giá nhập tay. Gói Credit bắt buộc model có giá. Gói theo số bài và gói Không giới hạn vẫn viết được khi chưa có giá, chỉ là báo cáo chi phí ghi "Chưa có giá".
+- `/models` chuẩn của OpenAI không có giá, nên giá nhập tay. Mọi gói vẫn viết được khi chưa có giá vốn, chỉ là báo cáo chi phí ghi "Chưa có giá".
 
 - **Bài khách viết bằng key riêng không tính giá**, kể cả khi model trùng tên với model công ty đã nhập giá. Bài này không trừ hạn mức, không cộng vào báo cáo chi phí và không bị báo "Chưa có giá". Vẫn đếm vào số bài đã viết.
 
@@ -75,7 +131,6 @@ Chỉ dùng **một loại: API tương thích OpenAI**, thêm được **nhiề
 - Model tạo ảnh dùng cách thứ ba: giá mỗi ảnh. Xem [06-tao-anh.md](06-tao-anh.md).
 - Token đọc từ cache tính như token In. Token suy luận đã nằm trong token Out, không cộng lần nữa.
 - Giá nhập bằng VND hoặc USD, lưu kèm tỷ giá lúc nhập.
-- Mức Credit giữ trước cũng tính theo cách đã chọn. Với giá chung, cả In và Out đều dùng giá đó.
 
 ## 5. Quy tắc kỹ thuật
 
@@ -89,7 +144,7 @@ Chỉ dùng **một loại: API tương thích OpenAI**, thêm được **nhiề
 
 | Đổi | Kết quả |
 |---|---|
-| `single` → `company` | Dữ liệu giữ nguyên. Khách hàng ẩn hiện ra thành khách đầu tiên, đổi tên và gói được. Phải nhập giá model trước khi cấp Credit; bài viết trước đó không có chi phí |
+| `single` → `company` | Dữ liệu giữ nguyên. Khách hàng ẩn hiện ra thành khách đầu tiên, đổi tên và đăng ký gói được. Phải đặt giá Credit cho model trước khi bán gói Credit; bài viết trước đó không có chi phí |
 | `company` → `single` | Chỉ được khi có tối đa một khách hàng và khách đó không có tài khoản đăng nhập. Nếu không, hệ thống từ chối khởi động để không giấu dữ liệu |
 
 Ở chế độ `single`, yêu cầu mới từ CRM, API và widget dùng gói không giới hạn của chủ website. Gói cũ của khách, thời hạn, số dư Credit và các giới hạn trong `company` được lưu lại để dùng khi chuyển về `company`. Việc chuyển chế độ không tự hoàn hay thu thêm các khoản đã ghi.
