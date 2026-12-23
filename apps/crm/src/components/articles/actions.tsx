@@ -10,18 +10,20 @@ import { useAppRouter } from '@/components/shell/navigation'
 import { credit, number } from './format'
 
 const labels = {
-  cancel: 'Hủy bài', unpublish: 'Hủy đăng', rewrite: 'Viết lại', delete: 'Xóa', send: 'Gửi bài', retry: 'Gửi lại', copy: 'Sao chép HTML',
+  cancel: 'Hủy bài', unpublish: 'Hủy đăng', rewrite: 'Viết lại', refresh: 'Làm mới', delete: 'Xóa', send: 'Gửi bài', retry: 'Gửi lại', update: 'Gửi bản cập nhật', copy: 'Sao chép HTML',
 }
 const actionIcons = {
-  cancel: X, unpublish: X, rewrite: Refresh, delete: Trash15, send: SendBold, retry: Refresh, copy: Copy,
+  cancel: X, unpublish: X, rewrite: Refresh, refresh: Refresh, delete: Trash15, send: SendBold, retry: Refresh, update: SendBold, copy: Copy,
 }
 const messages = {
   cancel: 'Dừng yêu cầu viết và hoàn lại hạn mức chưa dùng.',
   unpublish: 'Bài vẫn được giữ trong CRM. Lịch gửi về website sẽ bị hủy.',
   rewrite: 'Tạo phiên bản mới và giữ nguyên bài cũ. Lần viết mới bắt đầu ngay và được tính riêng.',
+  refresh: 'AI rà lại bài theo thông tin mới: giữ chủ đề, đề mục còn đúng và đường dẫn, sửa chỗ đã cũ, bổ sung phần còn thiếu. Bản cũ vẫn giữ trong CRM. Lần viết mới bắt đầu ngay và được tính riêng.',
   delete: 'Thao tác này không thể hoàn tác. Hạn mức đã trừ không được hoàn lại. Bài trên website vẫn được giữ nguyên.',
   send: 'Gửi nội dung tới website đã kết nối. Website có thể đăng bài ngay khi nhận.',
   retry: 'Kiểm tra bài trên website để tránh đăng trùng trước khi gửi lại.',
+  update: 'Gửi bản đang có trong CRM để ghi đè bài đã có trên website, không tạo bài mới. Website cần code nhận bài bản mới, có xử lý article.updated.',
   copy: '',
 }
 
@@ -54,6 +56,7 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
   const planShort = !!quote?.extra?.hold && !useExtra
   const formId = useId()
   const danger = ['delete', 'cancel', 'unpublish'].includes(operation)
+  const writes = operation === 'rewrite' || operation === 'refresh'
   const title = label ?? labels[operation]
   const Icon = actionIcons[operation]
   const close = () => { setErrors([]); setOpen(false); setDone('') }
@@ -62,7 +65,7 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
     setPreview(undefined)
     check(async () => {
       try {
-        const next = await previewRewrite(ids[0]!, withImages)
+        const next = await previewRewrite(ids[0]!, withImages, operation === 'refresh')
         setPreview(next)
         setUseExtra(next.quote?.extra?.use ?? true)
       }
@@ -72,7 +75,7 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
 
   function begin() {
     if (operation === 'copy') return run(new FormData())
-    if (operation === 'rewrite') {
+    if (writes) {
       setAuto(Boolean(onRewrite))
       loadQuote(Boolean(images))
     }
@@ -80,7 +83,7 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
   }
 
   function run(data: FormData) {
-    if (operation === 'rewrite' && (quoting || !quote)) return
+    if (writes && (quoting || !quote)) return
     setErrors([])
     start(async () => {
       try {
@@ -119,7 +122,7 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
       actions={<>
         <Button icon={errors.length ? <X /> : <ChevronLeft16 />} variant="secondary" disabled={pending} onClick={close}>{errors.length ? 'Đóng' : 'Quay lại'}</Button>
         {!errors.length && <Button icon={<Icon />} type="submit" form={formId} variant={danger ? 'danger' : 'primary'} loading={pending}
-          disabled={operation === 'rewrite' && (quoting || !quote || planShort)}>{title}</Button>}
+          disabled={writes && (quoting || !quote || planShort)}>{title}</Button>}
       </>}>
       <form id={formId} className="stack" onSubmit={e => { e.preventDefault(); run(new FormData(e.currentTarget)) }}>
         {done && <p role="status">{done}</p>}
@@ -127,8 +130,9 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
           <strong style={{ overflowWrap: 'anywhere' }}>{keyword ?? `Đã chọn ${ids.length} bài`}</strong>
           <p>{message ?? messages[operation]}</p>
           {selection}
-          {operation === 'rewrite' && <>
-            <Field label="Hướng dẫn viết lại" hint="Để trống để dùng lại hướng dẫn cũ.">
+          {writes && <>
+            <Field label={operation === 'refresh' ? 'Hướng dẫn làm mới' : 'Hướng dẫn viết lại'}
+              hint={operation === 'refresh' ? 'Ví dụ: cập nhật giá năm nay, thêm phần so sánh. Để trống để dùng lại hướng dẫn cũ.' : 'Để trống để dùng lại hướng dẫn cũ.'}>
               <Textarea name="instructions" maxLength={4000} />
             </Field>
             {images && <Checkbox name="images" defaultChecked disabled={quoting || pending} onChange={e => loadQuote(e.target.checked)}>Tạo ảnh mới</Checkbox>}
@@ -144,7 +148,11 @@ export function ArticleAction({ operation, ids, selection, keyword, images, own,
                   description={quote.extra.hold ? `Credit của gói thiếu ${credit(quote.extra.hold, 'up')} cho lần viết này.` : 'Credit của gói đang đủ cho lần viết này.'}>Dùng Credit mua thêm khi gói không đủ</Checkbox>}
                 {planShort && <Notice tone="error">Credit của gói không đủ. Bật Dùng Credit mua thêm hoặc liên hệ công ty để gia hạn gói.</Notice>}
               </>}
-            {quote?.canAutoDeliver ? <Checkbox name="auto" checked={auto} onChange={e => setAuto(e.target.checked)}>Tự gửi về website khi viết xong</Checkbox>
+            {operation === 'refresh' && quote && (quote.publishedId !== null
+              ? <Notice>Khi gửi, bản làm mới ghi đè bài #{quote.publishedId} trên website, không tạo bài mới. Website cần code nhận bài bản mới, có xử lý article.updated.</Notice>
+              : <p>Bài chưa có trên website, nên bản làm mới sẽ được gửi như một bài mới.</p>)}
+            {quote?.canAutoDeliver ? <Checkbox name="auto" checked={auto} onChange={e => setAuto(e.target.checked)}>
+              {operation === 'refresh' ? 'Tự gửi đè lên bài cũ khi viết xong' : 'Tự gửi về website khi viết xong'}</Checkbox>
               : quote && <p>Bài sẽ được giữ trong CRM, không tự gửi về website.</p>}
           </>}
         </>}

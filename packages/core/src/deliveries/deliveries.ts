@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { withTransaction, type Database, type Tx } from '@crm/db'
+import { sql, withTransaction, type Database, type Tx } from '@crm/db'
 import type { FetchPolicy, Resolver } from '../ai/public-fetch.ts'
 import { notFound, UserError } from '../errors.ts'
-import { cancelJob, type Actor } from '../jobs/create.ts'
+import { cancelJob, updateTarget, type Actor } from '../jobs/create.ts'
 import { composeArticle, imageInArticle, type ArticleImage } from '../jobs/manage.ts'
 import { readStoredWebp } from '../media/media.ts'
 import { runtimeSettings } from '../settings/runtime.ts'
@@ -28,7 +28,7 @@ export interface DeliveryContext {
   send?: typeof sendWebhook
 }
 
-/** article.ready: lần đầu và 3 lần tự gửi lại. */
+/** article.ready và article.updated: lần đầu và 3 lần tự gửi lại. */
 export const readyMaxAttempts = 4
 export const defaultRetryMinutes = 5
 export const defaultFailedMaxAttempts = 5
@@ -56,7 +56,7 @@ export async function deliverySettings(db: Database | Tx): Promise<DeliverySetti
 
 /** Thời gian chờ tới lần gửi sau; null khi hết lượt. Bài lỗi không còn gửi webhook nên không gửi lại. */
 export function retryDelay(event: DeliveryEvent, attempts: number, settings: DeliverySettings): number | null {
-  if (event !== 'article.ready') return null
+  if (event === 'article.failed') return null
   return attempts < readyMaxAttempts ? settings.retryMinutes * 60_000 : null
 }
 
@@ -72,7 +72,7 @@ async function emit(db: Database | Tx, jobId: string, deliveryId: string) {
 export async function claimDelivery(ctx: DeliveryContext, now = new Date()): Promise<DeliveryClaim | null> {
   return withTransaction(ctx.db, async tx => {
     // Chỉ gửi bài đã viết: bài lỗi không gửi webhook (lượt article.failed cũ còn chờ cũng bỏ qua).
-    const row = await tx.selectFrom('deliveries').select(['id', 'job_id']).where('status', '=', 'pending').where('event', '=', 'article.ready')
+    const row = await tx.selectFrom('deliveries').select(['id', 'job_id']).where('status', '=', 'pending').where('event', 'in', ['article.ready', 'article.updated'])
       .where('next_attempt_at', '<=', now)
       .orderBy('next_attempt_at').orderBy('id').limit(1).forUpdate().skipLocked().executeTakeFirst()
     if (!row) return null
@@ -115,7 +115,9 @@ async function complete(ctx: DeliveryContext, claim: DeliveryClaim, result: Comp
       finished_at: now, http_status: result.status, error_message: result.error?.message.slice(0, 1000) ?? null,
       id_post: idPost, acknowledged_at: idPost ? now : null,
     }).where('id', '=', claim.attemptId).where('finished_at', 'is', null).execute()
-    if (state === 'delivered' && delivery.event === 'article.ready') {
+    if (state === 'delivered' && delivery.event !== 'article.failed') {
+      // Giữ mã bài trên website ở bài viết: lịch sử giao có thể bị dọn, bản làm mới và bản sửa vẫn cần mã này để ghi đè.
+      if (idPost) await tx.updateTable('articles').set({ id_post: idPost, updated_at: sql<Date>`updated_at` }).where('job_id', '=', delivery.job_id).execute()
       // Website có thể đang dùng link ảnh: không tự xóa các file này nữa.
       const media = await tx.selectFrom('article_images').select('media_id').where('job_id', '=', delivery.job_id)
         .where('status', 'in', ['ready', 'queued', 'generating']).where('media_id', 'is not', null).execute()
@@ -146,11 +148,11 @@ async function webhookImages(db: Database, mediaDir: string, images: readonly Ar
   return files
 }
 
-/** Nội dung gửi: mảng một bài (kèm PublishAt nếu có). Bài lỗi không gửi webhook. */
+/** Nội dung gửi: mảng một bài (kèm PublishAt nếu có; kèm IdPost khi ghi đè bài đã có trên website). Bài lỗi không gửi webhook. */
 export async function deliveryBody(ctx: Pick<DeliveryContext, 'db' | 'publicUrl' | 'mediaDir'>, event: DeliveryEvent, job: {
   id: string, publish_at: Date | null, error_code: string | null, error_message: string | null,
-}): Promise<string | null> {
-  if (event !== 'article.ready') return null
+}, target: string | number | null = null): Promise<string | null> {
+  if (event === 'article.failed') return null
   const composed = await composeArticle(ctx.db, job.id, ctx.publicUrl)
   if (!composed) return null
   const { FocusKeyword, ...article } = composed.article
@@ -158,12 +160,13 @@ export async function deliveryBody(ctx: Pick<DeliveryContext, 'db' | 'publicUrl'
   return JSON.stringify([{
     ...article, ...(images.length ? { Images: images } : {}),
     ...(FocusKeyword ? { FocusKeyword } : {}), ...(job.publish_at ? { PublishAt: job.publish_at.toISOString() } : {}),
+    ...(target !== null ? { IdPost: target } : {}),
   }])
 }
 
 export async function runDelivery(ctx: DeliveryContext, claim: DeliveryClaim): Promise<DeliveryOutcome> {
   const { db } = ctx
-  const delivery = await db.selectFrom('deliveries').select(['id', 'job_id', 'event', 'status', 'lease_token']).where('id', '=', claim.deliveryId).executeTakeFirst()
+  const delivery = await db.selectFrom('deliveries').select(['id', 'job_id', 'event', 'status', 'lease_token', 'target_id_post']).where('id', '=', claim.deliveryId).executeTakeFirst()
   if (!delivery || delivery.status !== 'sending' || delivery.lease_token !== claim.leaseToken) return 'lost'
   const job = await db.selectFrom('jobs').select(['id', 'site_id', 'status', 'client_request_id', 'publish_at', 'error_code', 'error_message'])
     .where('id', '=', delivery.job_id).executeTakeFirst()
@@ -172,19 +175,24 @@ export async function runDelivery(ctx: DeliveryContext, claim: DeliveryClaim): P
   const fail = (code: string, message: string, retryable: boolean, status: number | null = null, retryAfterMs = 0) =>
     complete(ctx, claim, { status, error: { code, message, retryable, retryAfterMs }, acknowledgement: null })
 
-  let target: Awaited<ReturnType<typeof webhookTarget>>
-  try { target = await webhookTarget(db, ctx.encryptionKey, job.site_id) } catch {
+  let site: Awaited<ReturnType<typeof webhookTarget>>
+  try { site = await webhookTarget(db, ctx.encryptionKey, job.site_id) } catch {
     return fail('webhook_secret', 'Không đọc được khóa webhook của website. Tạo khóa mới ở trang website.', false)
   }
-  if (!target) return fail('webhook_not_configured', 'Website chưa có URL webhook hoặc khóa webhook.', false)
-  if (delivery.event === 'article.ready' && job.status !== 'ready') return fail('job_not_ready', 'Bài chưa viết xong.', false)
+  if (!site) return fail('webhook_not_configured', 'Website chưa có URL webhook hoặc khóa webhook.', false)
+  const content = delivery.event !== 'article.failed'
+  // Có mã bài cần ghi đè thì website nhận sự kiện article.updated, kể cả với lượt giao đầu tiên của bản làm mới.
+  const target = delivery.target_id_post as string | number | null
+  if (delivery.event === 'article.updated' && target === null) return fail('update_target_missing', 'Không còn mã bài trên website để ghi đè.', false)
+  const event: DeliveryEvent = target !== null ? 'article.updated' : delivery.event
+  if (content && job.status !== 'ready') return fail('job_not_ready', 'Bài chưa viết xong.', false)
   const { timeoutMs } = await deliverySettings(db)
   let response: WebhookResult
   try {
-    const body = await deliveryBody(ctx, delivery.event, job)
+    const body = await deliveryBody(ctx, delivery.event, job, target)
     if (body === null) return fail('article_missing', 'Không còn nội dung bài để gửi.', false)
     response = await (ctx.send ?? sendWebhook)({
-      url: target.url, secret: target.secret, event: delivery.event, eventId: delivery.id, jobId: job.id,
+      url: site.url, secret: site.secret, event, eventId: delivery.id, jobId: job.id,
       clientRequestId: job.client_request_id, body,
     }, { policy: ctx.sitePolicy, timeoutMs, ...(ctx.resolve ? { resolve: ctx.resolve } : {}) })
   } catch (error) {
@@ -193,10 +201,14 @@ export async function runDelivery(ctx: DeliveryContext, claim: DeliveryClaim): P
   }
   const { status } = response
   if (status < 200 || status >= 300) {
-    const retryable = delivery.event === 'article.ready' || [408, 425, 429].includes(status) || status >= 500
-    return fail('webhook_http', `Website phản hồi HTTP ${status}.`, retryable, status, response.retryAfterMs)
+    const transient = [408, 425, 429].includes(status) || status >= 500
+    // Code nhận bài bản cũ từ chối article.updated bằng HTTP 400: gửi lại cũng không được, nên dừng ngay và nói rõ việc cần làm.
+    if (event === 'article.updated' && !transient) {
+      return fail('webhook_update_rejected', `Website phản hồi HTTP ${status} khi nhận bản cập nhật. Website cần code nhận bài bản mới, có xử lý article.updated.`, false, status)
+    }
+    return fail('webhook_http', `Website phản hồi HTTP ${status}.`, content || transient, status, response.retryAfterMs)
   }
-  if (delivery.event === 'article.ready' && !response.acknowledgement) {
+  if (content && !response.acknowledgement) {
     return fail('webhook_acknowledgement', 'Website chưa trả xác nhận hợp lệ: cần JSON {"success": true, "id_post": ...}.', true, status)
   }
   return complete(ctx, claim, { status, error: null, acknowledgement: response.acknowledgement })
@@ -259,9 +271,36 @@ export async function sendArticle(db: Database, actor: Actor, jobId: string, opt
     // Ghi thời điểm gửi một lần: mọi lần thử đều ký cùng PublishAt này.
     await tx.updateTable('jobs').set({ publish_at: now }).where('id', '=', jobId).execute()
     const id = randomUUID()
-    await tx.insertInto('deliveries').values({ id, job_id: jobId, event: 'article.ready', status: 'pending', next_attempt_at: now }).execute()
+    await tx.insertInto('deliveries').values({ id, job_id: jobId, event: 'article.ready', status: 'pending', next_attempt_at: now, target_id_post: await updateTarget(tx, jobId) }).execute()
     await emit(tx, jobId, id)
     return { deliveryId: id, status: 'pending' as const, changed: true }
+  })
+}
+
+/**
+ * "Gửi bản cập nhật": gửi lại bài đã có trên website sau khi sửa trong CRM, website ghi đè đúng bài đó.
+ * Mỗi lần bấm là một sự kiện mới. Mỗi bài chỉ giữ lượt cập nhật gần nhất.
+ */
+export async function sendUpdate(db: Database, actor: Actor, jobId: string, now = new Date()) {
+  return withTransaction(db, async tx => {
+    const job = await lockJob(tx, actor, jobId)
+    if (job.status !== 'ready') throw new UserError('conflict', 'Chỉ gửi được bài đã viết xong.')
+    const article = await tx.selectFrom('articles').select('id_post').where('job_id', '=', jobId).executeTakeFirst()
+    if (article?.id_post == null) throw new UserError('conflict', 'Bài chưa có trên website. Dùng Gửi bài để gửi lần đầu.')
+    const rows = await tx.selectFrom('deliveries').select(['id', 'event', 'status']).where('job_id', '=', jobId).forUpdate().execute()
+    if (rows.some(row => row.status === 'pending' || row.status === 'sending')) throw new UserError('conflict', 'Bài đang chờ giao hoặc đang giao. Đợi xong rồi gửi bản cập nhật.')
+    const site = await tx.selectFrom('sites').select(['webhook_url', 'webhook_secret_encrypted']).where('id', '=', job.site_id).executeTakeFirstOrThrow()
+    if (!site.webhook_url || !site.webhook_secret_encrypted) {
+      throw new UserError('not_available', 'Website chưa sẵn sàng nhận bài: cần URL webhook và khóa webhook.')
+    }
+    const previous = rows.filter(row => row.event === 'article.updated').map(row => row.id)
+    if (previous.length) await tx.deleteFrom('deliveries').where('id', 'in', previous).execute()
+    const id = randomUUID()
+    await tx.insertInto('deliveries').values({
+      id, job_id: jobId, event: 'article.updated', status: 'pending', next_attempt_at: now, target_id_post: JSON.stringify(article.id_post),
+    }).execute()
+    await emit(tx, jobId, id)
+    return { deliveryId: id }
   })
 }
 
@@ -310,6 +349,8 @@ export interface DeliverySummary {
   httpStatus: number | null
   errorMessage: string | null
   idPost: string | number | null
+  /** Mã bài trên website được ghi đè; null khi lượt này tạo bài mới. */
+  targetIdPost: string | number | null
   nextAttemptAt: Date | null
   deliveredAt: Date | null
   createdAt: Date
@@ -317,7 +358,7 @@ export interface DeliverySummary {
 }
 
 const summaryColumns = ['d.id', 'd.job_id', 'j.keyword', 'j.site_id', 's.name as site_name', 's.domain as site_domain', 'd.event', 'd.status', 'd.attempt_count',
-  'd.http_status', 'd.error_message', 'd.id_post', 'd.next_attempt_at', 'd.delivered_at', 'd.created_at', 'd.updated_at'] as const
+  'd.http_status', 'd.error_message', 'd.id_post', 'd.target_id_post', 'd.next_attempt_at', 'd.delivered_at', 'd.created_at', 'd.updated_at'] as const
 
 function baseQuery(db: Database) {
   return db.selectFrom('deliveries as d').innerJoin('jobs as j', 'j.id', 'd.job_id').innerJoin('sites as s', 's.id', 'j.site_id').select(summaryColumns)
@@ -326,7 +367,7 @@ type SummaryRow = Awaited<ReturnType<ReturnType<typeof baseQuery>['executeTakeFi
 const toSummary = (row: SummaryRow): DeliverySummary => ({
   id: row.id, jobId: row.job_id, keyword: row.keyword, siteId: row.site_id, siteName: row.site_name, siteDomain: row.site_domain, event: row.event, status: row.status,
   attemptCount: row.attempt_count, httpStatus: row.http_status, errorMessage: row.error_message, idPost: row.id_post as string | number | null,
-  nextAttemptAt: row.next_attempt_at, deliveredAt: row.delivered_at, createdAt: row.created_at, updatedAt: row.updated_at,
+  targetIdPost: row.target_id_post as string | number | null, nextAttemptAt: row.next_attempt_at, deliveredAt: row.delivered_at, createdAt: row.created_at, updatedAt: row.updated_at,
 })
 
 export async function listDeliveries(db: Database, actor: Actor, filter: { status?: DeliveryStatus, siteId?: string, customerId?: string, cursor?: string, limit?: number } = {}) {

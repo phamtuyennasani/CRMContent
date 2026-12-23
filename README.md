@@ -62,6 +62,8 @@ Xem [truy vấn đối soát dữ liệu trước nâng cấp](docs/04-thiet-ke-
 
 Migration `0022_payments_notifications` thêm giá gói, lịch sử thanh toán, email thông báo và cảnh báo sự cố. Gói đã đăng ký từ trước chưa có giá nên không tính là khách còn nợ; đặt giá bằng nút **Thanh toán** ở trang khách hàng.
 
+Migration `0023_edit_refresh` thêm lịch sử sửa bài, mã bài trên website lưu theo từng bài (điền sẵn từ các lượt giao đã xong) và sự kiện `article.updated`. Website muốn nhận bài đã sửa hoặc bài làm mới đè lên bài cũ cần lấy lại code nhận bài ở **Website → Hướng dẫn** và viết thêm hàm cập nhật bài. Website giữ code cũ vẫn nhận bài mới như trước; bản cập nhật gửi tới đó bị từ chối và không sinh bài trùng.
+
 #### Khôi phục bản sao lưu
 
 Dùng khi migration lỗi giữa chừng. Dừng CRM và worker trước. Dữ liệu phát sinh sau lúc sao lưu sẽ mất, nên giữ thêm một bản của database hiện tại nếu cần đối chiếu. Phải nạp vào database trống, vì bảng do migration mới tạo không có trong bản sao lưu.
@@ -117,6 +119,15 @@ CRM và worker cần dùng chung thư mục `MEDIA_DIR` và cùng database. Work
 - Phân nhóm AI là tùy chọn có tính phí. Bật model viết bài và khai báo giá có hiệu lực ở **Bảng giá**. Khi bật phân nhóm, worker gửi tối đa 50 gợi ý cùng thông tin sản phẩm và khách hàng mục tiêu cho model đã chọn. Nếu AI lỗi hoặc vượt trần phí dự tính, gợi ý từ nguồn vẫn được lưu.
 - Hạn mức theo khách hàng tính theo giờ Việt Nam. Lượt không có gợi ý được hoàn lại. Cùng yêu cầu trên cùng website sẽ dùng lại kết quả đã hoàn tất trong thời hạn đặt ở **Cài đặt → Từ khóa**.
 - Chọn **Viết bài** từ bảng hoặc **Dùng để viết bài** từ chủ đề AI để điền sẵn website, từ khóa và ngôn ngữ. Có thể bỏ liên kết trước khi gửi bài.
+
+## Tạo nhiều bài, sửa bài và làm mới bài cũ
+
+- **Tạo nhiều bài:** ở form **Viết bài**, chọn **Nhiều bài** rồi dán danh sách từ khóa, mỗi dòng một từ khóa (tối đa 50 mỗi lần). Chọn **Lên lịch** để rải lịch: giờ của bài đầu tiên, số bài mỗi ngày và khoảng cách giữa các bài. Cả lô được tạo cùng lúc hoặc không bài nào được tạo.
+- **Sửa bài:** mở bài đã viết xong, chọn **Sửa bài** để sửa tiêu đề, tóm tắt, nội dung và các trường SEO. Lưu không gọi AI và không trừ hạn mức. Mỗi lần lưu giữ lại bản trước đó, khôi phục được trong **Các bản trước**.
+- **Gửi bản cập nhật:** bài đã có trên website mà sửa trong CRM thì chọn **Gửi bản cập nhật** để ghi đè bài cũ trên website.
+- **Làm mới:** mở bài đã viết xong, chọn **Làm mới** để AI cập nhật bài. Bản làm mới giữ đường dẫn cũ và khi gửi sẽ ghi đè bài đã có trên website.
+
+Hai việc ghi đè cần website dùng code nhận bài có xử lý `article.updated`. Xem [hợp đồng webhook](docs/02-api-va-hop-dong-tuong-thich.md#a6-webhook-gửi-về-website).
 
 ## Duyệt bài theo SEO, AEO và GEO
 

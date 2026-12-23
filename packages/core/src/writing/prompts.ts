@@ -29,6 +29,15 @@ const editorialPolicy = [
   'Khi viết lại bài tham chiếu, giữ những thông tin đúng và mục tiêu của yêu cầu, nhưng tạo góc tiếp cận, cấu trúc và lời văn mới; không mang theo mục nguồn hay danh sách tham khảo của bản cũ.',
 ]
 
+/** Làm mới bài đã đăng. Đặt sau các quy tắc chung vì thay cho quy tắc viết lại. */
+const refreshPrompt = [
+  'Tác vụ này là làm mới một bài đã đăng của chính website, không phải viết thành bài khác. Các quy tắc sau thay cho quy tắc tạo góc tiếp cận, cấu trúc và lời văn mới khi viết lại bài tham chiếu.',
+  'Bài tham chiếu là bài của chính website này, nên được giữ câu văn, đề mục và bố cục của nó. Quy tắc không sao chép chỉ áp dụng cho nguồn nghiên cứu web.',
+  'Giữ chủ đề, từ khóa chính, ý định tìm kiếm và những đề mục còn đúng, để người đọc cũ và công cụ tìm kiếm vẫn nhận ra bài. Giữ các đoạn còn đúng và còn hữu ích; được sửa câu chữ cho rõ hơn. Giữ các liên kết của bài tham chiếu nếu còn hợp với đoạn văn.',
+  'Rà từng số liệu, năm, giá, quy định, tên sản phẩm và mốc thời gian theo ngày_hiện_tại và nghiên_cứu_web. Sửa chỗ đã cũ khi tư liệu hỗ trợ. Không đủ căn cứ thì bỏ chi tiết đó hoặc nêu rõ giới hạn, không tự đoán số mới.',
+  'Bổ sung phần còn thiếu so với nhu cầu người đọc hiện nay và bỏ phần không còn đúng. Không viết trong bài rằng bài vừa được cập nhật, trừ khi tư liệu nêu rõ ngày áp dụng.',
+].join('\n')
+
 export const systemPrompt = [
   'Bạn là trưởng nhóm biên tập nội dung đa ngôn ngữ và chuyên gia SEO có trách nhiệm về độ chính xác.',
   'Mục tiêu là tạo bài hữu ích cho đúng ý định tìm kiếm, dễ đọc trên điện thoại và có cấu trúc rõ để công cụ tìm kiếm hiểu chủ đề.',
@@ -232,6 +241,8 @@ export interface WritingInput {
   images?: ImageOptions
   /** Bài nguồn khi viết lại: chỉ là tư liệu, không phải mẫu để chép. */
   source?: Pick<Article, 'Title' | 'Desc' | 'Content'> | null
+  /** Làm mới bài nguồn đã đăng: giữ chủ đề và đề mục còn đúng, chỉ cập nhật và bổ sung. */
+  refresh?: boolean
   /** Website nhiều ngôn ngữ. */
   languages?: { source: string, targets: string[] } | null
   /** Kết quả tìm trên web: chỉ là trích đoạn để đối chiếu, không phải nguồn đã kiểm chứng. */
@@ -467,10 +478,11 @@ const timeAnchor = (input: WritingInput) => input.today ? { ngày_hiện_tại: 
 
 export function outlineTask(input: WritingInput): Task {
   return {
-    system: [outlinePrompt, languageInstruction(input.locale), 'Các yêu cầu SEO sau dùng để lên kế hoạch cho bài viết, không thêm trường vào dàn ý:',
+    system: [outlinePrompt, ...(input.refresh && input.source ? [refreshPrompt] : []), languageInstruction(input.locale),
+      'Các yêu cầu SEO sau dùng để lên kế hoạch cho bài viết, không thêm trường vào dàn ý:',
       ...seoPromptGuidance(input.length, input.locale)].join('\n'),
     prompt: JSON.stringify({
-      tác_vụ: input.source ? 'Lập dàn ý để viết lại bài' : 'Lập dàn ý cho bài mới', ...promptFields(input), ...timeAnchor(input),
+      tác_vụ: !input.source ? 'Lập dàn ý cho bài mới' : input.refresh ? 'Lập dàn ý để làm mới bài đã đăng' : 'Lập dàn ý để viết lại bài', ...promptFields(input), ...timeAnchor(input),
       bài_tham_chiếu: input.source ? { Title: input.source.Title, Desc: input.source.Desc, trích_đoạn: visibleText(input.source.Content).slice(0, 10_000) } : null,
       nghiên_cứu_web: researchData(input),
     }),
@@ -519,7 +531,7 @@ const inlineImages = (input: WritingInput) => input.generateImages && (input.ima
 export function articleTask(input: WritingInput, outline: Outline, links: LinkCandidateInput[] | null): Task {
   const requested = input.requestedLinks?.length ? input.requestedLinks : null
   return {
-    system: [systemPrompt, languageInstruction(input.locale), ...seoPromptGuidance(input.length, input.locale),
+    system: [systemPrompt, ...(input.refresh && input.source ? [refreshPrompt] : []), languageInstruction(input.locale), ...seoPromptGuidance(input.length, input.locale),
       ...(inlineImages(input) ? [articleImagePrompt] : []),
       ...(requested ? [
         'Người dùng đã cấp URL trong liên_kết_người_dùng_yêu_cầu. Chèn mỗi URL đúng một lần bằng thẻ a, href đúng nguyên URL được cấp, tại đoạn văn liên quan nhất; anchor mô tả tự nhiên nội dung trang đích, không dùng URL trần hay “xem thêm”. Không đặt trong tiêu đề, code/pre hoặc trong liên kết khác. Các URL này không tính vào giới hạn liên kết từ danh mục.',
@@ -529,7 +541,7 @@ export function articleTask(input: WritingInput, outline: Outline, links: LinkCa
         'Chọn tối đa 3 trang đích khác nhau, mỗi trang tối đa một lần và chỉ khi thực sự bổ sung giá trị tại đoạn đang nói tới. Anchor cần mô tả đúng trang đích, đặt tự nhiên trong đoạn văn; không dùng “xem thêm”, URL trần hoặc nhồi từ khóa. Không đặt liên kết trong tiêu đề, code/pre hoặc bên trong một liên kết khác. Không ép số lượng; không có ứng viên phù hợp thì không chèn liên kết.',
       ] : [])].join('\n'),
     prompt: JSON.stringify({
-      tác_vụ: input.source ? 'Viết lại bài bằng văn phong và cấu trúc mới' : 'Viết bài mới', ...promptFields(input), ...timeAnchor(input),
+      tác_vụ: !input.source ? 'Viết bài mới' : input.refresh ? 'Làm mới bài đã đăng' : 'Viết lại bài bằng văn phong và cấu trúc mới', ...promptFields(input), ...timeAnchor(input),
       bài_tham_chiếu: input.source ?? null, nghiên_cứu_web: researchData(input), dàn_ý_nội_bộ: outline,
       ...(requested ? { liên_kết_người_dùng_yêu_cầu: requested } : {}),
       ...(links ? { danh_mục_liên_kết_nội_bộ: links.map(({ url, title, summary, categories }) => ({ url, title, summary, categories })) } : {}),

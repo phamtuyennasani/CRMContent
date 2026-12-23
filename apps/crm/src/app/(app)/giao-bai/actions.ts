@@ -10,6 +10,7 @@ export async function changeDelivery(id: string, action: 'retry' | 'cancel'): Pr
   const { db, actor } = await deliveryContext()
   try {
     const item = await getDelivery(db, actor, id)
+    if (item.event === 'article.updated') throw new UserError('conflict', 'Mở bài viết rồi bấm Gửi bản cập nhật để gửi lại.')
     if (item.event !== 'article.ready') throw new UserError('conflict', 'Không thể thay đổi lượt báo lỗi viết.')
     if (action === 'retry' && item.status === 'failed') {
       const result = await sendArticle(db, actor, item.jobId, { retry: true })

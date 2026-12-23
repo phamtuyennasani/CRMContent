@@ -22,7 +22,7 @@ import { addModels, connectProvider, setDefaultModel, updateModel, type AiContex
 import { createCustomer } from '../src/customers/customers.ts'
 import { imageBalance, imagePlanTokenLimit, outlineRetryTokenLimit, outlineTokenLimit } from '../src/customers/quota.ts'
 import { customerResearchKeys, researchAccess, researchChoices, saveCustomerResearchKeys } from '../src/customers/research.ts'
-import { cancelJob, createJob, customerLeadMs, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
+import { cancelJob, createJob, createJobs, customerLeadMs, maxBulkJobs, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
 import { composeArticle, deleteJob, getJob, listJobs, rewriteJob } from '../src/jobs/manage.ts'
 import { jobCostVnd } from '../src/jobs/cost.ts'
 import { claimImage, claimJob, defaultLeaseMs, recoverExpiredImages, recoverExpiredJobs, runImage, runJob, type WriterContext } from '../src/jobs/writer.ts'
@@ -133,6 +133,39 @@ describeDb('viết bài', () => {
     return (await runJob(writer, claim)).outcome
   }
   const reservations = (jobId: string) => db.selectFrom('quota_reservations').selectAll().where('job_id', '=', jobId).execute()
+
+  it('tạo nhiều bài một lần: được hết hoặc không bài nào, lỗi ghi rõ bài thứ mấy, gửi lại không tạo trùng', async () => {
+    const small = await customer({ kind: 'articles', quantity: 5, models: [textModel] })
+    const site = await createSite({ db, encryptionKey, sitePolicy: { allowPrivate: true } }, { mode: 'company', customerId: null }, { customerId: small, name: 'Nhỏ', domain: 'nho.vn' })
+    const batch = (request: string, keywords: string[]): CreateJobInput[] => keywords.map((keyword, index) => ({
+      siteId: site, keyword, length: 1000, autoDeliver: false, key: { source: 'service' }, clientRequestId: `${request}:${index + 1}`,
+      scheduleAt: new Date(Date.now() + (index + 1) * 3_600_000),
+    }))
+    const count = async () => Number((await db.selectFrom('jobs').select(eb => eb.fn.countAll<number>().as('n')).where('site_id', '=', site).executeTakeFirstOrThrow()).n)
+    const held = async () => Number((await db.selectFrom('quota_reservations').select(eb => eb.fn.countAll<number>().as('n')).where('customer_id', '=', small).executeTakeFirstOrThrow()).n)
+
+    const inputs = batch('lo-1', ['dây đàn', 'capo', 'máy lên dây'])
+    const created = await createJobs(db, admin, inputs)
+    expect(created.map(item => [item.status, item.replayed])).toEqual([['scheduled', false], ['scheduled', false], ['scheduled', false]])
+    const rows = await db.selectFrom('jobs').select(['keyword', 'scheduled_at']).where('site_id', '=', site).orderBy('scheduled_at').execute()
+    expect(rows.map(row => [row.keyword, row.scheduled_at?.getTime()])).toEqual(inputs.map(input => [input.keyword, input.scheduleAt!.getTime()]))
+    expect(await held()).toBe(3)
+
+    // Mất kết nối rồi bấm lại: trả về đúng các bài đã tạo.
+    expect((await createJobs(db, admin, inputs)).map(item => [item.jobId, item.replayed])).toEqual(created.map(item => [item.jobId, true]))
+    expect(await count()).toBe(3)
+
+    // Gói còn 2 bài: lô 3 bài không tạo bài nào, kể cả 2 bài đầu.
+    await expect(createJobs(db, admin, batch('lo-2', ['bài một', 'bài hai', 'bài ba']))).rejects.toThrow(/^Bài 3 "bài ba": /)
+    // Một từ khóa hỏng cũng dừng cả lô trước khi ghi.
+    await expect(createJobs(db, admin, batch('lo-3', ['bài một', '   ']))).rejects.toThrow(/^Bài 2 "": Nhập từ khóa chính\./)
+    expect([await count(), await held()]).toEqual([3, 3])
+    expect((await createJobs(db, admin, batch('lo-4', ['bài một', 'bài hai']))).every(item => !item.replayed)).toBe(true)
+    expect([await count(), await held()]).toEqual([5, 5])
+
+    await expect(createJobs(db, admin, [])).rejects.toThrow(/từ 1 đến 50 bài/)
+    await expect(createJobs(db, admin, batch('lo-5', Array.from({ length: maxBulkJobs + 1 }, (_, index) => `từ khóa ${index}`)))).rejects.toThrow(/từ 1 đến 50 bài/)
+  })
   const row = (jobId: string) => db.selectFrom('jobs').selectAll().where('id', '=', jobId).executeTakeFirstOrThrow()
 
   it('viết ngay: dàn ý, bài, SEO, 3 ảnh; trừ lượt và tạo lệnh gửi', async () => {

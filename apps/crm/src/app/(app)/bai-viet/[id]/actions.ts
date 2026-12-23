@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { cancelImageRegeneration, regenerateImage, removeImage, restampImages, restoreImage, updateImageAlt, UserError } from '@crm/core'
+import { cancelImageRegeneration, editArticle, regenerateImage, removeImage, restampImages, restoreImage, restoreRevision, updateImageAlt, UserError, type ArticleEdit } from '@crm/core'
 import { articleContext } from '@/server/articles'
 
 export type ImageChange =
@@ -41,6 +41,38 @@ export async function restampAction(jobId: string): Promise<{ error?: string, ch
     const changed = await restampImages(db, env.mediaDir, actor, jobId)
     revalidatePath('/bai-viet/' + jobId)
     return { changed }
+  } catch (error) {
+    if (error instanceof UserError) return { error: error.message }
+    throw error
+  }
+}
+
+const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 64
+
+/** Lưu bài sửa tay. Lỗi trả dạng chữ để hiện ngay trong khung sửa, nội dung đang gõ không mất. */
+export async function saveArticle(jobId: string, input: ArticleEdit & { version: string }): Promise<{ error?: string, changed?: boolean }> {
+  const { db, actor, session } = await articleContext()
+  if (!validId(jobId) || !input || typeof input !== 'object' || typeof input.version !== 'string') return { error: 'Yêu cầu không hợp lệ.' }
+  try {
+    const { changed } = await editArticle(db, actor, jobId, input, session.userId)
+    revalidatePath('/bai-viet/' + jobId)
+    revalidatePath('/bai-viet')
+    return { changed }
+  } catch (error) {
+    if (error instanceof UserError) return { error: error.message }
+    throw error
+  }
+}
+
+/** Đưa bài về một bản trước. Bản hiện tại được giữ lại, nên khôi phục nhầm vẫn quay lại được. */
+export async function restoreArticle(jobId: string, revisionId: string): Promise<{ error?: string }> {
+  const { db, actor, session } = await articleContext()
+  if (!validId(jobId) || !validId(revisionId)) return { error: 'Yêu cầu không hợp lệ.' }
+  try {
+    await restoreRevision(db, actor, jobId, revisionId, session.userId)
+    revalidatePath('/bai-viet/' + jobId)
+    revalidatePath('/bai-viet')
+    return {}
   } catch (error) {
     if (error instanceof UserError) return { error: error.message }
     throw error

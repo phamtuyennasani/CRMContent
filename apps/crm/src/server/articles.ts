@@ -112,6 +112,7 @@ function rowsQuery(query: ReturnType<typeof jobQuery>, ctx: Context) {
       sql<number>`coalesce(json_unquote(json_extract(article.seo_report, '$.reviewRequired')) = 'true', 0)`.as('needsReview'),
       sql<number>`coalesce(json_unquote(json_extract(article.seo_report, '$.autoDeliveryHeld')) = 'true', 0)`.as('autoHeld'),
       webhook.as('webhook'), pendingCredit.as('unsettled'),
+      sql<number | null>`(select ji.refresh from job_inputs ji where ji.job_id = j.id)`.as('refresh'),
       ctx.companyAdmin ? 'c.name as customer' : sql<null>`null`.as('customer'),
     ]).orderBy('j.created_at', 'desc').orderBy('j.id', 'desc')
 }

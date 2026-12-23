@@ -3,7 +3,8 @@ import { NetworkError, publicFetch, type FetchPolicy, type Resolver } from '../a
 
 /** Hợp đồng webhook giữ nguyên như hệ thống cũ (docs/02, mục A4 và A6). */
 
-export type DeliveryEvent = 'article.ready' | 'article.failed'
+/** article.updated: ghi đè bài đã có trên website (thân yêu cầu có IdPost), không tạo bài mới. */
+export type DeliveryEvent = 'article.ready' | 'article.failed' | 'article.updated'
 
 export interface WebhookMessage {
   url: string
@@ -27,7 +28,7 @@ export interface WebhookResult {
   status: number
   /** Giây chờ theo Retry-After, 0 khi không có. */
   retryAfterMs: number
-  /** Chỉ có với article.ready trả 2xx và JSON hợp lệ. */
+  /** Chỉ có với article.ready và article.updated trả 2xx và JSON hợp lệ. */
   acknowledgement: WebhookAcknowledgement | null
 }
 
@@ -106,7 +107,7 @@ export async function sendWebhook(message: WebhookMessage,
     throw error
   }
   const result: WebhookResult = { status: response.status, retryAfterMs: retryAfter(response.headers.get('retry-after')), acknowledgement: null }
-  if (message.event !== 'article.ready' || response.status < 200 || response.status >= 300) {
+  if (message.event === 'article.failed' || response.status < 200 || response.status >= 300) {
     await response.body?.cancel().catch(() => undefined)
     return result
   }

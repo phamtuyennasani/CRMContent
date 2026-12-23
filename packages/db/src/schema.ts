@@ -177,13 +177,38 @@ export interface ArticleImages {
   updated_at: Generated<Date>;
 }
 
+export interface ArticleRevisions {
+  content: string;
+  created_at: Generated<Date>;
+  /**
+   * Người bấm lưu, thay bản này bằng bản mới
+   */
+  created_by: string | null;
+  description: string;
+  id: string;
+  job_id: string;
+  keywords: Json;
+  seo_title: string | null;
+  slug: string;
+  summary: string;
+  title: string;
+}
+
 export interface Articles {
   content: string;
   /**
    * Mô tả SEO
    */
   description: string;
+  /**
+   * Lần sửa tay gần nhất trong CRM
+   */
+  edited_at: Date | null;
   focus_keyword: string | null;
+  /**
+   * Mã bài trên website, đúng kiểu website đã trả
+   */
+  id_post: Json | null;
   internal_link_report: Json | null;
   job_id: string;
   keywords: Json;
@@ -294,7 +319,7 @@ export interface Deliveries {
   created_at: Generated<Date>;
   delivered_at: Date | null;
   error_message: string | null;
-  event: "article.failed" | "article.ready";
+  event: "article.failed" | "article.ready" | "article.updated";
   http_status: number | null;
   /**
    * X-Event-Id, giữ nguyên qua mọi lần gửi
@@ -309,6 +334,10 @@ export interface Deliveries {
   lease_token: string | null;
   next_attempt_at: Date | null;
   status: Generated<"delivered" | "failed" | "pending" | "sending">;
+  /**
+   * Mã bài trên website cần ghi đè
+   */
+  target_id_post: Json | null;
   updated_at: Generated<Date>;
 }
 
@@ -330,9 +359,17 @@ export interface JobInputs {
   keyword_brief: Json | null;
   languages: Json | null;
   /**
+   * Làm mới bài nguồn: giữ chủ đề, đề mục còn đúng và đường dẫn
+   */
+  refresh: Generated<number>;
+  /**
    * Bản gốc đã duyệt trên website, dùng để dịch
    */
   translation_source: Json | null;
+  /**
+   * Mã bài trên website sẽ được ghi đè khi gửi
+   */
+  update_id_post: Json | null;
 }
 
 export interface JobProgress {
@@ -945,6 +982,7 @@ export interface DB {
   ai_providers: AiProviders;
   article_groups: ArticleGroups;
   article_images: ArticleImages;
+  article_revisions: ArticleRevisions;
   articles: Articles;
   attempt_counters: AttemptCounters;
   credit_topups: CreditTopups;

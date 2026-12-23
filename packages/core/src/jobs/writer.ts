@@ -21,7 +21,7 @@ import { researchWith, type ResearchReview } from '../writing/research.ts'
 import { composeArticle } from './manage.ts'
 import { evaluateSeo, preservesEditorialContent, SEO_LIMITS, slugify, type SeoFinding, type SeoReport } from '../writing/seo.ts'
 import { runtimeSettings, type RuntimeSettings } from '../settings/runtime.ts'
-import { finishCanceled, ownProviderCode, readyImageCount } from './create.ts'
+import { finishCanceled, ownProviderCode, readyImageCount, updateTarget } from './create.ts'
 import { vietnamDay } from '../customers/period.ts'
 import { researchChoices } from '../customers/research.ts'
 import { crmMode } from '../system.ts'
@@ -329,11 +329,11 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
   }
 
   try {
-    const inputs = await db.selectFrom('job_inputs').select(['instructions', 'keyword_brief', 'exclude_content_ids', 'languages', 'translation_source']).where('job_id', '=', jobId).executeTakeFirst()
+    const inputs = await db.selectFrom('job_inputs').select(['instructions', 'keyword_brief', 'exclude_content_ids', 'languages', 'translation_source', 'refresh']).where('job_id', '=', jobId).executeTakeFirst()
     const translationSource = inputs?.translation_source as Record<string, unknown> | null | undefined
     const site = await db.selectFrom('sites').select(['id', 'domain', 'catalog_synced_at']).where('id', '=', job.site_id).executeTakeFirstOrThrow()
     const source = job.source_job_id
-      ? await db.selectFrom('articles').select(['title', 'summary', 'content']).where('job_id', '=', job.source_job_id).executeTakeFirst()
+      ? await db.selectFrom('articles').select(['title', 'summary', 'content', 'slug']).where('job_id', '=', job.source_job_id).executeTakeFirst()
       : undefined
     const text = job.key_mode === 'service' ? await serviceTarget(ctx, job.model_code) : ownTarget(ctx, job.connection_encrypted, job.model_code)
     const input: WritingInput = {
@@ -342,9 +342,12 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       locale: job.locale, siteDomain: site.domain, generateImages: Boolean(job.generate_images),
       ...(job.generate_images ? { images: { cover: Boolean(job.image_cover), inline: job.inline_images } } : {}),
       source: source ? { Title: source.title, Desc: source.summary, Content: source.content } : null,
+      refresh: Boolean(inputs?.refresh && source),
       languages: (inputs?.languages as WritingInput['languages']) ?? null,
       today: vietnamDay(new Date()),
     }
+    // Bản làm mới giữ đường dẫn của bài cũ, để địa chỉ bài trên website không đổi.
+    const keepSlug = (value: Article): Article => input.refresh && source ? { ...value, Slug: source.slug } : value
     if (translationSource) {
       const translated = await translate(ctx, job, input, translationSource, text, chat, renew, save)
       return await finish(translated)
@@ -416,7 +419,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
       try { parsed = parseGeneratedJson(result.text) } catch {
         throw new WriteError('ai_invalid_json', 'AI trả JSON không hợp lệ hoặc chưa đóng đủ cấu trúc.', true)
       }
-      article = cleanArticle(parsed, { resolveLink })
+      article = keepSlug(cleanArticle(parsed, { resolveLink }))
       const used = linksOf(article.Content)
       const items = [...requested.map(url => ({ title: 'Từ hướng dẫn thêm', url })), ...candidates.filter(item => !requested.includes(item.url)).map(item => ({ title: item.title, url: item.url }))]
       await saveArticle(save, jobId, article, job.keyword, { internal_link_report: JSON.stringify({ candidates: items.length, used: [...new Set(used)], items: items.slice(0, 30),
@@ -440,7 +443,7 @@ export async function runJob(ctx: WriterContext, claim: Claim): Promise<{ outcom
         if (result.finishReason === 'length') continue
         const patch = parseGeneratedJson(result.text) as Record<string, unknown>
         const allowed = Object.fromEntries(fields.filter(field => patch?.[field] !== undefined).map(field => [field, patch[field]]))
-        const revised = cleanArticle({ ...article, ...allowed }, { allowedLinks: new Set(linksOf(article.Content)) })
+        const revised = keepSlug(cleanArticle({ ...article, ...allowed }, { allowedLinks: new Set(linksOf(article.Content)) }))
         if (!sameLinks(article.Content, revised.Content)) revised.Content = article.Content
         const next = evaluate(revised)
         const improved = next.score > report.score || (next.score === report.score && answerGaps(next) < answerGaps(report))
@@ -590,7 +593,7 @@ async function queueDelivery(tx: Tx, job: Pick<Job, 'id' | 'customer_id' | 'publ
   if (current?.publication_canceled_at) return
   const id = randomUUID()
   const inserted = await tx.insertInto('deliveries').ignore().values({
-    id, job_id: job.id, event, status: 'pending',
+    id, job_id: job.id, event, status: 'pending', target_id_post: await updateTarget(tx, job.id),
     next_attempt_at: job.publish_at && job.publish_at > now ? job.publish_at : now,
   }).executeTakeFirst()
   if (Number(inserted.numInsertedOrUpdatedRows)) await emit(tx, job.customer_id, 'delivery', id)
