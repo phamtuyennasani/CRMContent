@@ -10,12 +10,13 @@ import { describeDb, freshDatabase } from '../../db/test/helpers.ts'
 import { addModels, connectProvider, type AiContext } from '../src/ai/providers.ts'
 import { createCustomer } from '../src/customers/customers.ts'
 import {
-  cancelPublication, claimDelivery, getDelivery, listDeliveries, readyMaxAttempts, recoverExpiredDeliveries, runDelivery, sendArticle,
+  cancelPublication, claimDelivery, getDelivery, listDeliveries, readyMaxAttempts, recoverExpiredDeliveries, runDelivery, sendArticle, sendUpdate,
   type DeliveryContext,
 } from '../src/deliveries/deliveries.ts'
 import { parseAcknowledgement, webhookSignature } from '../src/deliveries/webhook.ts'
 import { createJob, type Actor, type CreateJobInput } from '../src/jobs/create.ts'
-import { getJob } from '../src/jobs/manage.ts'
+import { articleRevisions, editableArticle, editArticle, maxRevisions, restoreRevision } from '../src/jobs/edit.ts'
+import { getJob, quoteRewrite, rewriteJob } from '../src/jobs/manage.ts'
 import { deleteOldData } from '../src/settings/retention.ts'
 import { retentionImpact } from '../src/settings/runtime.ts'
 import { claimJob, runJob, type WriterContext } from '../src/jobs/writer.ts'
@@ -323,5 +324,194 @@ describeDb('gửi bài về website', () => {
     expect(await runDelivery(strict, claim)).toBe('failed')
     expect((await delivery(jobId)).error_message).toMatch(/không được phép/)
     expect(received).toHaveLength(0)
+  })
+
+  const edited = async (jobId: string, change: Partial<Awaited<ReturnType<typeof editableArticle>>>, actor = admin) => {
+    const current = await editableArticle(db, actor, jobId)
+    return editArticle(db, actor, jobId, { ...current, ...change }, null)
+  }
+
+  it('sửa bài: lọc HTML, chấm lại SEO, giữ bản trước và khôi phục được', async () => {
+    const jobId = await written()
+    const before = await db.selectFrom('articles').selectAll().where('job_id', '=', jobId).executeTakeFirstOrThrow()
+    const current = await editableArticle(db, admin, jobId)
+    expect(current).toMatchObject({ title: 'Chọn đàn guitar', slug: 'chon-dan', keywords: ['đàn guitar'], editedAt: null })
+
+    // Không đổi gì thì không tạo bản lưu.
+    expect(await editArticle(db, admin, jobId, current, null)).toEqual({ version: current.version, changed: false })
+    expect(await articleRevisions(db, admin, jobId)).toEqual([])
+
+    const content = '<h2>Một</h2><div>Đoạn <b>mới</b> về đàn guitar<script>alert(1)</script></div><p onclick="x()">Hai <a href="https://anphat.vn/day-dan">dây đàn</a><img src="https://evil.example/a.png"></p>'
+    const saved = await editArticle(db, admin, jobId, { ...current, title: '  Chọn đàn guitar   cho người mới ', slug: 'Chọn đàn Guitar!', keywords: ['đàn guitar', ' dây đàn ', 'đàn guitar'], content }, null)
+    expect(saved.changed).toBe(true)
+    const after = await db.selectFrom('articles').selectAll().where('job_id', '=', jobId).executeTakeFirstOrThrow()
+    expect(after).toMatchObject({ title: 'Chọn đàn guitar cho người mới', slug: 'chon-dan-guitar', keywords: ['đàn guitar', 'dây đàn'] })
+    expect(after.content).toBe('<h2>Một</h2><p>Đoạn <b>mới</b> về đàn guitar</p><p>Hai <a href="https://anphat.vn/day-dan">dây đàn</a></p>')
+    expect(after.edited_at).toBeInstanceOf(Date)
+    expect((after.seo_report as { metrics: { titleCharacters: number } }).metrics.titleCharacters).toBe('Chọn đàn guitar'.length)
+    expect((after.seo_report as { metrics: { words: number } }).metrics.words).not.toBe((before.seo_report as { metrics: { words: number } }).metrics.words)
+    expect((await getJob(db, admin, jobId, 'https://crm.test')).article).toMatchObject({ Title: 'Chọn đàn guitar cho người mới', Slug: 'chon-dan-guitar' })
+
+    // Dấu phiên bản cũ: người khác đã sửa trước.
+    await expect(editArticle(db, admin, jobId, { ...current, title: 'Bản của người đến sau' }, null)).rejects.toMatchObject({ code: 'conflict' })
+    await expect(edited(jobId, { title: '' })).rejects.toThrow(/Tiêu đề/)
+    await expect(edited(jobId, { content: '<p> </p>' })).rejects.toThrow(/không được để trống/)
+    await expect(edited(jobId, { keywords: [] })).rejects.toThrow(/từ khóa liên quan/)
+
+    const [revision] = await articleRevisions(db, admin, jobId)
+    expect(revision).toMatchObject({ title: 'Chọn đàn guitar', original: true, words: 6 })
+    await restoreRevision(db, admin, jobId, revision!.id, null)
+    expect(await db.selectFrom('articles').select(['title', 'content', 'slug']).where('job_id', '=', jobId).executeTakeFirstOrThrow())
+      .toEqual({ title: before.title, content: before.content, slug: before.slug })
+    // Bản vừa bị thay cũng được giữ, bản AI viết vẫn là bản gốc.
+    expect((await articleRevisions(db, admin, jobId)).map(item => [item.title, item.original])).toEqual([['Chọn đàn guitar cho người mới', false], ['Chọn đàn guitar', true]])
+  })
+
+  it('sửa bài: chỉ bài đã viết xong của mình, không sửa khi đang gửi, giữ bản AI viết khi sửa nhiều lần', async () => {
+    const jobId = await written()
+    const other = await createCustomer(db, 'company', { name: 'Khách khác', access: { kind: 'own' } })
+    await expect(editableArticle(db, { mode: 'company', role: 'customer', customerId: other }, jobId)).rejects.toMatchObject({ code: 'not_found' })
+    await expect(articleRevisions(db, { mode: 'company', role: 'customer', customerId: other }, jobId)).rejects.toMatchObject({ code: 'not_found' })
+    expect((await edited(jobId, { summary: 'Tóm tắt của khách' }, { mode: 'company', role: 'customer', customerId })).changed).toBe(true)
+
+    const waiting = await createJob(db, admin, { siteId, keyword: 'chưa viết', length: 800, autoDeliver: false, key: { source: 'service' }, scheduleAt: later(60) })
+    await expect(editableArticle(db, admin, waiting.jobId)).rejects.toMatchObject({ code: 'conflict' })
+
+    for (let index = 0; index < maxRevisions + 3; index += 1) await edited(jobId, { summary: `Tóm tắt ${index}` })
+    const revisions = await articleRevisions(db, admin, jobId)
+    expect(revisions).toHaveLength(maxRevisions)
+    expect(revisions.at(-1)).toMatchObject({ original: true })
+    expect((await db.selectFrom('article_revisions').select('summary').where('id', '=', revisions.at(-1)!.id).executeTakeFirstOrThrow()).summary).toBe('d')
+
+    // Bài chờ tới giờ đăng vẫn sửa được, website nhận bản đã sửa. Đang gửi dở thì không.
+    await sendArticle(db, admin, jobId)
+    await edited(jobId, { title: 'Tiêu đề sửa trước khi gửi' })
+    const claim = (await claimDelivery(ctx))!
+    await expect(edited(jobId, { title: 'Sửa lúc đang gửi' })).rejects.toThrow(/đang được gửi/)
+    expect(await runDelivery(ctx, claim)).toBe('delivered')
+    expect(JSON.parse(received[0]!.body)[0].Title).toBe('Tiêu đề sửa trước khi gửi')
+  })
+
+  it('gửi bản cập nhật sau khi sửa: sự kiện article.updated kèm IdPost, mỗi lần một mã sự kiện mới', async () => {
+    const jobId = await written()
+    await expect(sendUpdate(db, admin, jobId)).rejects.toThrow(/chưa có trên website/)
+    await sendArticle(db, admin, jobId)
+    await expect(sendUpdate(db, admin, jobId)).rejects.toThrow(/chưa có trên website/)
+    expect(await deliverNext()).toBe('delivered')
+    expect(await getJob(db, admin, jobId, 'https://crm.test')).toMatchObject({ publishedId: 101, unsentEdits: false, canSendUpdate: true })
+
+    await edited(jobId, { title: 'Tiêu đề đã sửa' })
+    expect(await getJob(db, admin, jobId, 'https://crm.test')).toMatchObject({ unsentEdits: true, canSendUpdate: true })
+    const first = await sendUpdate(db, admin, jobId)
+    expect(await getJob(db, admin, jobId, 'https://crm.test')).toMatchObject({ canSendUpdate: false, sendAction: null })
+    await expect(sendUpdate(db, admin, jobId)).rejects.toThrow(/đang chờ giao/)
+    expect(await deliverNext()).toBe('delivered')
+    const update = received[1]!
+    expect(update.headers['x-article-event']).toBe('article.updated')
+    expect(update.headers['x-event-id']).toBe(first.deliveryId)
+    expect(update.headers['x-signature']).toBe(webhookSignature({
+      secret, event: 'article.updated', eventId: first.deliveryId, jobId, clientRequestId: String(update.headers['x-client-request-id']),
+      body: update.body, timestamp: String(update.headers['x-timestamp']),
+    }))
+    expect(JSON.parse(update.body)[0]).toMatchObject({ Title: 'Tiêu đề đã sửa', IdPost: 101 })
+    expect(JSON.parse(received[0]!.body)[0]).not.toHaveProperty('IdPost')
+    const job = await getJob(db, admin, jobId, 'https://crm.test')
+    expect(job).toMatchObject({ unsentEdits: false, canSendUpdate: true })
+    expect(job.deliveries.map(item => [item.event, item.status, item.targetIdPost])).toEqual([['article.ready', 'delivered', null], ['article.updated', 'delivered', 101]])
+
+    // Lần sau thay lượt cập nhật cũ bằng lượt mới, lượt giao đầu tiên giữ nguyên.
+    const second = await sendUpdate(db, admin, jobId)
+    expect(second.deliveryId).not.toBe(first.deliveryId)
+    expect(await deliverNext()).toBe('delivered')
+    expect((await db.selectFrom('deliveries').select('event').where('job_id', '=', jobId).orderBy('created_at').execute()).map(row => row.event)).toEqual(['article.ready', 'article.updated'])
+    expect((await listDeliveries(db, admin)).items.find(item => item.id === second.deliveryId)).toMatchObject({ event: 'article.updated', targetIdPost: 101, idPost: 101 })
+
+    // Lịch sử giao đã dọn vẫn gửi được bản cập nhật, vì mã bài nằm ở bài viết.
+    await db.deleteFrom('deliveries').where('job_id', '=', jobId).execute()
+    await sendUpdate(db, admin, jobId)
+    expect(await deliverNext()).toBe('delivered')
+    expect(JSON.parse(received.at(-1)!.body)[0].IdPost).toBe(101)
+  })
+
+  it('website chưa xử lý article.updated: dừng ngay, không gửi lặp, bài vẫn là đã giao', async () => {
+    const jobId = await written({ autoDeliver: true })
+    expect(await deliverNext()).toBe('delivered')
+    reply = request => request.headers['x-article-event'] === 'article.updated'
+      ? { status: 400, body: '{"success":false,"error":"Sự kiện không hỗ trợ."}' } : { status: 200, body: '{"success":true,"id_post":101}' }
+    const { deliveryId } = await sendUpdate(db, admin, jobId)
+    expect(await deliverNext()).toBe('failed')
+    expect(await getDelivery(db, admin, deliveryId)).toMatchObject({ status: 'failed', attemptCount: 1, httpStatus: 400, errorMessage: expect.stringMatching(/code nhận bài bản mới/) })
+    expect(await deliverNext(later(600))).toBeNull()
+    expect((await db.selectFrom('deliveries').select('status').where('job_id', '=', jobId).where('event', '=', 'article.ready').executeTakeFirstOrThrow()).status).toBe('delivered')
+    // Lỗi tạm thời của website thì vẫn gửi lại như lượt giao thường.
+    reply = () => ({ status: 503, body: '' })
+    await sendUpdate(db, admin, jobId)
+    expect(await deliverNext()).toBe('pending')
+  })
+
+  it('làm mới bài đã đăng: giữ đường dẫn, AI nhận tác vụ làm mới, gửi đè lên bài cũ', async () => {
+    const jobId = await written({ autoDeliver: true })
+    expect(await deliverNext()).toBe('delivered')
+    const prompts: string[] = []
+    const base = fake.chat!
+    fake.chat = body => {
+      prompts.push(body.messages.map(message => message.content).join('\n'))
+      const system = body.messages[0]?.content ?? ''
+      if (system.startsWith('Bạn là biên tập viên lập dàn ý') || system.startsWith('Bạn là biên tập viên SEO')) return base(body)
+      return { content: JSON.stringify({ Title: 'Chọn đàn guitar năm nay', SeoTitle: 'Chọn đàn guitar năm nay', Content: '<h2>Một</h2><p>A mới</p><h2>Hai</h2><p>B</p><h2>Ba</h2><p>C</p>', Slug: 'duong-dan-khac', Desc: 'd', Description: 'm', Keywords: ['đàn guitar'] }) }
+    }
+    expect(await quoteRewrite(db, admin, jobId, false, undefined, true)).toMatchObject({ publishedId: 101, canAutoDeliver: true })
+    expect(await quoteRewrite(db, admin, jobId, false)).toMatchObject({ publishedId: null, canAutoDeliver: false })
+    const fresh = await rewriteJob(db, admin, jobId, { autoDeliver: true, refresh: true })
+    expect(await db.selectFrom('job_inputs').select(['refresh', 'update_id_post']).where('job_id', '=', fresh.jobId).executeTakeFirstOrThrow()).toEqual({ refresh: 1, update_id_post: 101 })
+    await runJob(writer, (await claimJob(writer))!)
+    expect(prompts.filter(prompt => prompt.includes('làm mới một bài đã đăng'))).toHaveLength(2)
+    expect(prompts.some(prompt => prompt.includes('"tác_vụ":"Làm mới bài đã đăng"'))).toBe(true)
+    expect((await db.selectFrom('articles').select(['title', 'slug']).where('job_id', '=', fresh.jobId).executeTakeFirstOrThrow())).toEqual({ title: 'Chọn đàn guitar năm nay', slug: 'chon-dan' })
+
+    expect(await deliverNext()).toBe('delivered')
+    const update = received[1]!
+    expect(update.headers['x-article-event']).toBe('article.updated')
+    expect(update.headers['x-job-id']).toBe(fresh.jobId)
+    expect(JSON.parse(update.body)[0]).toMatchObject({ Title: 'Chọn đàn guitar năm nay', Slug: 'chon-dan', IdPost: 101 })
+    expect(await getJob(db, admin, fresh.jobId, 'https://crm.test')).toMatchObject({ publishedId: 101, deliveries: [{ event: 'article.ready', status: 'delivered', targetIdPost: 101, idPost: 101 }] })
+
+    // Viết lại thường thì không ghi đè và không dùng quy tắc làm mới.
+    prompts.length = 0
+    const rewritten = await rewriteJob(db, admin, jobId, { autoDeliver: false })
+    await runJob(writer, (await claimJob(writer))!)
+    expect(prompts.some(prompt => prompt.includes('làm mới một bài đã đăng'))).toBe(false)
+    expect(await db.selectFrom('job_inputs').select(['refresh', 'update_id_post']).where('job_id', '=', rewritten.jobId).executeTakeFirstOrThrow()).toEqual({ refresh: 0, update_id_post: null })
+    expect((await db.selectFrom('articles').select('slug').where('job_id', '=', rewritten.jobId).executeTakeFirstOrThrow()).slug).toBe('duong-dan-khac')
+  })
+
+  it('làm mới bài chưa lên website thì gửi như bài mới; bản làm mới lỗi viết lại vẫn ghi đè đúng bài', async () => {
+    const draft = await written()
+    expect(await quoteRewrite(db, admin, draft, false, undefined, true)).toMatchObject({ publishedId: null, canAutoDeliver: false })
+    const fresh = await rewriteJob(db, admin, draft, { autoDeliver: false, refresh: true })
+    await runJob(writer, (await claimJob(writer))!)
+    await sendArticle(db, admin, fresh.jobId)
+    expect(await deliverNext()).toBe('delivered')
+    expect(received[0]!.headers['x-article-event']).toBe('article.ready')
+    expect(JSON.parse(received[0]!.body)[0]).not.toHaveProperty('IdPost')
+
+    // Bản vừa lên website: lần làm mới sau ghi đè bài đó, kể cả khi làm mới từ lần viết cũ hơn trong cùng nhóm.
+    expect(await quoteRewrite(db, admin, draft, false, undefined, true)).toMatchObject({ publishedId: 101 })
+    failArticle = true
+    const broken = await rewriteJob(db, admin, draft, { autoDeliver: false, refresh: true })
+    for (let attempt = 0; attempt < 5 && (await db.selectFrom('jobs').select('status').where('id', '=', broken.jobId).executeTakeFirstOrThrow()).status !== 'failed'; attempt += 1) {
+      const claim = await claimJob(writer, later(attempt * 60))
+      if (claim) await runJob(writer, claim)
+    }
+    expect((await db.selectFrom('jobs').select('status').where('id', '=', broken.jobId).executeTakeFirstOrThrow()).status).toBe('failed')
+    await expect(rewriteJob(db, admin, broken.jobId, { autoDeliver: false, refresh: true })).rejects.toThrow(/đã viết xong/)
+    failArticle = false
+    const retried = await rewriteJob(db, admin, broken.jobId, { autoDeliver: false })
+    expect(await db.selectFrom('job_inputs').select(['refresh', 'update_id_post']).where('job_id', '=', retried.jobId).executeTakeFirstOrThrow()).toEqual({ refresh: 1, update_id_post: 101 })
+    await runJob(writer, (await claimJob(writer, later(600)))!)
+    await sendArticle(db, admin, retried.jobId)
+    expect(await deliverNext(later(601))).toBe('delivered')
+    expect(received.at(-1)!.headers['x-article-event']).toBe('article.updated')
+    expect(JSON.parse(received.at(-1)!.body)[0].IdPost).toBe(101)
   })
 })

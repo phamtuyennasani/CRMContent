@@ -10,7 +10,7 @@ import panel from '@/components/providers/drawer.module.css'
 import type { DeliveryDetail } from '@/server/deliveries'
 import { changeDelivery } from '@/app/(app)/giao-bai/actions'
 import styles from '@/app/(app)/giao-bai/deliveries.module.css'
-import { canRetry, DeliveryBadge, events, nextAttempt } from './status'
+import { canRetry, DeliveryBadge, eventName, nextAttempt } from './status'
 import { useAppRouter } from '@/components/shell/navigation'
 
 type Props = { item: DeliveryDetail, max: number, returnTo: string, retry: boolean }
@@ -26,7 +26,7 @@ export function DeliveryDrawer({ item, max, returnTo, retry }: Props) {
   const attempts = item.attempts
   return (
     <div className={panel.panel + ' ' + styles.drawer}>
-      <Drawer open width={420} title={<><small>Lượt giao · {events[item.event]}</small>{item.keyword}</>}
+      <Drawer open width={420} title={<><small>Lượt giao · {eventName(item)}</small>{item.keyword}</>}
         onClose={close} actions={<>
           <ButtonLink variant="secondary" href={routes.articles + '/' + encodeURIComponent(item.jobId)}>Mở bài viết</ButtonLink>
           {cancelable ? <Button variant="danger" onClick={() => setAction('cancel')}>Hủy lịch đăng</Button>
@@ -38,12 +38,14 @@ export function DeliveryDrawer({ item, max, returnTo, retry }: Props) {
             <strong>Lỗi gần nhất{item.httpStatus !== null && ' · HTTP ' + item.httpStatus}</strong>
             <p>{item.errorMessage}</p>
             {canRetry(item) && <p>Kiểm tra website và cấu hình webhook rồi bấm Gửi lại.</p>}
+            {item.event === 'article.updated' && item.status === 'failed' && <p>Bài cũ trên website vẫn giữ nguyên. Sửa xong ở website thì mở bài viết và bấm Gửi bản cập nhật.</p>}
           </Notice>}
           <dl className={styles.meta}>
             <div><dt>Trạng thái</dt><dd><DeliveryBadge status={item.status} /></dd></div>
             <div><dt>Website</dt><dd>{item.siteDomain}</dd></div>
             <div><dt>Số lần gửi</dt><dd>{number(item.attemptCount)}/{number(max)}</dd></div>
-            <div><dt>ID bài trên website</dt><dd>{item.idPost ?? 'Chưa có'}</dd></div>
+            <div><dt>ID bài trên website</dt><dd>{item.idPost ?? item.targetIdPost ?? 'Chưa có'}</dd></div>
+            {item.targetIdPost !== null && <div><dt>Cách gửi</dt><dd>Ghi đè bài đã có</dd></div>}
             {item.deliveredAt && <div><dt>Đã giao lúc</dt><dd>{dateTime(item.deliveredAt)}</dd></div>}
             <div><dt>Lần thử tiếp theo</dt><dd>{canRetry(item) ? 'Không còn, cần gửi tay' : nextAttempt(item, max)}</dd></div>
           </dl>

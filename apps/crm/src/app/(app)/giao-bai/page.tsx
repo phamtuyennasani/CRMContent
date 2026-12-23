@@ -4,7 +4,7 @@ import { Send } from '@/components/icons'
 import { PageTopbar } from '@/components/shell/page-topbar'
 import { ButtonLink, EmptyState, Notice, PageHeader, Pagination, StatusBadge, Table } from '@/components/ui'
 import { number } from '@/components/providers/format'
-import { canRetry, DateStack, events, NextAttempt } from '@/components/deliveries/status'
+import { canRetry, DateStack, eventName, events, NextAttempt } from '@/components/deliveries/status'
 import { delivery } from '@/components/articles/format'
 import { DeliveryFilters } from '@/components/deliveries/filters'
 import { DeliveryDrawer } from '@/components/deliveries/drawer'
@@ -54,7 +54,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Del
               return (
                 <tr role="row" className={styles.record} key={item.id} aria-selected={item.id === detail?.id}>
                   <td role="cell" className={styles.title}><Link href={link} scroll={false}>{item.keyword}</Link><small>{item.siteDomain}</small></td>
-                  <td role="cell" className={styles.state}><span className={styles.mobile} aria-hidden>Viết</span>{events[item.event]}</td>
+                  <td role="cell" className={styles.state}><span className={styles.mobile} aria-hidden>Viết</span>{eventName(item)}</td>
                   <td role="cell" className={styles.state}><span className={styles.mobile} aria-hidden>Giao</span><StatusBadge status={tone}>{label}</StatusBadge></td>
                   <td role="cell" className={styles.tries}><span className={styles.mobile} aria-hidden>Số lần gửi</span>{number(item.attemptCount)}/{number(max)}
                     {item.httpStatus != null && <small className={item.status === 'failed' ? styles.error : undefined}>HTTP {item.httpStatus}</small>}</td>

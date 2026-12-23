@@ -1,12 +1,14 @@
 import Link from 'next/link'
+import { articleRevisions, editableArticle, sanitizeArticleContent } from '@crm/core'
 import { Check13, ChevronDown14, Exclamation, ScoreTrack, SendBold, Alert16 } from '@/components/icons'
-import { Badge, ButtonLink, Card, EmptyState, Notice, StatusBadge, Topbar } from '@/components/ui'
+import { Badge, Button, ButtonLink, Card, EmptyState, Notice, StatusBadge, Topbar } from '@/components/ui'
 import { ArticleAction, CopyText, MainAction, PrintArticle } from '@/components/articles/actions'
 import { LiveUpdates } from '@/components/articles/live'
 import { language, number, sendState, shortId, source, stamp, time, value, writeState, type Params } from '@/components/articles/format'
 import { WritingView } from '@/components/articles/writing-view'
 import { activeJob, articleContext, readArticle, type ArticleDetail } from '@/server/articles'
 import { readWritingLive } from '@/server/writing'
+import { ArticleEditor } from './editor'
 import { DeliveryLog, Editorial, Technical } from './panels'
 import styles from './detail.module.css'
 
@@ -61,7 +63,7 @@ function Timeline({ data, now }: { data: ArticleDetail, now: Date }) {
   entries.push([label, stamp(job.completedAt ?? row.started_at ?? job.scheduledAt ?? job.createdAt), tone])
   for (const d of deliveries) {
     const [state, name] = sendState({ ...row, delivery: d.status })
-    entries.push([d.event === 'article.failed' ? 'Thông báo lỗi viết' : name,
+    entries.push([d.event === 'article.failed' ? 'Thông báo lỗi viết' : d.event === 'article.updated' ? 'Bản cập nhật · ' + name.toLowerCase() : name,
       [time(d.updatedAt), number(d.attemptCount) + ' lần', d.httpStatus && 'HTTP ' + d.httpStatus].filter(Boolean).join(' · '), state])
   }
   if (job.publicationCanceled) entries.push(['Đã hủy đăng', stamp(row.publication_canceled_at), 'neutral'])
@@ -84,17 +86,25 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
   const [sendTone, sendLabel] = sendState(row)
   const ready = deliveries.find(d => d.event === 'article.ready')
   const failed = ready?.status === 'failed' ? ready : null
+  const updateFailed = deliveries.find(d => d.event === 'article.updated' && d.status === 'failed')
+  // Gồm cả lượt gửi bản cập nhật: row.delivery chỉ là lượt gửi bài lần đầu.
+  const sending = deliveries.some(d => d.status === 'pending' || d.status === 'sending')
   const attempts = deliveries.reduce((sum, d) => sum + Math.max(d.attemptCount, d.attempts.length), 0)
   const tabs = [{ id: '', label: 'Bài viết' }, { id: 'edit', label: 'Biên tập' }, { id: 'delivery', label: 'Giao bài' }]
   if (ctx.actor.role === 'admin') tabs.push({ id: 'tech', label: 'Kỹ thuật' })
   const query = await searchParams
   const tab = tabs.find(t => t.id === value(query.tab))?.id ?? ''
   const action = { ids: [job.id], keyword: job.keyword, size: 32 as const, detail: true }
+  // Sửa tay: chỉ bài đã viết xong, và không sửa khi bài đang được gửi đi (bản đang gửi phải khớp bản lưu).
+  const editBlocked = row.delivery === 'sending' ? 'Bài đang được gửi về website. Đợi gửi xong rồi sửa.' : ''
+  const editing = value(query.edit) === '1' && job.status === 'ready' && !!article && !editBlocked
+  const [editable, revisions] = editing ? await Promise.all([editableArticle(ctx.db, ctx.actor, job.id), articleRevisions(ctx.db, ctx.actor, job.id)]) : [null, []]
+  const canWrite = !ctx.companyAdmin || job.keyMode === 'service'
   const blocked = row.unsettled ? 'Chờ đối soát Credit' : job.status === 'writing' ? 'Bài đang viết'
     : row.delivery === 'sending' || row.delivery === 'pending' ? 'Bài đang chờ giao hoặc đang giao' : ''
   const locales = [...new Set(versions.map(v => v.locale))]
   const localized = versions.filter(v => v.locale === job.locale)
-  const live = activeJob(row) || job.images.some(image => image.status === 'queued' || image.status === 'generating')
+  const live = activeJob(row) || sending || job.images.some(image => image.status === 'queued' || image.status === 'generating')
   const languages = <div className={styles.languages}>
       Ngôn ngữ
       {locales.map(code => {
@@ -126,6 +136,26 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
         languages={languages} canDelete={!blocked && job.status === 'canceled'} canRewrite={!ctx.companyAdmin || job.keyMode === 'service'} />
     </>
   }
+
+  // Đang sửa: không tự tải lại trang (LiveUpdates) để phần đang gõ không bị vẽ lại.
+  if (editable) return <>
+    <div className={styles.bar}>
+      <Topbar items={[{ label: 'Bài viết', href: '/bai-viet' }, { label: job.keyword, href: path }, { label: 'Sửa bài' }]} />
+    </div>
+    <div className={styles.head}>
+      <div>
+        <div className={styles.badges}>
+          <StatusBadge status={writeTone}>{writeLabel}</StatusBadge><StatusBadge status={sendTone}>{sendLabel}</StatusBadge>
+          <span className={styles.context}>{row.domain} · {language(job.locale)}{editable.editedAt && ' · Sửa gần nhất ' + stamp(editable.editedAt)}</span>
+        </div>
+        <h1>Sửa bài</h1>
+      </div>
+    </div>
+    {job.publishedId !== null ? <Notice>Bài đã có trên website (#{job.publishedId}). Lưu xong, bấm Gửi bản cập nhật ở trang bài để website nhận bản mới.</Notice>
+      : row.delivery === 'pending' && <Notice>Bài đang chờ gửi. Website sẽ nhận bản đã lưu tại thời điểm gửi.</Notice>}
+    {/* Nội dung được đưa thẳng vào khung sửa của trình duyệt, nên lọc lại như khi hiển thị, kể cả với bài cũ lưu trước khi có bộ lọc. */}
+    <ArticleEditor key={editable.version} jobId={job.id} path={path} initial={{ ...editable, content: sanitizeArticleContent(editable.content) }} revisions={revisions} locale={job.locale} />
+  </>
 
   return <>
     <div className={styles.bar}>
@@ -161,7 +191,18 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
         {failed.errorMessage || `Máy chủ của ${row.domain} đang báo lỗi khi nhận bài.`} Kiểm tra website và cấu hình webhook, rồi bấm Gửi lại. Bài vẫn được giữ nguyên trong CRM.
       </div><ButtonLink href={path + '?tab=delivery'} size={32} variant="secondary">Xem lỗi</ButtonLink>
     </div>}
+    {updateFailed && <div className={styles.failure} role="alert">
+      <span><SendBold /></span><div>
+        <strong>Website chưa nhận bản cập nhật{updateFailed.httpStatus ? ' · HTTP ' + updateFailed.httpStatus : ''}</strong>
+        {updateFailed.errorMessage || `Máy chủ của ${row.domain} đang báo lỗi khi nhận bài.`} Bài #{updateFailed.targetIdPost} trên website vẫn là bản cũ.
+      </div><ButtonLink href={path + '?tab=delivery&d=' + updateFailed.id} size={32} variant="secondary">Xem lỗi</ButtonLink>
+    </div>}
     {job.status === 'failed' && <Notice tone="error">{job.errorMessage || 'Không viết được bài. Hãy kiểm tra cấu hình model và viết lại.'}</Notice>}
+    {job.unsentEdits && <div className={styles.unsent} role="status">
+      <div><strong>Website đang hiện bản cũ</strong>Bài đã sửa lúc {stamp(job.editedAt)}, sau lần gửi gần nhất. Bài #{job.publishedId} trên website chưa có các thay đổi này.</div>
+      {job.canSendUpdate ? <ArticleAction {...action} operation="update" variant="primary" />
+        : <span>{sending ? 'Đang gửi về website…' : 'Website chưa có webhook'}</span>}
+    </div>}
     {row.delivery === 'pending' && ready?.nextAttemptAt && <Notice>Dự kiến gửi về {row.domain} lúc {stamp(ready.nextAttemptAt)}.</Notice>}
     <nav className={styles.tabs} aria-label="Chi tiết bài" data-button-group>
       {tabs.map(t => <Link key={t.id} scroll={false} aria-current={t.id === tab ? 'page' : undefined}
@@ -184,8 +225,12 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
       companyAdmin={ctx.companyAdmin} />}
     <div className={styles.secondary}>
       {article && <>
+        {job.status === 'ready' && (editBlocked ? <Button size={32} variant="secondary" disabled title={editBlocked}>Sửa bài</Button>
+          : <ButtonLink href={path + '?edit=1'} size={32} variant="secondary">Sửa bài</ButtonLink>)}
         <ArticleAction {...action} operation="copy" />{!tab && <PrintArticle title={article.Title} slug={article.Slug} />}
-        {(!ctx.companyAdmin || job.keyMode === 'service') && <ArticleAction {...action} operation="rewrite" images={job.generateImages} own={job.keyMode === 'own'} />}
+        {canWrite && job.status === 'ready' && <ArticleAction {...action} operation="refresh" images={job.generateImages} own={job.keyMode === 'own'} />}
+        {canWrite && <ArticleAction {...action} operation="rewrite" images={job.generateImages} own={job.keyMode === 'own'} />}
+        {job.canSendUpdate && !job.unsentEdits && <ArticleAction {...action} operation="update" />}
       </>}
       {!['scheduled', 'queued'].includes(job.status) && <ArticleAction {...action} operation="delete" disabled={!!blocked}>Xóa bài</ArticleAction>}
       {blocked && <span>Chưa thể xóa · {blocked}</span>}

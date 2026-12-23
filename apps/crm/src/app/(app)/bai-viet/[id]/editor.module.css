@@ -1,0 +1,35 @@
+.root { margin-top: 16px; }
+.main { min-width: 0; }
+.sheet { display: grid; gap: 20px; }
+.sheet :global(.control) { font: var(--type-body); }
+.tools { position: sticky; top: 0; z-index: 2; display: grid; gap: 8px; padding-top: 8px; background: var(--bg-card); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px; background: var(--bg-subtle); border: 1px solid var(--line); border-radius: 10px; font: 600 13px/20px var(--font-ui); }
+.toolbar button:not(:global(.btn)) { min-width: 34px; height: 32px; padding: 0 8px; border: none; border-radius: 6px; background: none; color: var(--ink-body); font: inherit; cursor: pointer; }
+.toolbar button:not(:global(.btn))[data-wide] { padding: 0 10px; font-weight: 500; }
+.toolbar button[data-style='bold'] { font-weight: 800; }
+.toolbar button[data-style='italic'] { font-style: italic; font-family: var(--font-serif); }
+.toolbar button:not(:global(.btn)):hover { background: var(--line-neutral); color: var(--ink); }
+.toolbar button:not(:global(.btn)):focus-visible { box-shadow: var(--shadow-focus); outline: none; }
+.toolbar > span { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.toolbar > span > :global(.btn) { margin-left: 8px; }
+.toolbar svg { display: block; margin: auto; }
+.link { display: flex; gap: 8px; align-items: center; padding: 8px; background: var(--bg-card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 12px rgb(0 0 0 / .06); }
+.link > :first-child { flex: 1; min-width: 0; }
+.body { min-height: 360px; padding: 20px 4px 8px; border-top: 1px solid var(--line-neutral); outline: none; }
+.body:focus-visible { box-shadow: inset 0 2px 0 var(--accent); }
+.body a { color: var(--accent); text-decoration: underline; cursor: text; }
+.body > :first-child { margin-top: 0; }
+.note { margin: 0; font: var(--type-caption); color: var(--ink-3); }
+.side { display: grid; gap: 16px; }
+.side > div { padding: 0; border: none; }
+.save { display: grid; gap: 10px; padding: 20px; }
+.save p, .history p { margin: 0; font: var(--type-caption); color: var(--ink-3); }
+.history { padding: 20px; }
+.history ul { display: grid; gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
+.history li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.history li div { display: grid; min-width: 0; font: var(--type-secondary); }
+.history li span { font: var(--type-caption); color: var(--ink-3); }
+/* Dưới 900px thanh menu thành thanh dính cao 64px ở đầu trang: thanh công cụ dính ngay bên dưới. */
+@media (width < 900px) {
+  .tools { top: 64px; }
+}

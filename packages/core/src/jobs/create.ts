@@ -97,6 +97,11 @@ export interface CreateOptions {
   expectedBilling?: { creditHold: number | null, creditValueVnd: number | null, imageQuota: number, articles: boolean }
   /** Tìm trên web trước khi lập dàn ý. Chỉ chạy khi Cài đặt → Vận hành bật nghiên cứu. */
   useResearch?: boolean
+  /**
+   * Làm mới bài nguồn (link.sourceJobId): cập nhật bài đã đăng thay vì viết thành bài khác, giữ đường dẫn.
+   * updateIdPost: mã bài trên website sẽ được ghi đè khi gửi; null thì gửi như bài mới.
+   */
+  refresh?: { updateIdPost: string | number | null }
   /** Chạy trong transaction trước khi ghi: khóa website, nhận chữ ký dùng một lần. */
   guard?: (tx: Tx) => Promise<void>
 }
@@ -348,7 +353,8 @@ export async function replayJob(db: Database | Tx, siteId: string, customerId: s
   return { jobId: existing.id, status: existing.status === 'scheduled' ? 'scheduled' : 'queued', replayed: true }
 }
 
-export async function createJob(db: Database, actor: Actor, input: CreateJobInput, now = new Date(), options: CreateOptions = {}): Promise<CreatedJob> {
+/** Kiểm tra một yêu cầu trước khi mở giao dịch. write ghi bài và giữ hạn mức trong giao dịch được truyền vào. */
+function prepareJob(actor: Actor, input: CreateJobInput, now: Date, options: CreateOptions) {
   const parsed = fields.safeParse(input)
   if (!parsed.success) throw new UserError('invalid_input', parsed.error.issues[0]?.message ?? 'Yêu cầu viết bài không hợp lệ.', 'invalid_request')
   const values = parsed.data
@@ -364,7 +370,9 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
     ...(options.keywordAnalysisId ? [options.keywordAnalysisId] : []),
     // Chỉ thêm khi khác mặc định, để mã của các yêu cầu cũ không đổi.
     ...(images && (images.cover !== defaultImageOptions.cover || images.inline !== defaultImageOptions.inline) ? [images] : []),
-    ...(input.useExtraCredits === false ? ['plan-credits-only'] : [])]))
+    ...(input.useExtraCredits === false ? ['plan-credits-only'] : []),
+    ...(options.refresh ? ['refresh', options.refresh.updateIdPost] : [])]))
+  if (options.refresh && !options.link?.sourceJobId) throw new UserError('invalid_input', 'Thiếu bài nguồn để làm mới.', 'invalid_request')
   const jobId = randomUUID()
   const lead = actor.role === 'customer' && options.publishAt !== false ? customerLeadMs : 0
   const availableAt = at ? new Date(Math.max(now.getTime(), at.getTime() - lead)) : now
@@ -372,79 +380,127 @@ export async function createJob(db: Database, actor: Actor, input: CreateJobInpu
   const language = options.language
   const translation = Boolean(language?.translationSource)
 
+  const replay = (db: Database | Tx) => replayJob(db, input.siteId, actor.customerId, clientRequestId, requestHash, options.widgetOrigin)
+  const write = async (tx: Tx): Promise<CreatedJob> => {
+    // Hai yêu cầu đồng thời cùng website phải đối chiếu mã sau khi lần ghi trước đã kết thúc.
+    let siteQuery = tx.selectFrom('sites').select(['id', 'customer_id', 'webhook_url', 'webhook_secret_encrypted']).where('id', '=', input.siteId)
+    if (actor.customerId) siteQuery = siteQuery.where('customer_id', '=', actor.customerId)
+    const site = await siteQuery.forUpdate().executeTakeFirst()
+    if (!site) throw notFound('website')
+    const existing = await replayJob(tx, site.id, site.customer_id, clientRequestId, requestHash, options.widgetOrigin)
+    if (existing) return existing
+    if (at) validateScheduleTime(at, now)
+    if (input.autoDeliver && !(site.webhook_url && site.webhook_secret_encrypted)) {
+      throw new UserError('not_available', 'Website chưa sẵn sàng nhận bài: cần URL webhook và khóa webhook. Tắt "Tự gửi về website" hoặc hoàn tất bước 3 ở trang website.', 'webhook_not_configured')
+    }
+    await options.guard?.(tx)
+    // Khóa trước khi đọc gói, quyền, giá và đếm bài để job và khoản giữ luôn khớp nhau.
+    await tx.selectFrom('customers').select('id').where('id', '=', site.customer_id).forUpdate().executeTakeFirstOrThrow()
+    const resolved = await resolveKeys(tx, actor.mode, site.customer_id, input, when, options, images)
+    const pending = await tx.selectFrom('jobs').select(eb => eb.fn.countAll<number>().as('n'))
+      .where('customer_id', '=', site.customer_id).where('status', 'in', ['scheduled', 'queued', 'writing']).executeTakeFirstOrThrow()
+    if (Number(pending.n) >= maxPendingJobs) {
+      throw new UserError('too_many_attempts', `Đã có ${maxPendingJobs} bài đang chờ. Đợi bớt bài rồi tạo thêm.`, 'job_queue_full', { limit: maxPendingJobs, retry_after_seconds: 60 })
+    }
+    if (options.link?.sourceJobId) {
+      const source = await tx.selectFrom('jobs').select('id').where('id', '=', options.link.sourceJobId).where('site_id', '=', site.id)
+        .where('group_id', '=', options.link.groupId).where('status', '=', 'ready').forShare().executeTakeFirst()
+      if (!source) throw notFound('bài gốc')
+    }
+    let retryBrief
+    if (options.link?.retryOfJobId) {
+      const retry = await tx.selectFrom('jobs as j').leftJoin('job_inputs as i', 'i.job_id', 'j.id')
+        .select('i.keyword_brief').where('j.id', '=', options.link.retryOfJobId).where('j.site_id', '=', site.id)
+        .where('j.group_id', '=', options.link.groupId).where('j.status', 'in', ['failed', 'canceled']).forShare().executeTakeFirst()
+      if (!retry) throw notFound('bài cần thử lại')
+      retryBrief = retry.keyword_brief
+    }
+    const brief = options.keywordAnalysisId
+      ? await keywordBrief(tx, actor, options.keywordAnalysisId, site.id, values.keyword, values.locale) : retryBrief
+    const group = await resolveGroup(tx, site, values.locale, options)
+    await tx.insertInto('jobs').values({
+      id: jobId, customer_id: site.customer_id, site_id: site.id, group_id: group.groupId, client_request_id: clientRequestId, request_hash: requestHash,
+      mode: at ? 'scheduled' : options.link?.sourceJobId ? 'rewrite' : 'preview', source_job_id: options.link?.sourceJobId ?? null,
+      retry_of_job_id: options.link?.retryOfJobId ?? null, widget_origin: options.widgetOrigin ?? null,
+      translation_of_job_id: language?.translationOfJobId ?? null, is_translation: translation ? 1 : 0,
+      locale: values.locale, keyword: values.keyword, tone: values.tone, style: values.style,
+      target_words: values.length, use_research: options.useResearch ? 1 : 0, provider_code: resolved.providerCode, model_code: resolved.modelCode,
+      key_mode: resolved.keyMode, quota_mode: resolved.quotaMode, connection_encrypted: resolved.connection,
+      use_extra_credits: input.useExtraCredits === false ? 0 : 1,
+      generate_images: resolved.image ? 1 : 0, image_provider_code: resolved.image?.providerCode ?? null,
+      image_cover: resolved.image && images?.cover ? 1 : 0, inline_images: resolved.image ? images?.inline ?? 0 : 0,
+      image_model_code: resolved.image?.modelCode ?? null, image_connection_encrypted: resolved.image?.connection ?? null,
+      status, auto_deliver: input.autoDeliver ? 1 : 0, available_at: availableAt, scheduled_at: at,
+      publish_at: at && input.autoDeliver && options.publishAt !== false ? at : null, created_at: now,
+    }).execute()
+    await tx.insertInto('job_inputs').values({
+      keyword_brief: brief ? JSON.stringify(brief) : null,
+      job_id: jobId, instructions: values.instructions, exclude_content_ids: JSON.stringify([...new Set(options.excludeContentIds ?? [])]),
+      languages: language?.languages ? JSON.stringify(language.languages) : null,
+      translation_source: language?.translationSource ? JSON.stringify(language.translationSource) : null,
+      refresh: options.refresh ? 1 : 0,
+      update_id_post: options.refresh && options.refresh.updateIdPost !== null ? JSON.stringify(options.refresh.updateIdPost) : null,
+    }).execute()
+    if (!group.hasOriginal && !translation && values.locale === group.originalLocale) {
+      await tx.updateTable('article_groups').set({ original_job_id: jobId }).where('id', '=', group.groupId).execute()
+    }
+    await reserveJob(tx, actor.mode, site.customer_id, jobId, when, resolved, input.useExtraCredits !== false)
+    await emit(tx, site.customer_id, jobId)
+    return { jobId, status, replayed: false }
+  }
+  return { write, replay }
+}
+
+export async function createJob(db: Database, actor: Actor, input: CreateJobInput, now = new Date(), options: CreateOptions = {}): Promise<CreatedJob> {
+  const job = prepareJob(actor, input, now, options)
   try {
-    return await withTransaction(db, async tx => {
-      // Hai yêu cầu đồng thời cùng website phải đối chiếu mã sau khi lần ghi trước đã kết thúc.
-      let siteQuery = tx.selectFrom('sites').select(['id', 'customer_id', 'webhook_url', 'webhook_secret_encrypted']).where('id', '=', input.siteId)
-      if (actor.customerId) siteQuery = siteQuery.where('customer_id', '=', actor.customerId)
-      const site = await siteQuery.forUpdate().executeTakeFirst()
-      if (!site) throw notFound('website')
-      const existing = await replayJob(tx, site.id, site.customer_id, clientRequestId, requestHash, options.widgetOrigin)
-      if (existing) return existing
-      if (at) validateScheduleTime(at, now)
-      if (input.autoDeliver && !(site.webhook_url && site.webhook_secret_encrypted)) {
-        throw new UserError('not_available', 'Website chưa sẵn sàng nhận bài: cần URL webhook và khóa webhook. Tắt "Tự gửi về website" hoặc hoàn tất bước 3 ở trang website.', 'webhook_not_configured')
-      }
-      await options.guard?.(tx)
-      // Khóa trước khi đọc gói, quyền, giá và đếm bài để job và khoản giữ luôn khớp nhau.
-      await tx.selectFrom('customers').select('id').where('id', '=', site.customer_id).forUpdate().executeTakeFirstOrThrow()
-      const resolved = await resolveKeys(tx, actor.mode, site.customer_id, input, when, options, images)
-      const pending = await tx.selectFrom('jobs').select(eb => eb.fn.countAll<number>().as('n'))
-        .where('customer_id', '=', site.customer_id).where('status', 'in', ['scheduled', 'queued', 'writing']).executeTakeFirstOrThrow()
-      if (Number(pending.n) >= maxPendingJobs) {
-        throw new UserError('too_many_attempts', `Đã có ${maxPendingJobs} bài đang chờ. Đợi bớt bài rồi tạo thêm.`, 'job_queue_full', { limit: maxPendingJobs, retry_after_seconds: 60 })
-      }
-      if (options.link?.sourceJobId) {
-        const source = await tx.selectFrom('jobs').select('id').where('id', '=', options.link.sourceJobId).where('site_id', '=', site.id)
-          .where('group_id', '=', options.link.groupId).where('status', '=', 'ready').forShare().executeTakeFirst()
-        if (!source) throw notFound('bài gốc')
-      }
-      let retryBrief
-      if (options.link?.retryOfJobId) {
-        const retry = await tx.selectFrom('jobs as j').leftJoin('job_inputs as i', 'i.job_id', 'j.id')
-          .select('i.keyword_brief').where('j.id', '=', options.link.retryOfJobId).where('j.site_id', '=', site.id)
-          .where('j.group_id', '=', options.link.groupId).where('j.status', 'in', ['failed', 'canceled']).forShare().executeTakeFirst()
-        if (!retry) throw notFound('bài cần thử lại')
-        retryBrief = retry.keyword_brief
-      }
-      const brief = options.keywordAnalysisId
-        ? await keywordBrief(tx, actor, options.keywordAnalysisId, site.id, values.keyword, values.locale) : retryBrief
-      const group = await resolveGroup(tx, site, values.locale, options)
-      await tx.insertInto('jobs').values({
-        id: jobId, customer_id: site.customer_id, site_id: site.id, group_id: group.groupId, client_request_id: clientRequestId, request_hash: requestHash,
-        mode: at ? 'scheduled' : options.link?.sourceJobId ? 'rewrite' : 'preview', source_job_id: options.link?.sourceJobId ?? null,
-        retry_of_job_id: options.link?.retryOfJobId ?? null, widget_origin: options.widgetOrigin ?? null,
-        translation_of_job_id: language?.translationOfJobId ?? null, is_translation: translation ? 1 : 0,
-        locale: values.locale, keyword: values.keyword, tone: values.tone, style: values.style,
-        target_words: values.length, use_research: options.useResearch ? 1 : 0, provider_code: resolved.providerCode, model_code: resolved.modelCode,
-        key_mode: resolved.keyMode, quota_mode: resolved.quotaMode, connection_encrypted: resolved.connection,
-        use_extra_credits: input.useExtraCredits === false ? 0 : 1,
-        generate_images: resolved.image ? 1 : 0, image_provider_code: resolved.image?.providerCode ?? null,
-        image_cover: resolved.image && images?.cover ? 1 : 0, inline_images: resolved.image ? images?.inline ?? 0 : 0,
-        image_model_code: resolved.image?.modelCode ?? null, image_connection_encrypted: resolved.image?.connection ?? null,
-        status, auto_deliver: input.autoDeliver ? 1 : 0, available_at: availableAt, scheduled_at: at,
-        publish_at: at && input.autoDeliver && options.publishAt !== false ? at : null, created_at: now,
-      }).execute()
-      await tx.insertInto('job_inputs').values({
-        keyword_brief: brief ? JSON.stringify(brief) : null,
-        job_id: jobId, instructions: values.instructions, exclude_content_ids: JSON.stringify([...new Set(options.excludeContentIds ?? [])]),
-        languages: language?.languages ? JSON.stringify(language.languages) : null,
-        translation_source: language?.translationSource ? JSON.stringify(language.translationSource) : null,
-      }).execute()
-      if (!group.hasOriginal && !translation && values.locale === group.originalLocale) {
-        await tx.updateTable('article_groups').set({ original_job_id: jobId }).where('id', '=', group.groupId).execute()
-      }
-      await reserveJob(tx, actor.mode, site.customer_id, jobId, when, resolved, input.useExtraCredits !== false)
-      await emit(tx, site.customer_id, jobId)
-      return { jobId, status, replayed: false }
-    })
+    return await withTransaction(db, job.write)
   } catch (error) {
     if (mysqlErrno(error) === ER_DUP_ENTRY) {
-      const existing = await replayJob(db, input.siteId, actor.customerId, clientRequestId, requestHash, options.widgetOrigin)
+      const existing = await job.replay(db)
       if (existing) return existing
     }
     throw error
   }
+}
+
+/** Số bài tối đa trong một lần tạo nhiều bài. */
+export const maxBulkJobs = 50
+
+/**
+ * Tạo nhiều bài trong một giao dịch: tạo được hết hoặc không tạo bài nào, để không có danh sách dở dang.
+ * Lỗi ghi rõ bài thứ mấy. Mỗi bài cần clientRequestId riêng; gửi lại cùng danh sách thì trả về các bài đã tạo.
+ */
+export async function createJobs(db: Database, actor: Actor, inputs: readonly CreateJobInput[], now = new Date(), options: CreateOptions = {}): Promise<CreatedJob[]> {
+  if (!inputs.length || inputs.length > maxBulkJobs) throw new UserError('invalid_input', `Mỗi lần tạo từ 1 đến ${maxBulkJobs} bài.`, 'invalid_request')
+  const named = (index: number, error: unknown) => {
+    if (!(error instanceof UserError)) return error
+    const keyword = String(inputs[index]!.keyword ?? '').trim()
+    return new UserError(error.code, `Bài ${index + 1} "${keyword.length > 60 ? keyword.slice(0, 60) + '…' : keyword}": ${error.message}`, error.apiCode, error.details)
+  }
+  const jobs = inputs.map((input, index) => {
+    try { return prepareJob(actor, input, now, options) } catch (error) { throw named(index, error) }
+  })
+  const run = () => withTransaction(db, async tx => {
+    const created: CreatedJob[] = []
+    for (const [index, job] of jobs.entries()) {
+      try { created.push(await job.write(tx)) } catch (error) { throw named(index, error) }
+    }
+    return created
+  })
+  try {
+    return await run()
+  } catch (error) {
+    // Cùng danh sách đang được ghi ở lần gửi khác: chạy lại để trả về các bài đã tạo.
+    if (mysqlErrno(error) === ER_DUP_ENTRY) return run()
+    throw error
+  }
+}
+
+/** Bản làm mới được chọn ghi đè bài cũ: mã bài trên website, dạng JSON để ghi vào target_id_post. */
+export async function updateTarget(tx: Tx, jobId: string): Promise<string | null> {
+  const inputs = await tx.selectFrom('job_inputs').select('update_id_post').where('job_id', '=', jobId).executeTakeFirst()
+  return inputs?.update_id_post == null ? null : JSON.stringify(inputs.update_id_post)
 }
 
 /** Số ảnh của bài đã tạo xong và lưu được tệp. */

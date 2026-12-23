@@ -233,7 +233,9 @@ Hai lựa chọn độc lập: **Viết ngay / Lên lịch**, và công tắc **
 
 | Trường | Quy định |
 |---|---|
+| Một bài / Nhiều bài | Hai nút chọn ở đầu mục. Ẩn khi form mở từ một kết quả phân tích từ khóa |
 | Từ khóa | Bắt buộc, tối đa 500 ký tự |
+| Danh sách từ khóa (Nhiều bài) | Mỗi dòng một từ khóa, tối đa 50 mỗi lần. Tự bỏ dòng trống và dòng trùng, báo số dòng đã bỏ. Mọi lựa chọn còn lại dùng chung cho cả lô |
 | Model AI | Danh sách có tìm kiếm. Gói Credit hiện thêm "Giữ 1.500 Credit" ở mỗi model |
 | Độ dài | Số nguyên 600–2.500 từ, hoặc thấp hơn theo gói. Mặc định 1.200 |
 | Giọng văn | Thân thiện, Chuyên nghiệp, Tư vấn, Thuyết phục, Trang trọng, Hài hước |
@@ -243,6 +245,13 @@ Hai lựa chọn độc lập: **Viết ngay / Lên lịch**, và công tắc **
 | Hướng dẫn thêm | Tùy chọn, tối đa 4.000 ký tự |
 
 **5. Tóm tắt trước khi gửi:** website, thời điểm, số bài hoặc Credit sẽ giữ. Giải thích ngắn: "Chỉ trừ chi phí AI phát sinh, phần dư được hoàn lại."
+
+**Nhiều bài**
+- Viết ngay: cả lô vào hàng chờ, viết lần lượt.
+- Lên lịch: chọn giờ của bài đầu tiên, số bài mỗi ngày (1–10) và khoảng cách giữa các bài trong ngày (30 phút đến 6 giờ, cả ngày phải nằm trong 24 giờ). Ngày sau lặp lại đúng các giờ của ngày đầu. Form hiện bảng xem trước giờ của từng từ khóa.
+- Tóm tắt hiện số bài, khoảng thời gian từ bài đầu đến bài cuối và mức giữ của cả lô. Nút ghi rõ số bài, ví dụ "Lên lịch 12 bài".
+- Tạo được hết hoặc không bài nào: một từ khóa lỗi thì cả lô không được tạo, lỗi ghi rõ bài thứ mấy. Bấm lại cùng danh sách không tạo bài trùng.
+- Tạo xong ở lại form, báo "Đã lên lịch 12 bài" kèm liên kết Xem lịch (hoặc Xem danh sách bài), xóa danh sách và giữ các lựa chọn để tạo lô tiếp.
 
 **Tình huống cần vẽ**
 - **Chưa cài API tạo ảnh: ẩn hẳn ô tạo ảnh**, không để ô bị khóa. Viết bằng key riêng thì xét theo model ảnh riêng của khách đó.
@@ -266,12 +275,13 @@ Màn quan trọng nhất. Người dùng vào đây để **đọc bài và quy�
 |---|---|---|
 | Chờ đến lịch, chờ viết | Không có | Bật/tắt tự gửi, Hủy lịch, Xóa khỏi hàng chờ |
 | Đang viết | Không có, hiện dòng thời gian | Bật/tắt tự gửi |
-| Đã viết, chưa gửi | Gửi bài | Viết lại, Sao chép HTML, Xuất PDF, Xóa bài |
+| Đã viết, chưa gửi | Gửi bài | Sửa bài, Làm mới, Viết lại, Sao chép HTML, Xuất PDF, Xóa bài |
 | Đã viết, chờ đến giờ đăng | Không có, hiện giờ sẽ gửi | Hủy đăng (bài vẫn giữ trong CRM), Viết lại, Sao chép HTML, Xuất PDF |
 | Đã viết, website chưa cấu hình | Cấu hình webhook | Viết lại, Sao chép HTML, Xuất PDF, Xóa bài |
 | Đang giao | Không có | Sao chép HTML, Xuất PDF |
 | Lỗi giao | Gửi lại | Xem lỗi, Cấu hình webhook |
-| Đã giao | Không có | Viết lại, Sao chép HTML, Xuất PDF, Xóa bài |
+| Đã giao | Không có | Sửa bài, Làm mới, Viết lại, Gửi bản cập nhật, Sao chép HTML, Xuất PDF, Xóa bài |
+| Đã giao, đã sửa sau lần gửi gần nhất | Gửi bản cập nhật (trong ô "Website đang hiện bản cũ") | Như trên |
 | Lỗi viết | Viết lại | Xóa |
 
 Không xóa được bài đang viết, đang giao hoặc còn Credit chờ đối soát. Nút xóa bị khóa phải nói rõ lý do.
@@ -290,7 +300,7 @@ Không xóa được bài đang viết, đang giao hoặc còn Credit chờ đ�
 - **Liên kết nội bộ:** số ứng viên, số đã dùng, số bị loại, bảng chữ liên kết và URL.
 - **Bản gốc để dịch:** chỉ có ở bản dịch. Nên xem song song với bản dịch **[MỚI]**.
 
-**Tab 3. Giao bài:** từng lượt giao (Bài đã viết hoặc Báo lỗi viết), trạng thái, số lần gửi, mã HTTP, ID bài trên website, giờ xác nhận, lần thử tiếp theo, lịch sử từng lần gửi và lỗi.
+**Tab 3. Giao bài:** từng lượt giao (Bài đã viết, Bài làm mới, Bản cập nhật hoặc Báo lỗi viết; lượt ghi đè ghi rõ mã bài bị ghi đè), trạng thái, số lần gửi, mã HTTP, ID bài trên website, giờ xác nhận, lần thử tiếp theo, lịch sử từng lần gửi và lỗi.
 
 **Tab 4. Kỹ thuật (quản trị)**
 - Yêu cầu gốc: mã yêu cầu, mã của website, khách hàng, model, nguồn key, từ khóa, giọng văn, phong cách, độ dài, hướng dẫn thêm, các mốc giờ, liên kết tới bài nguồn.
@@ -299,13 +309,19 @@ Không xóa được bài đang viết, đang giao hoặc còn Credit chờ đ�
 
 **Hộp thoại Viết lại:** giải thích sẽ tạo phiên bản mới và giữ bản cũ; ô "Hướng dẫn viết lại" (tối đa 4.000 ký tự); với bài có ảnh, chọn "Dùng lại ảnh cũ" hoặc "Tạo ảnh mới"; thêm Base URL và API key nếu bài dùng key riêng.
 
+**Sửa bài:** mở từ nút Sửa bài của bài đã viết xong (không mở khi bài đang được gửi đi). Trang sửa gồm tiêu đề, tóm tắt, nội dung với thanh công cụ (đậm, nghiêng, H2, H3, đoạn, hai kiểu danh sách, gắn và gỡ liên kết, hoàn tác, làm lại, Lưu) luôn nằm trên màn hình khi cuộn, và cột bên: tiêu đề SEO, mô tả SEO, đường dẫn, từ khóa liên quan. Dán vào nội dung chỉ lấy chữ thường. Ảnh không hiện trong khung sửa: ảnh được ghép theo đề mục khi xem và khi gửi. Lưu không gọi AI, không trừ hạn mức, chấm lại điểm SEO. Mỗi lần lưu giữ bản trước đó trong "Các bản trước" (bản AI viết luôn được giữ, cùng 19 bản gần nhất), mỗi bản có nút Khôi phục. Rời trang khi chưa lưu thì hỏi lại. Hai người cùng sửa: người lưu sau được báo bài đã thay đổi.
+
+**Gửi bản cập nhật:** bài đã có trên website mà sửa trong CRM thì đầu trang hiện ô "Website đang hiện bản cũ" kèm nút Gửi bản cập nhật. Bản cập nhật ghi đè bài cũ trên website, không tạo bài mới. Website chưa nhận được thì hiện ô lỗi kèm lý do, bài cũ trên website giữ nguyên.
+
+**Hộp thoại Làm mới:** dành cho bài đã viết xong. AI rà lại bài: giữ chủ đề, đề mục còn đúng và đường dẫn, sửa chỗ đã cũ, bổ sung phần còn thiếu. Có ô "Hướng dẫn làm mới", lựa chọn tạo ảnh mới, mức giữ hạn mức như Viết lại. Bài đã có trên website: báo "bản làm mới ghi đè bài #mã" và có ô "Tự gửi đè lên bài cũ khi viết xong". Bài chưa có trên website: bản làm mới được gửi như bài mới. Bản cũ vẫn giữ trong CRM; danh sách bài ghi nguồn là "Làm mới".
+
 **Phân quyền:** khách cá nhân xem tab Bài viết và Giao bài. Tab Biên tập, nút Viết lại và Xuất PDF cho khách cá nhân là **[MỚI]**.
 
 ### 7.7 Giao bài (quản trị)
 
 Chế độ Chủ website không có màn này: lỗi giao hiện ở Thống kê và bộ lọc của Bài viết, lịch sử gửi nằm trong chi tiết bài.
 
-- **Cột:** bài viết, sự kiện (Bài đã viết, Báo lỗi viết), trạng thái, website, số lần gửi, mã HTTP, ID bài, đã giao lúc, lần thử tiếp theo, thao tác.
+- **Cột:** bài viết, sự kiện (Bài đã viết, Bài làm mới, Bản cập nhật, Báo lỗi viết), trạng thái, website, số lần gửi, mã HTTP, ID bài, đã giao lúc, lần thử tiếp theo, thao tác.
 - **Bộ lọc:** tìm kiếm **[MỚI]**, sự kiện, trạng thái, khách hàng, website, khoảng ngày.
 - **Thao tác:** Gửi lại, Xóa lượt giao. Gửi lại bài đã giao phải cảnh báo có thể tạo bài trùng.
 - **Chi tiết:** thông tin lượt giao, lỗi gần nhất, lịch sử gửi, liên kết về bài viết.

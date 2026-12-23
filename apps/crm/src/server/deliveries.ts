@@ -10,7 +10,7 @@ import { requirePage } from './session'
 export type DeliveryQuery = Record<string, string | string[] | undefined>
 export type DeliveryDetail = Awaited<ReturnType<typeof getDelivery>>
 export type DeliveryRow = Pick<DeliverySummary, 'id' | 'jobId' | 'keyword' | 'siteName' | 'siteDomain' | 'event' | 'status' | 'attemptCount'
-  | 'httpStatus' | 'errorMessage' | 'idPost' | 'nextAttemptAt' | 'deliveredAt'>
+  | 'httpStatus' | 'errorMessage' | 'idPost' | 'targetIdPost' | 'nextAttemptAt' | 'deliveredAt'>
 
 export async function deliveryContext() {
   const { session, env } = await requirePage('deliveries')
@@ -41,7 +41,7 @@ export async function deliveryData(params: DeliveryQuery) {
   let query = db.selectFrom('deliveries as d').innerJoin('jobs as j', 'j.id', 'd.job_id').innerJoin('sites as s', 's.id', 'j.site_id')
   if (siteId) query = query.where('j.site_id', '=', siteId)
   if (customerId) query = query.where('j.customer_id', '=', customerId)
-  if (event === 'article.ready' || event === 'article.failed') query = query.where('d.event', '=', event)
+  if (event === 'article.ready' || event === 'article.failed' || event === 'article.updated') query = query.where('d.event', '=', event)
   if (from) query = query.where('d.created_at', '>=', from)
   if (to) query = query.where('d.created_at', '<', new Date(to.getTime() + 86_400_000))
   if (q) {
@@ -74,7 +74,7 @@ export async function deliveryData(params: DeliveryQuery) {
     rows = await query.select([
       'd.id', 'd.job_id as jobId', 'j.keyword', 's.name as siteName', 's.domain as siteDomain', 'd.event', 'd.status', 'd.attempt_count as attemptCount',
       'd.http_status as httpStatus', 'd.error_message as errorMessage', 'd.next_attempt_at as nextAttemptAt', 'd.delivered_at as deliveredAt',
-      sql<string | number | null>`d.id_post`.as('idPost'),
+      sql<string | number | null>`d.id_post`.as('idPost'), sql<string | number | null>`d.target_id_post`.as('targetIdPost'),
     ]).orderBy('d.created_at', 'desc').orderBy('d.id', 'desc').limit(limit).offset(offset).execute()
   }
 
@@ -89,7 +89,7 @@ export async function deliveryData(params: DeliveryQuery) {
     }
   }
   // Lượt article.failed chỉ còn trong lịch sử cũ, không gửi lại.
-  const attempts = { 'article.ready': readyMaxAttempts, 'article.failed': 1 }
+  const attempts = { 'article.ready': readyMaxAttempts, 'article.failed': 1, 'article.updated': readyMaxAttempts }
   return { rows, detail, error, sites, customers, counts, page, offset, total, attempts, filters, retryMinutes: settings.retryMinutes }
 }
 

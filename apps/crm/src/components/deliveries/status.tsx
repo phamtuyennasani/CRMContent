@@ -4,7 +4,10 @@ import type { DeliveryRow } from '@/server/deliveries'
 import { dateTime } from '@/components/providers/format'
 import styles from '@/app/(app)/giao-bai/deliveries.module.css'
 
-export const events = { 'article.ready': 'Bài đã viết', 'article.failed': 'Báo lỗi viết' }
+export const events = { 'article.ready': 'Bài đã viết', 'article.failed': 'Báo lỗi viết', 'article.updated': 'Bản cập nhật' }
+/** Lượt giao đầu tiên của bản làm mới ghi đè bài cũ trên website, không tạo bài mới. */
+export const eventName = (item: { event: keyof typeof events, targetIdPost: string | number | null }) =>
+  item.event === 'article.ready' && item.targetIdPost !== null ? 'Bài làm mới' : events[item.event]
 export const statuses = { pending: 'Chờ giao', sending: 'Đang giao', failed: 'Lỗi giao', delivered: 'Đã giao' }
 const tones = { pending: 'wait', sending: 'running', failed: 'error', delivered: 'success' } as const
 

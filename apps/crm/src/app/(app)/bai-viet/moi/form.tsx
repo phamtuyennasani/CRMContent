@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useState, useTransition } from 'react'
 import { ArrowRight, Check15, Minus, Plus16, Refresh } from '@/components/icons'
 import { Button, Card, Checkbox, Chip, DatePicker, Field, Meter, Notice, PageHeader, PasswordInput, Select, Switch, Textarea, TextInput, Topbar } from '@/components/ui'
+import { fitsInDay, gaps, maxBulk, maxPerDay, parseKeywords, spreadSchedule } from '@/components/articles/bulk'
 import { credit, date, language, number, stamp, time } from '@/components/articles/format'
 import { ProgressDialog } from '@/components/articles/progress-dialog'
 import type { Scope, WriterOptions } from '@/server/articles'
@@ -62,7 +63,7 @@ function ImagePlacement({ inline = false }: { inline?: boolean }) {
 }
 
 /** Chưa nhập từ khóa hay hướng dẫn thì chỉ là tùy chọn mặc định, chưa phải bản nháp. */
-const hasContent = (draft: { keyword?: string, instructions?: string }) => Boolean(draft.keyword?.trim() || draft.instructions?.trim())
+const hasContent = (draft: { keyword?: string, keywords?: string, instructions?: string }) => Boolean(draft.keyword?.trim() || draft.keywords?.trim() || draft.instructions?.trim())
 
 function forget(storage: string) {
   try { sessionStorage.removeItem(storage) } catch { /* Trình duyệt không cho lưu nháp. */ }
@@ -76,6 +77,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
     site: siteId, customer: initial.customer, request, keyword, locale, scheduled: false, when: '', auto: false,
     timing: 'publish', model: initial.model, length: String(Math.min(1200, initialLimit ?? 2500)), tone: 'Thân thiện', style: 'SEO',
     research: initial.research, cover: false, inline: false, inlineCount: '2', image: '', imageSource: '', instructions: '', source: 'service', extra: true,
+    bulk: false, keywords: '', perDay: '2', gap: '120',
   }
   const [draft, setDraft] = useState(defaultState)
   const [linked, setLinked] = useState(Boolean(analysis))
@@ -94,6 +96,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const [models, setModels] = useState<string[]>([])
   const [editingLength, setEditingLength] = useState(false)
   const [writing, setWriting] = useState('')
+  const [created, setCreated] = useState<{ count: number, scheduled: boolean } | null>(null)
   // Khóa cũ "crm:article:" còn giữ nháp của những bài đã viết xong (bản trước không xóa nháp khi tạo bài), nên không đọc lại.
   const storage = 'crm:draft:' + user + ':' + siteId
   const legacyStorage = 'crm:article:' + user + ':' + siteId
@@ -102,6 +105,8 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const when = draft.scheduled ? draft.when : ''
   const at = when ? new Date(when + ':00+07:00') : now
   const auto = !!site?.webhook && draft.auto
+  // Hẹn giờ đăng: bài được viết trước, đến đúng giờ hẹn mới gửi về website.
+  const publishing = draft.scheduled && auto && draft.timing === 'publish' && !scope.companyAdmin && !single
   const { balance, keys, imageModels } = options
   const plan = balance?.plan
   const sources = [
@@ -114,6 +119,13 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const credits = service && plan?.kind === 'credits'
   const max = service && plan && plan.kind !== 'own' ? plan.maxLength ?? 2500 : 2500
   const length = Number(draft.length)
+  // Nhiều bài: mỗi dòng một từ khóa, dùng chung mọi lựa chọn còn lại. Bài đang gắn với kết quả phân tích từ khóa thì chỉ viết một bài.
+  const bulk = draft.bulk && !attach
+  const list = parseKeywords(draft.keywords)
+  const count = bulk ? Math.max(1, list.keywords.length) : 1
+  const perDay = Math.min(maxPerDay, Math.max(1, Math.floor(Number(draft.perDay)) || 1))
+  const gap = gaps.includes(Number(draft.gap)) ? Number(draft.gap) : 120
+  const times = bulk && when ? spreadSchedule(at, list.keywords.length, perDay, gap) : []
   const tier = Math.min(2500, Math.max(600, Math.ceil(length / 100) * 100))
   const model = options.models.find(m => m.code === draft.model) ?? options.models.find(m => m.code === options.model)
   const key = keys.find(k => k.id === draft.model) ?? keys.find(k => k.isDefault) ?? keys[0]
@@ -136,6 +148,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const hold = credits ? images && serviceImage ? holdFor(image) : textHold : imageCredits ? holdFor(image)
     : service && plan?.kind === 'articles' ? 1 : null
   const holdCredits = credits || imageCredits
+  const holdAll = hold == null ? hold : Math.round(hold * count * 100) / 100
   const imageQuota = images && serviceImage ? options.imageQuota : null
   const quoteModel = service ? model?.code ?? '' : ''
   const quoteKey = JSON.stringify([draft.customer, when, tier, quoteModel])
@@ -143,22 +156,24 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
   const changing = !single && quoteKey !== quoted
   // Phần Credit của gói không đủ (cả gói hoặc trong ngày) lấy từ Credit mua thêm, nếu người viết không tắt.
   const bought = holdCredits ? balance?.extra.remaining ?? 0 : 0
-  const missing = hold && balance?.total
-    ? Math.max(0, Math.round((hold - Math.min(balance.total.remaining, balance.day?.remaining ?? Infinity)) * 100) / 100) : 0
+  // Nhiều bài rải lịch: giới hạn mỗi ngày tính theo từng ngày viết, máy chủ kiểm tra lúc tạo.
+  const dayLeft = bulk && when ? Infinity : balance?.day?.remaining ?? Infinity
+  const missing = holdAll && balance?.total ? Math.max(0, Math.round((holdAll - Math.min(balance.total.remaining, dayLeft)) * 100) / 100) : 0
   // Chỉ thiếu do giới hạn mỗi ngày thì hẹn sang ngày khác viết được.
-  const otherDay = !!hold && !!balance?.total && hold <= balance.total.remaining
+  const otherDay = !!holdAll && !!balance?.total && holdAll <= balance.total.remaining
   const extraHold = missing <= bought ? missing : 0
   // Đã tắt thì vẫn hiện, để người viết biết lựa chọn đó còn áp dụng khi đổi sang model nhẹ hơn.
   const chooseExtra = extraHold > 0 || (bought > 0 && !draft.extra)
   const planOnly = chooseExtra && !draft.extra
   const insufficient = missing > (planOnly ? 0 : bought)
-  const noImages = imageQuota && imageTotal > imageQuota.remaining
+  const noImages = imageQuota && imageTotal * count > imageQuota.remaining
   const problem = quoteError || (!site ? 'Chọn website để nhận bài.' : service && balance && !balance.active ? plan?.kind === 'none' ? 'Chưa có gói để viết bài.' : 'Ngày viết nằm ngoài thời hạn gói.'
     : !selected ? service ? 'Chưa có model viết bài phù hợp.' : 'Kết nối API key và chọn model viết bài.'
     : holdCredits && !hold ? 'Model chưa có giá Credit. Hãy chọn model khác.'
-    : insufficient && planOnly && extraHold ? `Credit của gói không đủ cho bài này. Bật Dùng Credit mua thêm, chọn model khác${otherDay ? ', giảm độ dài hoặc hẹn sang ngày khác' : ' hoặc giảm độ dài'}.`
-    : insufficient && holdCredits ? `Không đủ Credit. Chọn model khác, giảm độ dài hoặc ${scope.companyAdmin ? 'thêm Credit cho khách.' : 'liên hệ công ty để mua thêm Credit.'}`
-    : insufficient ? otherDay ? 'Đã hết lượt viết của ngày này. Hẹn sang ngày khác hoặc đổi nguồn thanh toán.' : 'Đã hết lượt viết của gói. Đổi nguồn thanh toán hoặc đăng ký gói mới.'
+    : insufficient && planOnly && extraHold ? `Credit của gói không đủ cho ${count > 1 ? number(count) + ' bài' : 'bài này'}. Bật Dùng Credit mua thêm, chọn model khác${otherDay ? ', giảm độ dài hoặc hẹn sang ngày khác' : ' hoặc giảm độ dài'}.`
+    : insufficient && holdCredits ? `Không đủ Credit${count > 1 ? ' cho ' + number(count) + ' bài' : ''}. Chọn model khác, giảm độ dài${count > 1 ? ', bớt từ khóa' : ''} hoặc ${scope.companyAdmin ? 'thêm Credit cho khách.' : 'liên hệ công ty để mua thêm Credit.'}`
+    : insufficient ? otherDay ? 'Đã hết lượt viết của ngày này. Hẹn sang ngày khác hoặc đổi nguồn thanh toán.'
+      : count > 1 ? `Gói không còn đủ lượt viết cho ${number(count)} bài. Bớt từ khóa, đổi nguồn thanh toán hoặc đăng ký gói mới.` : 'Đã hết lượt viết của gói. Đổi nguồn thanh toán hoặc đăng ký gói mới.'
     : noImages ? imageQuota.remaining > 0 ? `${imageQuota.monthly ? 'Tháng này' : 'Gói'} chỉ còn ${number(imageQuota.remaining)} ảnh. Bớt số ảnh hoặc bỏ chọn tạo ảnh.` : `Đã hết lượt tạo ảnh ${imageQuota.monthly ? 'tháng này' : 'của gói'}.` : '')
 
   function clear(...names: string[]) {
@@ -169,6 +184,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
     setDraft(current => ({ ...current, ...next }))
     setTouched(true)
     setError('')
+    setCreated(null)
     clear(...Object.keys(next), ...('scheduled' in next ? ['when'] : []), ...('source' in next ? ['baseUrl', 'apiKey'] : []))
   }
 
@@ -238,11 +254,16 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
       if (!baseUrl.trim()) found.baseUrl = 'Nhập Base URL.'
       if (!apiKey) found.apiKey = 'Nhập API key.'
     }
-    if (!draft.keyword.trim()) found.keyword = 'Nhập từ khóa.'
+    if (bulk) {
+      if (!list.keywords.length) found.keywords = 'Nhập ít nhất một từ khóa, mỗi dòng một từ khóa.'
+      else if (list.keywords.length > maxBulk) found.keywords = `Mỗi lần tối đa ${maxBulk} từ khóa, danh sách đang có ${number(list.keywords.length)}.`
+      else if (list.tooLong) found.keywords = `Từ khóa "${list.tooLong.slice(0, 40)}…" dài quá 500 ký tự.`
+      if (draft.scheduled && !fitsInDay(perDay, gap)) found.perDay = 'Các bài trong một ngày phải nằm trong 24 giờ. Giảm số bài mỗi ngày hoặc khoảng cách.'
+    } else if (!draft.keyword.trim()) found.keyword = 'Nhập từ khóa.'
     if (!selected) found.model = 'Chọn model viết bài.'
     if (!(length >= 600 && length <= max)) found.length = `Độ dài phải từ 600 đến ${number(max)} từ.`
     setFields(found)
-    const first = ['when', 'site', 'baseUrl', 'apiKey', 'keyword', 'model', 'length'].find(name => found[name])
+    const first = ['when', 'perDay', 'site', 'baseUrl', 'apiKey', 'keyword', 'keywords', 'model', 'length'].find(name => found[name])
     if (first) {
       setError('')
       ;(element.elements.namedItem(first) as HTMLElement | null)?.focus()
@@ -260,6 +281,17 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
           form.set('request', fresh)
           setDraft(current => ({ ...current, request: fresh }))
           result = await submitArticle(form)
+        }
+        if (result.count) {
+          // Cả danh sách đã vào hàng chờ: xóa danh sách, giữ các lựa chọn để tạo lô tiếp theo.
+          forget(storage)
+          setTouched(false)
+          setDraftStatus('')
+          setDraft(current => ({ ...current, keywords: '', request: crypto.randomUUID() }))
+          setCreated({ count: result.count, scheduled: draft.scheduled })
+          // Hạn mức vừa bị giữ cho cả lô: tính lại để số còn lại trên form đúng.
+          setQuoted('')
+          return
         }
         if (!result.id) { setError(result.error ?? offline); return }
         // Bài đã tạo thì không còn là nháp. Form vẫn giữ nội dung và nhận mã mới, để sửa và gửi lại nếu bài lỗi hoặc bị dừng.
@@ -286,10 +318,13 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
     setTouched(false)
     setDraft({ ...defaultState, site: draft.site, customer: draft.customer, keyword: '', request: crypto.randomUUID() })
   }
-  const button = draft.scheduled ? 'Lên lịch' : 'Viết ngay'
+  // Chưa nhập từ khóa nào thì chưa có số bài: nút và mức giữ nói theo từng bài.
+  const empty = bulk && !list.keywords.length
+  const button = bulk ? `${draft.scheduled ? 'Lên lịch' : 'Viết'} ${empty ? 'các' : number(count)} bài` : draft.scheduled ? 'Lên lịch' : 'Viết ngay'
   const title = (n: number, label: string) => <><span>0{n}</span>{label}</>
   const summary = [
-    ['Website', site?.domain], ['Thời điểm', when ? stamp(at) : button], ['Gửi bài', auto ? 'Tự gửi về website' : 'Giữ trong CRM'],
+    ['Website', site?.domain], ...(bulk ? [['Số bài', empty ? 'Chưa có từ khóa' : number(list.keywords.length) + ' bài']] : []),
+    ['Thời điểm', !when ? draft.scheduled ? 'Lên lịch' : 'Viết ngay' : times.length > 1 ? `${stamp(at)} đến ${stamp(times.at(-1)!)}` : stamp(at)], ['Gửi bài', auto ? 'Tự gửi về website' : 'Giữ trong CRM'],
     ['Model viết bài', service && model?.provider ? name + ' · ' + model.provider : name],
     ...(images ? [['Model tạo ảnh', serviceImage ? image?.label + ' · ' + image?.provider : options.ownImage]] : []),
     ['Độ dài · ảnh', `${number(length)} từ · ${images ? [draft.cover && '1 ảnh đại diện', draft.inline && `${inlineCount} ảnh trong bài`].filter(Boolean).join(' + ') : 'không ảnh'}`],
@@ -302,6 +337,7 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
       <input type="hidden" name="request" value={draft.request} />
       <input type="hidden" name="customer" value={draft.customer} />
       <input type="hidden" name="source" value={source} />
+      {bulk && <input type="hidden" name="bulk" value="1" />}
       {images && <input type="hidden" name="imageSource" value={imageSource} />}
       <input type="hidden" name="plan" value={plan?.kind ?? ''} />
       {holdCredits && plan?.kind === 'credits' && <><input type="hidden" name="rate" value={plan.creditValueVnd} /><input type="hidden" name="hold" value={hold ?? ''} /></>}
@@ -318,20 +354,36 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
           </div>
           {draft.scheduled && <div className={styles.schedule}>
             <input type="hidden" name="scheduled" value="1" />
-            <Field label="Ngày giờ hẹn (giờ Việt Nam)" required error={fields.when ?? fieldError(/giờ hẹn|hẹn giờ|ngày viết/i)}>
+            <Field label={bulk ? `Bài đầu tiên ${publishing ? 'đăng' : 'viết'} lúc (giờ Việt Nam)` : 'Ngày giờ hẹn (giờ Việt Nam)'} required error={fields.when ?? fieldError(/giờ hẹn|hẹn giờ|ngày viết/i)}>
               <DatePicker time name="when" value={draft.when} min={new Date()} onChange={when => patch({ when })} />
             </Field>
+            {bulk && <>
+              <Field label="Mỗi ngày" error={fields.perDay}>
+                <Select name="perDay" value={String(perDay)} onChange={e => patch({ perDay: e.target.value })}>
+                  {Array.from({ length: maxPerDay }, (_, index) => index + 1).map(n => <option key={n} value={n}>{n} bài</option>)}
+                </Select></Field>
+              {perDay > 1 && <Field label="Các bài cách nhau">
+                <Select name="gap" value={String(gap)} onChange={e => patch({ gap: e.target.value })}>
+                  {gaps.map(minutes => <option key={minutes} value={minutes}>{minutes < 60 ? minutes + ' phút' : minutes / 60 + ' giờ'}</option>)}
+                </Select></Field>}
+              {perDay === 1 && <input type="hidden" name="gap" value={gap} />}
+            </>}
             {auto && !scope.companyAdmin && !single && <Field label="Thời điểm viết">
               <Select name="timing" value={draft.timing} onChange={e => patch({ timing: e.target.value })}>
                 <option value="publish">Viết trước 15 phút, đăng đúng giờ hẹn</option>
                 <option value="start">Đến giờ mới viết, xong thì gửi</option>
               </Select></Field>}
           </div>}
+          {bulk && (times.length > 0 ? <ol className={styles.plan} aria-label={publishing ? 'Lịch đăng dự kiến' : 'Lịch viết dự kiến'}>
+            {times.slice(0, 4).map((time, index) => <li key={index}><span>{stamp(time)}</span>{list.keywords[index]}</li>)}
+            {times.length > 5 && <li><span>…</span>{number(times.length - 5)} bài nữa</li>}
+            {times.length > 4 && <li><span>{stamp(times.at(-1)!)}</span>{list.keywords.at(-1)}</li>}
+          </ol> : !draft.scheduled && <p className={styles.note}>Các bài vào hàng chờ ngay và được viết lần lượt.</p>)}
           <div className={styles.auto}>
             <Switch checked={auto} name="auto" disabled={!site?.webhook} onChange={e => patch({ auto: e.target.checked })}
               description={!site?.webhook ? <>Website chưa có webhook. {site && <Link href={'/website/' + site.id + '#webhook'}>Cấu hình webhook</Link>}</>
                 : !auto ? 'Bài giữ trong CRM. Bấm Gửi bài khi bạn muốn đăng.'
-                : draft.scheduled && draft.timing === 'publish' && !scope.companyAdmin && !single ? `Bài sẽ được gửi về ${site.domain} lúc ${when ? stamp(at) : 'đã hẹn'}.`
+                : publishing ? bulk ? `Mỗi bài được gửi về ${site.domain} đúng giờ trong lịch.` : `Bài sẽ được gửi về ${site.domain} lúc ${when ? stamp(at) : 'đã hẹn'}.`
                 : `${draft.scheduled ? 'Đến giờ hẹn mới viết. ' : ''}Viết xong gửi ngay về ${site.domain}.`}>
               Tự gửi về website khi viết xong
             </Switch>
@@ -383,13 +435,21 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
               Đã liên kết với <Link href={'/tu-khoa?id=' + encodeURIComponent(analysis)}>kết quả phân tích</Link>. AI sẽ tham khảo thông tin và góc viết đã chọn.{' '}
               <Button size={32} variant="ghost" onClick={() => setLinked(false)}>Bỏ liên kết</Button>
             </Notice> : keyword && <Notice>Đã điền từ khóa đề xuất. Bạn có thể chỉnh sửa trước khi viết.</Notice>}
-            <Field label="Từ khóa" required error={fields.keyword ?? fieldError(/từ khóa|ngôn ngữ/i)} className={styles.keyword} hint="Viết như câu người đọc gõ tìm trên Google"
-              counter={draft.keyword.length + '/500'} action={
+            {!attach && <div className={styles.sources} role="radiogroup" aria-label="Số bài">
+              {[false, true].map(many => <Chip key={String(many)} selected={draft.bulk === many} onClick={() => { if (draft.bulk !== many) patch({ bulk: many }) }}>
+                {many ? 'Nhiều bài' : 'Một bài'}</Chip>)}
+            </div>}
+            <Field label={bulk ? 'Danh sách từ khóa' : 'Từ khóa'} required error={(bulk ? fields.keywords : fields.keyword) ?? fieldError(/từ khóa|ngôn ngữ|^Bài \d+ /i)} className={styles.keyword}
+              hint={bulk ? `Mỗi dòng một từ khóa, mỗi từ khóa thành một bài.${list.duplicates ? ` Đã bỏ ${number(list.duplicates)} dòng trùng.` : ''}`
+                : 'Viết như câu người đọc gõ tìm trên Google'}
+              counter={bulk ? `${number(list.keywords.length)}/${maxBulk} bài` : draft.keyword.length + '/500'} action={
                 <Select compact aria-label="Ngôn ngữ bài viết" name="locale" value={draft.locale} onChange={e => patch({ locale: e.target.value })}>
                   {[...new Set(['vi', 'en', 'ja', 'ko', 'zh', 'de', 'fr', 'es', 'th', locale])].map(code =>
                     <option key={code} value={code}>{language(code)}</option>)}
                 </Select>}>
-              <TextInput name="keyword" maxLength={500} value={draft.keyword} onChange={e => patch({ keyword: e.target.value })} />
+              {bulk ? <Textarea name="keywords" rows={8} value={draft.keywords} onChange={e => patch({ keywords: e.target.value })}
+                placeholder={'cách chọn đàn guitar cho người mới\ncách thay dây đàn guitar\nbảo quản đàn guitar mùa nồm'} />
+                : <TextInput name="keyword" maxLength={500} value={draft.keyword} onChange={e => patch({ keyword: e.target.value })} />}
             </Field>
             <div className={styles.modelRow}>
               <div>
@@ -477,10 +537,11 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
       <Card title="Tóm tắt" className={styles.summary}>
         {summary.map(([label, content]) => <div className={styles.row} key={label}><span>{label}</span><b>{content || '—'}</b></div>)}
         {!single && <div className={styles.hold}>
-          {changing ? 'Đang tính hạn mức…' : hold != null ? <>Sẽ giữ trước<strong>{holdCredits ? credit(hold, 'up') : number(hold)} {holdCredits ? 'Credit' : 'bài'}{imageQuota ? ` + ${number(imageTotal)} ảnh` : ''}</strong>
+          {changing ? 'Đang tính hạn mức…' : hold != null && holdAll != null ? <>{empty ? 'Mỗi bài giữ trước' : 'Sẽ giữ trước'}<strong>{holdCredits ? credit(holdAll, 'up') : number(holdAll)} {holdCredits ? 'Credit' : 'bài'}{imageQuota ? ` + ${number(imageTotal * count)} ảnh` : ''}</strong>
+            {bulk && count > 1 && holdCredits && `${number(count)} bài, mỗi bài ${credit(hold, 'up')} Credit. `}
             {extraHold > 0 && !planOnly && `Lấy ${credit(extraHold, 'up')} Credit từ phần mua thêm. `}
             {holdCredits && (credits ? 'Chỉ trừ theo số token và ảnh đã dùng, phần dư được hoàn lại.' : 'Bài viết bằng key riêng, Credit chỉ dùng cho ảnh.')}</>
-            : imageQuota ? <>Sẽ giữ trước<strong>{number(imageTotal)} ảnh</strong>Chỉ trừ ảnh tạo được.</>
+            : imageQuota ? <>Sẽ giữ trước<strong>{number(imageTotal * count)} ảnh</strong>Chỉ trừ ảnh tạo được.</>
             : service ? plan?.kind === 'unlimited' ? 'Không giới hạn' : 'Chưa có báo giá' : 'Key riêng · Không trừ hạn mức'}
         </div>}
         {planOnly && <input type="hidden" name="extra" value="off" />}
@@ -490,6 +551,8 @@ export function CreateForm({ scope, initial, siteId, request, user, keyword, loc
         </Switch>}
         {(error || (!changing && problem)) && <Notice tone="error">{error || problem}
           {quoteError && <Button variant="secondary" size={32} onClick={() => setQuoted('')}>Thử lại</Button>}</Notice>}
+        {created && <Notice>Đã {created.scheduled ? 'lên lịch' : 'đưa vào hàng chờ'} {number(created.count)} bài.{' '}
+          <Link href={created.scheduled ? '/lich' : '/bai-viet'}>{created.scheduled ? 'Xem lịch' : 'Xem danh sách bài'}</Link></Notice>}
         <Button type="submit" size={48} loading={pending} disabled={changing || !!problem || testing || !loaded}>{button}<ArrowRight /></Button>
         <p>Mất kết nối khi gửi? Giữ nguyên nội dung và bấm lại, hệ thống không tạo bài trùng.</p>
       </Card>

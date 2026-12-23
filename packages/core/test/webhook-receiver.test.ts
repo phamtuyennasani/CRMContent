@@ -97,6 +97,35 @@ test.skipIf(!php)('từ chối chữ ký sai, yêu cầu cũ và sự kiện kh�
   expect((await fetch(url)).status).toBe(405)
 })
 
+test.skipIf(!php)('article.updated: chưa viết hàm cập nhật thì từ chối, đã viết thì ghi đè đúng bài và không tạo bài mới', async () => {
+  const [item] = JSON.parse(await article()) as [Record<string, unknown>]
+  const body = JSON.stringify([{ ...item, Title: 'Chọn đàn (đã sửa)', IdPost: 42 }])
+  // Code mẫu chưa viết crm_update_article: HTTP 400, CRM dừng gửi.
+  const unsupported = await send({ event: 'article.updated', eventId: 'u1', body })
+  expect(unsupported.status).toBe(400)
+  expect(unsupported.acknowledgement).toBeNull()
+
+  const source = readFileSync(join(dir, 'crm-webhook.php'), 'utf8')
+  const updating = source.replace(/function crm_update_article\(int\|string \$idPost, array \$article\): int\|string\|null\n\{[\s\S]*?\n\}/,
+    `function crm_update_article(int|string $idPost, array $article): int|string|null\n{\n    file_put_contents(__DIR__ . '/updated.json', json_encode(['id' => $idPost, 'article' => $article]));\n    return $idPost;\n}`)
+  expect(updating).not.toBe(source)
+  writeFileSync(join(dir, 'cap-nhat.php'), updating)
+  expect(spawnSync('php', ['-l', join(dir, 'cap-nhat.php')]).status).toBe(0)
+  const target = url.replace('crm-webhook.php', 'cap-nhat.php')
+  const update = (message: Partial<WebhookMessage> & { body: string }) => sendWebhook({
+    url: target, secret, event: 'article.updated', eventId: 'u2', jobId: 'job-1', clientRequestId: 'req-1', ...message }, { policy: { allowPrivate: true } })
+  const saves = () => readdirSync(dir).filter(name => name.startsWith('saved-')).length
+  const before = saves()
+  expect((await update({ body })).acknowledgement).toEqual({ success: true, id_post: 42 })
+  const stored = JSON.parse(readFileSync(join(dir, 'updated.json'), 'utf8'))
+  expect(stored).toMatchObject({ id: 42, article: { Title: 'Chọn đàn (đã sửa)', Image: { Url: '/uploads/crm/chon-dan-4cbd02c7eac1.webp' } } })
+  expect(stored.article.Content).toContain('<img src="/uploads/crm/thu-dan-4cbd02c7eac1.webp" alt="Thử">')
+  expect(saves()).toBe(before)
+  // Thiếu mã bài thì không đoán: từ chối, không tạo bài mới.
+  expect((await update({ eventId: 'u3', body: JSON.stringify([item]) })).status).toBe(400)
+  expect(saves()).toBe(before)
+})
+
 test.skipIf(!php)('code mẫu chưa dán khóa thì không nhận bài', async () => {
   const sample = join(dir, 'mau.php')
   writeFileSync(sample, webhookReceiverPhp({ secret: null, crmUrl: crm }))
@@ -187,4 +216,17 @@ echo json_encode($response->data);
   expect(existsSync(join(laravel, 'laravel-saved.json'))).toBe(false)
   expect((await sendWebhook({ ...message, eventId: 'l2', secret: 'sai' }, { policy: { allowPrivate: true } })).status).toBe(401)
   expect(webhookReceiverLaravel({ secret: null, crmUrl: crm })[0]!.code).toBe(`CRM_WEBHOOK_SECRET=${webhookSecretPlaceholder}`)
+
+  // Bản cập nhật: mặc định từ chối, viết hàm updateArticle thì ghi đè đúng bài.
+  const [item] = JSON.parse(message.body) as [Record<string, unknown>]
+  const update = { ...message, event: 'article.updated' as const, body: JSON.stringify([{ ...item, IdPost: 'bai-7' }]) }
+  expect((await sendWebhook({ ...update, eventId: 'l3' }, { policy: { allowPrivate: true } })).status).toBe(400)
+  const updating = controller.replace(/private function updateArticle\(int\|string \$idPost, array \$article\): int\|string\|null\n    \{[\s\S]*?\n    \}/,
+    `private function updateArticle(int|string $idPost, array $article): int|string|null\n    {\n        file_put_contents(__DIR__ . '/laravel-updated.json', json_encode(['id' => $idPost, 'title' => $article['Title']]));\n        return $idPost;\n    }`)
+  expect(updating).not.toBe(controller)
+  writeFileSync(join(laravel, 'CrmWebhookController.php'), updating)
+  expect(spawnSync('php', ['-l', join(laravel, 'CrmWebhookController.php')]).status).toBe(0)
+  expect((await sendWebhook({ ...update, eventId: 'l4' }, { policy: { allowPrivate: true } })).acknowledgement).toEqual({ success: true, id_post: 'bai-7' })
+  expect(JSON.parse(readFileSync(join(laravel, 'laravel-updated.json'), 'utf8'))).toEqual({ id: 'bai-7', title: 'Chọn đàn' })
+  expect(existsSync(join(laravel, 'laravel-saved.json'))).toBe(false)
 })

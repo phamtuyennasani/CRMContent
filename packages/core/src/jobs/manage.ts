@@ -68,7 +68,9 @@ export type SendAction = 'send' | 'retry' | 'configure' | null
 
 export interface JobDelivery {
   id: string
-  event: 'article.ready' | 'article.failed'
+  event: 'article.ready' | 'article.failed' | 'article.updated'
+  /** Mã bài trên website được ghi đè; null khi lượt này tạo bài mới. */
+  targetIdPost: string | number | null
   status: 'pending' | 'sending' | 'delivered' | 'failed'
   attemptCount: number
   idPost: string | number | null
@@ -91,6 +93,14 @@ export interface JobDetail extends JobSummary {
   deliveryHistoryRemoved: boolean
   deliveries: JobDelivery[]
   sendAction: SendAction
+  /** Mã bài trên website; null khi bài chưa từng được website xác nhận. */
+  publishedId: string | number | null
+  /** Lần sửa tay gần nhất trong CRM. */
+  editedAt: Date | null
+  /** Bài đã sửa sau lần gửi gần nhất, website chưa có bản này. */
+  unsentEdits: boolean
+  /** Gửi được bản cập nhật ghi đè bài trên website. */
+  canSendUpdate: boolean
 }
 
 const summaryColumns = ['id', 'site_id', 'customer_id', 'keyword', 'status', 'writing_stage', 'mode', 'key_mode', 'model_code', 'target_words',
@@ -173,18 +183,25 @@ export async function getJob(db: Database, actor: Actor, jobId: string, publicUr
   const inputs = await db.selectFrom('job_inputs').select('instructions').where('job_id', '=', jobId).executeTakeFirst()
   const composed = row.status === 'ready' ? await composeArticle(db, jobId, publicUrl) : null
   const list = composed?.images ?? await images(db, jobId, publicUrl)
-  const seo = composed ? await db.selectFrom('articles').select(['seo_score', 'seo_repair_status']).where('job_id', '=', jobId).executeTakeFirst() : undefined
-  const deliveries = await db.selectFrom('deliveries').select(['id', 'event', 'status', 'attempt_count', 'id_post', 'error_message', 'next_attempt_at', 'delivered_at'])
+  const seo = composed ? await db.selectFrom('articles').select(['seo_score', 'seo_repair_status', 'id_post', 'edited_at']).where('job_id', '=', jobId).executeTakeFirst() : undefined
+  const deliveries = await db.selectFrom('deliveries').select(['id', 'event', 'status', 'attempt_count', 'id_post', 'target_id_post', 'error_message', 'next_attempt_at', 'delivered_at'])
     .where('job_id', '=', jobId).orderBy('created_at').execute()
   const ready = deliveries.find(item => item.event === 'article.ready')
   const site = await db.selectFrom('sites').select(['webhook_url', 'webhook_secret_encrypted']).where('id', '=', row.site_id).executeTakeFirst()
   const sendable = row.status === 'ready' && !row.publication_canceled_at && !row.delivery_history_removed_at && (ready ? ready.status === 'failed' : !row.publish_at)
   const sendAction: SendAction = !sendable ? null : !site?.webhook_url || !site.webhook_secret_encrypted ? 'configure' : ready ? 'retry' : 'send'
+  const publishedId = (seo?.id_post ?? null) as string | number | null
+  const sent = deliveries.reduce<Date | null>((last, item) => item.delivered_at && (!last || item.delivered_at > last) ? item.delivered_at : last, null)
   return {
     ...toSummary(row), publishAt: row.publish_at, publicationCanceled: Boolean(row.publication_canceled_at), sendAction,
     deliveryHistoryRemoved: Boolean(row.delivery_history_removed_at),
+    publishedId, editedAt: seo?.edited_at ?? null,
+    unsentEdits: publishedId !== null && Boolean(seo?.edited_at && (!sent || seo.edited_at > sent)),
+    canSendUpdate: row.status === 'ready' && publishedId !== null && Boolean(site?.webhook_url && site.webhook_secret_encrypted)
+      && !deliveries.some(item => item.status === 'pending' || item.status === 'sending'),
     deliveries: deliveries.map(item => ({
       id: item.id, event: item.event, status: item.status, attemptCount: item.attempt_count, idPost: item.id_post as string | number | null,
+      targetIdPost: item.target_id_post as string | number | null,
       errorMessage: item.error_message, nextAttemptAt: item.next_attempt_at, deliveredAt: item.delivered_at,
     })),
     instructions: inputs?.instructions ?? null, tone: row.tone, style: row.style, locale: row.locale,
@@ -231,6 +248,16 @@ export interface RewriteInput {
   expectedBilling?: CreateOptions['expectedBilling']
   instructions?: string | null
   scheduleAt?: Date | null
+  /** Làm mới thay vì viết lại: cập nhật bài cũ, giữ đường dẫn; bài đã có trên website thì khi gửi sẽ ghi đè bài đó. */
+  refresh?: boolean
+}
+
+/** Mã bài trên website của bài này. Chưa có thì lấy của lần viết gần nhất cùng nhóm, cùng ngôn ngữ đã lên website. */
+export async function publishedPost(db: Database, job: { id: string, group_id: string, locale: string }): Promise<string | number | null> {
+  const rows = await db.selectFrom('jobs as j').innerJoin('articles as a', 'a.job_id', 'j.id').select(['j.id', 'a.id_post'])
+    .where('j.group_id', '=', job.group_id).where('j.locale', '=', job.locale).where('a.id_post', 'is not', null)
+    .orderBy('j.created_at', 'desc').orderBy('j.id').execute()
+  return ((rows.find(row => row.id === job.id) ?? rows[0])?.id_post ?? null) as string | number | null
 }
 
 /**
@@ -246,7 +273,9 @@ async function prepareRewrite(db: Database, actor: Actor, jobId: string, input: 
   if (!job) throw notFound('bài viết')
   if (!['ready', 'failed', 'canceled'].includes(job.status)) throw new UserError('conflict', 'Chỉ viết lại được bài đã xong, bị lỗi hoặc đã hủy.')
   const retry = job.status !== 'ready'
-  const inputs = await db.selectFrom('job_inputs').select(['instructions', 'languages', 'translation_source', 'exclude_content_ids']).where('job_id', '=', jobId).executeTakeFirst()
+  if (input.refresh && retry) throw new UserError('conflict', 'Chỉ làm mới được bài đã viết xong.')
+  const inputs = await db.selectFrom('job_inputs').select(['instructions', 'languages', 'translation_source', 'exclude_content_ids', 'refresh', 'update_id_post'])
+    .where('job_id', '=', jobId).executeTakeFirst()
   if (!inputs || (retry && ((job.mode === 'rewrite' && !job.source_job_id) || (job.is_translation && !inputs.translation_source)))) {
     throw new UserError('conflict', 'Thiếu dữ liệu nguồn để thử lại. Hãy tạo yêu cầu mới.')
   }
@@ -268,6 +297,9 @@ async function prepareRewrite(db: Database, actor: Actor, jobId: string, input: 
     link: retry ? { groupId: job.group_id, retryOfJobId: job.id, sourceJobId: job.source_job_id ?? undefined } : { groupId: job.group_id, sourceJobId: job.id },
     expectedModels: { text: !input.key ? job.model_code : undefined, image: generateImages ? request.imageModel : undefined },
     expectedBilling: input.expectedBilling,
+    // Thử lại bản làm mới bị lỗi thì vẫn là làm mới, vẫn ghi đè đúng bài đã chọn.
+    ...(input.refresh ? { refresh: { updateIdPost: await publishedPost(db, job) } }
+      : retry && inputs.refresh ? { refresh: { updateIdPost: inputs.update_id_post as string | number | null } } : {}),
     useResearch: Boolean(job.use_research),
     excludeContentIds: inputs.exclude_content_ids as string[] | undefined,
     language: {
@@ -279,8 +311,8 @@ async function prepareRewrite(db: Database, actor: Actor, jobId: string, input: 
   return { job, request, options }
 }
 
-export async function quoteRewrite(db: Database, actor: Actor, jobId: string, generateImages: boolean, now = new Date()) {
-  const { job, request, options } = await prepareRewrite(db, actor, jobId, { autoDeliver: false, generateImages })
+export async function quoteRewrite(db: Database, actor: Actor, jobId: string, generateImages: boolean, now = new Date(), refresh = false) {
+  const { job, request, options } = await prepareRewrite(db, actor, jobId, { autoDeliver: false, generateImages, refresh })
   if (generateImages && !job.generate_images) throw new UserError('invalid_input', 'Bài gốc không có yêu cầu tạo ảnh.')
   const billing = await quoteJob(db, actor, job.customer_id, request, now, options)
   // Chỉ hỏi khi khách có Credit mua thêm và lần viết này cần tới, hoặc bài gốc đã chọn không dùng.
@@ -292,12 +324,16 @@ export async function quoteRewrite(db: Database, actor: Actor, jobId: string, ge
     const hold = missing > 0 && missing <= balance.extra.remaining ? Math.round(missing * 100) / 100 : 0
     if (hold || (!use && balance.extra.remaining > 0)) extra = { hold, use }
   }
+  const publishedId = options.refresh?.updateIdPost ?? null
   return {
     billing, extra,
     textModel: job.model_code, ownText: request.key.source === 'own',
     imageModel: generateImages ? job.image_model_code : null, ownImage: generateImages && request.imageSource === 'own',
     images: generateImages ? Number(job.image_cover) + job.inline_images : 0,
-    canAutoDeliver: job.status === 'failed' && Boolean(job.auto_deliver) && !job.publication_canceled_at,
+    // Viết lại bài đã xong không tự gửi, để không đăng trùng. Bản làm mới ghi đè bài cũ nên tự gửi được.
+    canAutoDeliver: refresh ? publishedId !== null : job.status === 'failed' && Boolean(job.auto_deliver) && !job.publication_canceled_at,
+    /** Bản làm mới sẽ ghi đè bài có mã này trên website; null thì gửi như bài mới. */
+    publishedId,
   }
 }
 

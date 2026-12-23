@@ -167,7 +167,14 @@ Script chấm SEO riêng ở `/widget/v1/seo-score.js` cung cấp `window.SeoSco
 
 Bài có `status` là `ready` đã viết xong. Từ [báo cáo v5](07-seo-aeo-geo.md), nếu `seo_report.autoDeliveryHeld` là `true`, CRM đã dừng tự gửi để biên tập viên kiểm tra. Đọc `delivery_status` để biết tình trạng giao hiện tại, kể cả sau khi người dùng gửi thủ công.
 
-CRM chỉ gửi sự kiện `article.ready` cho bài viết thành công. Bài lỗi không phát webhook. Có thể xem mã lỗi và lý do trong CRM hoặc qua API trạng thái bài.
+CRM gửi sự kiện `article.ready` cho bài mới viết xong và `article.updated` cho bài đã có trên website. Bài lỗi không phát webhook. Có thể xem mã lỗi và lý do trong CRM hoặc qua API trạng thái bài.
+
+| `X-Article-Event` | Khi nào | Website làm gì |
+|---|---|---|
+| `article.ready` | Bài viết xong lần đầu, tự gửi hoặc bấm **Gửi bài** | Tạo bài, trả `id_post` |
+| `article.updated` | Bấm **Gửi bản cập nhật** sau khi sửa bài trong CRM, hoặc gửi bản **Làm mới** của bài đã đăng | Ghi đè bài có mã `IdPost`, trả lại cùng `id_post` |
+
+Thân yêu cầu của `article.updated` giống `article.ready`, thêm trường `IdPost` là mã bài website đã trả ở lần gửi đầu. Mỗi lần gửi bản cập nhật có `X-Event-Id` mới. Website chưa hỗ trợ thì trả HTTP 400: CRM dừng ngay, không gửi lại và không bao giờ tạo bài mới thay cho bản cập nhật. Code nhận bài cấp trước ngày có `article.updated` đã trả 400 cho sự kiện lạ nên không sinh bài trùng; cần lấy code mới ở **Website → Hướng dẫn** và viết hàm `crm_update_article` (PHP) hoặc `updateArticle` (Laravel) để nhận bản cập nhật.
 
 - Kiểm tra [chữ ký webhook](#webhook) trước khi xử lý. Ghi nhận `X-Event-Id` để tránh đăng trùng khi CRM gửi lại.
 - Nội dung là mảng một bài gồm `Title`, `SeoTitle`, `Content`, `Slug`, `Desc`, `Description`, `Keywords[]`, có thể kèm `FocusKeyword` và `PublishAt`. Ảnh đại diện nằm ở `Image: {Url, Alt}`. Mảng `Images[]` nếu có chứa tên tệp `FileName`, địa chỉ `Url` và dữ liệu WebP dạng Base64. Xem [cách lưu ảnh trên website](06-tao-anh.md#61-lưu-ảnh-từ-webhook-trên-website).

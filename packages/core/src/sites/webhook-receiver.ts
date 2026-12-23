@@ -54,6 +54,20 @@ function crm_save_article(array $article): int|string
     throw new RuntimeException('Chưa viết hàm crm_save_article trong file nhận bài.');
 }
 
+/**
+ * Ghi đè bài đã có trên website bằng bản vừa sửa hoặc làm mới trong CRM, trả về mã bài đó.
+ * $idPost là mã bài crm_save_article đã trả về trước đây. $article có cùng các trường như trên.
+ * Trả về null khi website chưa cập nhật được bài: CRM dừng gửi và báo lại ở trang bài viết.
+ */
+function crm_update_article(int|string $idPost, array $article): int|string|null
+{
+    // Ví dụ với PDO:
+    // $stmt = $pdo->prepare('UPDATE posts SET title = ?, summary = ?, content = ?, image = COALESCE(?, image) WHERE id = ?');
+    // $stmt->execute([$article['Title'], $article['Desc'], $article['Content'], $article['Image']['Url'] ?? null, $idPost]);
+    // return $idPost;
+    return null;
+}
+
 /** Khóa webhook của website. */
 const CRM_WEBHOOK_SECRET = ${quote(input.secret ?? webhookSecretPlaceholder)};
 
@@ -158,7 +172,7 @@ if (!hash_equals('sha256=' . hash_hmac('sha256', $signed, CRM_WEBHOOK_SECRET), c
 if (!ctype_digit($timestamp) || abs(time() - (int) $timestamp) > CRM_MAX_SKEW) {
     crm_respond(401, ['success' => false, 'error' => 'Yêu cầu quá cũ hoặc giờ máy chủ website bị lệch.']);
 }
-if ($event !== 'article.ready' || $eventId === '') {
+if (($event !== 'article.ready' && $event !== 'article.updated') || $eventId === '') {
     crm_respond(400, ['success' => false, 'error' => 'Sự kiện không hỗ trợ.']);
 }
 
@@ -183,12 +197,24 @@ try {
     if (!is_array($article)) {
         throw new InvalidArgumentException('Nội dung không có bài viết.');
     }
-    $id = crm_save_article(crm_store_images($article));
+    if ($event === 'article.updated') {
+        // CRM gửi lại bài đã có trên website: ghi đè bài có mã IdPost, không tạo bài mới.
+        $idPost = $article['IdPost'] ?? null;
+        if (!(is_int($idPost) && $idPost > 0) && !(is_string($idPost) && $idPost !== '' && strlen($idPost) <= 160)) {
+            crm_respond(400, ['success' => false, 'error' => 'Thiếu mã bài cần cập nhật.']);
+        }
+        $id = crm_update_article($idPost, crm_store_images($article));
+        if ($id === null) {
+            crm_respond(400, ['success' => false, 'error' => 'Website chưa cập nhật được bài: chưa viết hàm crm_update_article.']);
+        }
+    } else {
+        $id = crm_save_article(crm_store_images($article));
+    }
     if (is_string($id)) {
         $id = trim($id);
     }
     if (!(is_int($id) && $id > 0) && !(is_string($id) && $id !== '' && strlen($id) <= 160)) {
-        throw new UnexpectedValueException('Hàm crm_save_article phải trả về mã bài.');
+        throw new UnexpectedValueException('Hàm lưu bài phải trả về mã bài.');
     }
     file_put_contents($record, json_encode(['id_post' => $id, 'job_id' => crm_header('X-Job-Id'), 'saved_at' => date(DATE_ATOM)]));
     crm_respond(200, ['success' => true, 'id_post' => $id]);
@@ -269,6 +295,25 @@ class CrmWebhookController extends Controller
         throw new \\RuntimeException('Chưa viết hàm saveArticle trong CrmWebhookController.');
     }
 
+    /**
+     * Ghi đè bài đã có trên website bằng bản vừa sửa hoặc làm mới trong CRM, trả về mã bài đó.
+     * $idPost là mã bài saveArticle đã trả về trước đây. $article có cùng các trường như trên.
+     * Trả về null khi website chưa cập nhật được bài: CRM dừng gửi và báo lại ở trang bài viết.
+     */
+    private function updateArticle(int|string $idPost, array $article): int|string|null
+    {
+        // Ví dụ với model Post:
+        // $post = \\App\\Models\\Post::findOrFail($idPost);
+        // $post->update([
+        //     'title' => $article['Title'],
+        //     'summary' => $article['Desc'],
+        //     'content' => $article['Content'],
+        //     'image' => $article['Image']['Url'] ?? $post->image,
+        // ]);
+        // return $post->id;
+        return null;
+    }
+
     // ===== Không cần sửa phần dưới =====
 
     public function __invoke(Request $request): JsonResponse
@@ -291,13 +336,13 @@ class CrmWebhookController extends Controller
         if (!ctype_digit($timestamp) || abs(time() - (int) $timestamp) > 300) {
             return $this->fail(401, 'Yêu cầu quá cũ hoặc giờ máy chủ website bị lệch.');
         }
-        if ($event !== 'article.ready' || $eventId === '') {
+        if (($event !== 'article.ready' && $event !== 'article.updated') || $eventId === '') {
             return $this->fail(400, 'Sự kiện không hỗ trợ.');
         }
 
         $key = 'crm-webhook:' . hash('sha256', $eventId);
         try {
-            return Cache::lock($key . ':lock', 120)->block(10, function () use ($key, $raw, $request) {
+            return Cache::lock($key . ':lock', 120)->block(10, function () use ($key, $raw, $request, $event) {
                 // Lần gửi lại của bài đã lưu: trả đúng mã bài cũ, không tạo bài mới.
                 if (Cache::has($key)) {
                     return response()->json(['success' => true, 'id_post' => Cache::get($key)]);
@@ -307,12 +352,24 @@ class CrmWebhookController extends Controller
                 if (!is_array($article)) {
                     throw new \\InvalidArgumentException('Nội dung không có bài viết.');
                 }
-                $id = $this->saveArticle($this->storeImages($article));
+                if ($event === 'article.updated') {
+                    // CRM gửi lại bài đã có trên website: ghi đè bài có mã IdPost, không tạo bài mới.
+                    $idPost = $article['IdPost'] ?? null;
+                    if (!(is_int($idPost) && $idPost > 0) && !(is_string($idPost) && $idPost !== '' && strlen($idPost) <= 160)) {
+                        return $this->fail(400, 'Thiếu mã bài cần cập nhật.');
+                    }
+                    $id = $this->updateArticle($idPost, $this->storeImages($article));
+                    if ($id === null) {
+                        return $this->fail(400, 'Website chưa cập nhật được bài: chưa viết hàm updateArticle.');
+                    }
+                } else {
+                    $id = $this->saveArticle($this->storeImages($article));
+                }
                 if (is_string($id)) {
                     $id = trim($id);
                 }
                 if (!(is_int($id) && $id > 0) && !(is_string($id) && $id !== '' && strlen($id) <= 160)) {
-                    throw new \\UnexpectedValueException('Hàm saveArticle phải trả về mã bài.');
+                    throw new \\UnexpectedValueException('Hàm lưu bài phải trả về mã bài.');
                 }
                 Cache::forever($key, $id);
                 Log::info('[CRM webhook] Đã lưu bài', ['id_post' => $id, 'job_id' => $request->header('X-Job-Id')]);

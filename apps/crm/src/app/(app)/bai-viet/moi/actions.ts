@@ -3,13 +3,14 @@
 import { createHmac } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import {
-  ApiError, AuthError, createJob, maxInlineImages, previewConnection, ProviderError, sealOwnConnection, UserError, writingFields,
+  ApiError, AuthError, createJob, createJobs, maxInlineImages, previewConnection, ProviderError, sealOwnConnection, UserError, writingFields,
   type CreateOptions,
 } from '@crm/core'
 import { articleContext, writerOptions } from '@/server/articles'
 import { aiContext } from '@/server/ai'
 import { readProgress } from '@/server/progress'
 import { readWritingLive } from '@/server/writing'
+import { fitsInDay, gaps, maxBulk, maxPerDay, parseKeywords, spreadSchedule } from '@/components/articles/bulk'
 import { isDay } from '@/components/articles/format'
 
 function message(error: unknown) {
@@ -65,7 +66,8 @@ export async function checkKey(baseUrl: string, apiKey: string) {
   } catch (error) { return { error: message(error) } }
 }
 
-export async function submitArticle(form: FormData): Promise<{ id?: string, error?: string, reused?: boolean }> {
+/** Một bài: trả id. Nhiều bài (form có ô bulk): tạo được hết hoặc không bài nào, trả count. */
+export async function submitArticle(form: FormData): Promise<{ id?: string, count?: number, error?: string, reused?: boolean }> {
   const { db, actor, env, companyAdmin } = await articleContext()
   const field = (key: string) => String(form.get(key) ?? '')
   try {
@@ -87,9 +89,12 @@ export async function submitArticle(form: FormData): Promise<{ id?: string, erro
       throw new UserError('not_allowed', 'Không thể sử dụng key ảnh riêng của khách hàng.')
     }
     const options: CreateOptions = { useResearch: form.has('research'), publishAt: field('timing') === 'publish' }
-    if (companyAdmin && field('analysis')) options.keywordAnalysisId = field('analysis')
+    const list = form.has('bulk') ? parseKeywords(field('keywords')) : null
+    if (list && !list.keywords.length) throw new UserError('invalid_input', 'Nhập ít nhất một từ khóa, mỗi dòng một từ khóa.')
+    if (list && list.keywords.length > maxBulk) throw new UserError('invalid_input', `Tối đa ${maxBulk} từ khóa mỗi lần.`)
+    if (companyAdmin && field('analysis') && !list) options.keywordAnalysisId = field('analysis')
     const content = {
-      keyword: field('keyword'), tone: field('tone'), style: field('style'), length: Number(field('length')),
+      keyword: list ? list.keywords[0]! : field('keyword'), tone: field('tone'), style: field('style'), length: Number(field('length')),
       instructions: field('instructions'), locale: field('locale'),
     }
     if (content.instructions.length > 4000) throw new UserError('invalid_input', 'Hướng dẫn thêm tối đa 4.000 ký tự.')
@@ -116,6 +121,23 @@ export async function submitArticle(form: FormData): Promise<{ id?: string, erro
       ...(field('extra') === 'off' ? { useExtraCredits: false } : {}),
     }
     if (field('scheduled') && !input.scheduleAt) throw new UserError('invalid_input', 'Chọn ngày giờ hẹn.')
+    if (list) {
+      const perDay = Number(field('perDay'))
+      const gap = Number(field('gap'))
+      if (input.scheduleAt && !(Number.isInteger(perDay) && perDay >= 1 && perDay <= maxPerDay && gaps.includes(gap) && fitsInDay(perDay, gap))) {
+        throw new UserError('invalid_input', 'Số bài mỗi ngày hoặc khoảng cách giữa các bài không hợp lệ.')
+      }
+      const times = input.scheduleAt ? spreadSchedule(input.scheduleAt, list.keywords.length, perDay, gap) : null
+      // Mỗi bài một mã riêng lấy từ mã của form: bấm lại cùng danh sách thì không tạo bài trùng.
+      const inputs = list.keywords.map((keyword, index) => ({ ...input, keyword, clientRequestId: `${input.clientRequestId}:${index + 1}`, scheduleAt: times?.[index] ?? null }))
+      options.requestHash = createHmac('sha256', env.encryptionKey)
+        .update(JSON.stringify([inputs, options.useResearch, options.publishAt, source, field('baseUrl'), field('apiKey')])).digest('hex')
+      const created = await createJobs(db, actor, inputs, new Date(), options)
+      revalidatePath('/bai-viet')
+      revalidatePath('/')
+      revalidatePath('/lich')
+      return { count: created.length }
+    }
     options.requestHash = createHmac('sha256', env.encryptionKey)
       .update(JSON.stringify([input, options.useResearch, options.publishAt, source, field('baseUrl'), field('apiKey'),
         ...(options.keywordAnalysisId ? [options.keywordAnalysisId] : [])])).digest('hex')

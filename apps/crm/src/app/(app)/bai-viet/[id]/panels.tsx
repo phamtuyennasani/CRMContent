@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { SEO_LIMITS } from '@crm/core'
 import { Check11, External12, ImagePlaceholder34, Lock14, Spark18 } from '@/components/icons'
 import { Badge, Button, Card, EmptyState, StatusBadge, type Status } from '@/components/ui'
-import { CopyText, MainAction } from '@/components/articles/actions'
+import { ArticleAction, CopyText, MainAction } from '@/components/articles/actions'
 import { delivery, number, shortId, source, stamp, time } from '@/components/articles/format'
 import type { ArticleDetail } from '@/server/articles'
 import { AttemptList, CodeBlock, EditorialNav, JsonData, SeoChecklist, type Criterion } from './panels-client'
@@ -345,7 +345,10 @@ export function DeliveryLog({ data, selected, admin }: Props & { selected?: stri
       : waiting ? (job.autoDeliver ? 'Bài sẽ tự gửi về website khi viết xong.' : 'Bài viết xong sẽ chờ bạn bấm Gửi bài.') : 'Bài chưa được gửi về website.'} />
   }
   const current = deliveries.find(d => d.id === selected) ?? deliveries[0]!
-  const name = (event: string) => event === 'article.ready' ? 'Bài đã viết' : 'Báo lỗi viết'
+  const name = (d: { event: string, targetIdPost: string | number | null }) => d.event === 'article.updated' ? 'Bản cập nhật'
+    : d.event !== 'article.ready' ? 'Báo lỗi viết' : d.targetIdPost !== null ? 'Bài làm mới' : 'Bài đã viết'
+  // Tên sự kiện website nhận được: lượt có mã bài đích luôn là article.updated.
+  const wire = (d: { event: string, targetIdPost: string | number | null }) => d.targetIdPost !== null ? 'article.updated' : d.event
   const attempts = [...current.attempts].sort((a, b) => a.attemptedAt.getTime() - b.attemptedAt.getTime())
   const last = attempts.at(-1)
   const failedLast = last && (last.httpStatus == null || last.httpStatus >= 300 || !!last.errorMessage)
@@ -359,25 +362,27 @@ export function DeliveryLog({ data, selected, admin }: Props & { selected?: stri
         const list = [...d.attempts].sort((a, b) => a.attemptedAt.getTime() - b.attemptedAt.getTime())
         const [t, l] = delivery[d.status]
         return <Link key={d.id} scroll={false} replace href={`/bai-viet/${job.id}?tab=delivery&d=${d.id}`} aria-current={d.id === current.id ? 'true' : undefined}>
-          <strong>{name(d.event)}<Badge status={t}>{l}</Badge></strong>
-          <span>{d.event} · lần viết {shortId(job.id)}</span>
+          <strong>{name(d)}<Badge status={t}>{l}</Badge></strong>
+          <span>{wire(d)} · lần viết {shortId(job.id)}</span>
           <span>{[`${number(d.attemptCount)}/${number(extra.readyMaxAttempts)} lần`, d.httpStatus && 'HTTP ' + d.httpStatus,
             list[0] && (list.length > 1 ? `${brief(list[0].attemptedAt)}–${time(list.at(-1)!.attemptedAt)}` : brief(list[0].attemptedAt))].filter(Boolean).join(' · ')}</span>
         </Link>
       })}
-      <p className={styles.hint}>Mỗi lần viết xong hoặc viết lỗi tạo một lượt giao riêng. Bài đã viết tự gửi tối đa {extra.readyMaxAttempts} lần, cách nhau {extra.retryMinutes} phút.</p>
+      <p className={styles.hint}>Mỗi lần viết xong hoặc viết lỗi tạo một lượt giao riêng. Bài đã viết tự gửi tối đa {extra.readyMaxAttempts} lần, cách nhau {extra.retryMinutes} phút. Bản cập nhật ghi đè bài đã có trên website, không tạo bài mới.</p>
     </aside>
     <div className={styles.column}>
-      <Section id="luot-giao" title={`${name(current.event)} · lần viết ${shortId(job.id)}`}
-        description={`Sự kiện ${current.event} gửi tới webhook của ${row.domain}`}
-        actions={current.event === 'article.ready' && <div className="ui-actions"><MainAction row={row} admin={admin} /></div>}>
+      <Section id="luot-giao" title={`${name(current)} · lần viết ${shortId(job.id)}`}
+        description={`Sự kiện ${wire(current)} gửi tới webhook của ${row.domain}${current.targetIdPost !== null ? `, ghi đè bài #${current.targetIdPost}` : ''}`}
+        actions={current.event === 'article.ready' ? <div className="ui-actions"><MainAction row={row} admin={admin} /></div>
+          : current.event === 'article.updated' && current.status === 'failed' && job.canSendUpdate
+            && <div className="ui-actions"><ArticleAction ids={[job.id]} keyword={job.keyword} size={32} operation="update" label="Gửi lại bản cập nhật" /></div>}>
         <dl className={styles.facts}>
           <div><dt>Trạng thái</dt><dd><StatusBadge status={tone}>{label}</StatusBadge></dd></div>
           <div><dt>Số lần gửi</dt><dd>{number(current.attemptCount)}/{number(extra.readyMaxAttempts)}{current.status === 'failed' && ' · đã dừng tự gửi'}</dd></div>
           <div><dt>Mã HTTP gần nhất</dt><dd data-error={current.httpStatus != null && current.httpStatus >= 300 || (current.status === 'failed' && !!current.errorMessage) || undefined}>{current.httpStatus ? statusLine(current.httpStatus) : '—'}</dd></div>
-          <div><dt>ID bài trên website</dt><dd>{current.idPost ?? 'Chưa có'}</dd></div>
+          <div><dt>ID bài trên website</dt><dd>{current.idPost ?? current.targetIdPost ?? 'Chưa có'}</dd></div>
           <div><dt>Giờ xác nhận</dt><dd>{acknowledged ? stamp(acknowledged) : 'Chưa xác nhận'}</dd></div>
-          <div><dt>Lần thử tiếp theo</dt><dd>{current.nextAttemptAt ? stamp(current.nextAttemptAt) : current.status === 'failed' ? 'Hết lượt tự gửi, bấm Gửi lại'
+          <div><dt>Lần thử tiếp theo</dt><dd>{current.nextAttemptAt ? stamp(current.nextAttemptAt) : current.status === 'failed' ? current.event === 'article.updated' ? 'Đã dừng, bấm Gửi lại bản cập nhật' : 'Hết lượt tự gửi, bấm Gửi lại'
             : current.status === 'delivered' ? 'Không cần' : current.status === 'sending' ? 'Đang gửi' : '—'}</dd></div>
         </dl>
         {extra.webhookUrl ? <div className={styles.endpoint}><span>POST</span><code>{extra.webhookUrl}</code><CopyText text={extra.webhookUrl} label="địa chỉ webhook" /></div>
@@ -394,7 +399,7 @@ export function DeliveryLog({ data, selected, admin }: Props & { selected?: stri
           id: a.id, index: i + 1, at: stamp(a.attemptedAt), code: a.httpStatus, ok: !!a.httpStatus && a.httpStatus < 300 && !a.errorMessage,
           response: a.errorMessage || (a.httpStatus && a.httpStatus < 300 ? (a.idPost != null ? `Đã nhận · ID bài ${a.idPost}` : 'Đã nhận') : statusLine(a.httpStatus)),
           duration: seconds(a.attemptedAt, a.finishedAt),
-          sent: [`POST ${target}`, `X-Article-Event: ${current.event}`, `X-Event-Id: ${current.id}`, `X-Job-Id: ${job.id}`].join('\n'),
+          sent: [`POST ${target}`, `X-Article-Event: ${wire(current)}`, `X-Event-Id: ${current.id}`, `X-Job-Id: ${job.id}`].join('\n'),
           received: [a.httpStatus ? `HTTP/1.1 ${statusLine(a.httpStatus)}` : 'Không có phản hồi', a.idPost != null ? `ID bài: ${a.idPost}` : '', a.errorMessage ?? ''].filter(Boolean).join('\n'),
         })).reverse()} /> : <p className={styles.muted}>Chưa gửi lần nào.</p>}
       </Section>

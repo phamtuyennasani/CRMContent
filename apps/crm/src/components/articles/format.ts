@@ -44,8 +44,10 @@ const names: Record<string, string> = {
   th: 'ไทย', 'zh-CN': 'Tiếng Trung giản thể', lo: 'Tiếng Lào', km: 'Tiếng Khmer', ru: 'Tiếng Nga',
 }
 export const language = (code: string) => names[code] ?? code
-export function source(job: { mode: string, is_translation: number, retry_of_job_id: string | null }) {
+export function source(job: { mode: string, is_translation: number, retry_of_job_id: string | null, refresh?: number | null }) {
   if (job.is_translation) return 'Bản dịch'
+  // Làm mới bài đã đăng: cũng là một lần viết lại, nhưng gửi đè lên bài cũ trên website.
+  if (Number(job.refresh) === 1) return 'Làm mới'
   if (job.retry_of_job_id || job.mode === 'rewrite') return 'Viết lại'
   return job.mode === 'scheduled' ? 'Lên lịch' : 'Viết ngay'
 }

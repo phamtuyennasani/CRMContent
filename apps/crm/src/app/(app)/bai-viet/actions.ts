@@ -3,18 +3,19 @@
 import { revalidatePath } from 'next/cache'
 import {
   ApiError, AuthError, cancelJob, cancelPublication, deleteJob, getJob, mediaPrefix, ProviderError,
-  quoteRewrite, rewriteJob, sanitizeArticleContent, sendArticle, UserError,
+  quoteRewrite, rewriteJob, sanitizeArticleContent, sendArticle, sendUpdate, UserError,
 } from '@crm/core'
 import { articleContext } from '@/server/articles'
 
-export type Operation = 'cancel' | 'unpublish' | 'rewrite' | 'delete' | 'send' | 'retry' | 'copy'
+export type Operation = 'cancel' | 'unpublish' | 'rewrite' | 'refresh' | 'delete' | 'send' | 'retry' | 'update' | 'copy'
 type Result = { completed: string[], errors: string[], html?: string, newId?: string }
 
-export async function previewRewrite(id: string, images: boolean) {
+/** refresh: làm mới bài đã đăng thay vì viết lại. Báo giá kèm mã bài trên website sẽ được ghi đè. */
+export async function previewRewrite(id: string, images: boolean, refresh = false) {
   const { db, actor } = await articleContext()
-  if (typeof id !== 'string' || !id || id.length > 64 || typeof images !== 'boolean') return { error: 'Yêu cầu không hợp lệ.' }
+  if (typeof id !== 'string' || !id || id.length > 64 || typeof images !== 'boolean' || typeof refresh !== 'boolean') return { error: 'Yêu cầu không hợp lệ.' }
   try {
-    return { quote: await quoteRewrite(db, actor, id, images) }
+    return { quote: await quoteRewrite(db, actor, id, images, undefined, refresh) }
   } catch (error) {
     if (error instanceof UserError || error instanceof AuthError || error instanceof ApiError || error instanceof ProviderError) return { error: error.message }
     throw error
@@ -37,18 +38,21 @@ export async function manageArticles(operation: Operation, ids: string[], form: 
       else if (operation === 'send' || operation === 'retry') {
         const sent = await sendArticle(db, actor, id, { retry: operation === 'retry' })
         if (!sent.changed) throw new UserError('conflict', 'Bài đã có lượt giao. Mở chi tiết để xem trạng thái hoặc gửi lại.')
+      } else if (operation === 'update') {
+        await sendUpdate(db, actor, id)
       } else if (operation === 'delete') {
         await deleteJob(db, actor, id)
-      } else if (operation === 'rewrite') {
+      } else if (operation === 'rewrite' || operation === 'refresh') {
+        const refresh = operation === 'refresh'
         const generateImages = form.has('images')
-        const quote = await quoteRewrite(db, actor, id, generateImages)
+        const quote = await quoteRewrite(db, actor, id, generateImages, undefined, refresh)
         if (form.get('quote') !== JSON.stringify(quote)) {
           throw new UserError('conflict', 'Hãy mở lại biểu mẫu để kiểm tra model và hạn mức trước khi xác nhận.')
         }
         const instructions = String(form.get('instructions') ?? '').trim()
-        if (instructions.length > 4000) throw new UserError('invalid_input', 'Hướng dẫn viết lại tối đa 4.000 ký tự.')
+        if (instructions.length > 4000) throw new UserError('invalid_input', 'Hướng dẫn tối đa 4.000 ký tự.')
         const created = await rewriteJob(db, actor, id, {
-          autoDeliver: quote.canAutoDeliver && form.has('auto'), ...(instructions && { instructions }),
+          autoDeliver: quote.canAutoDeliver && form.has('auto'), ...(instructions && { instructions }), ...(refresh && { refresh }),
           generateImages, expectedBilling: quote.billing, ...(quote.extra ? { useExtraCredits: form.has('extra') } : {}),
         })
         result.newId = created.jobId

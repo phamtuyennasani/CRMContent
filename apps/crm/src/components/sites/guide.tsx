@@ -116,13 +116,14 @@ export function Guide({ publicUrl, tokenIssued, siteId }: { publicUrl: string, t
       text: 'Khi bài viết xong (tự gửi về website hoặc bấm Gửi bài trong CRM), CRM gửi một yêu cầu POST tới URL nhận bài khai báo ở bước 3 của tab Kết nối. URL phải truy cập được từ Internet, không chuyển hướng và trả lời trong 15 giây. Chỉ bài viết xong mới được gửi, bài viết lỗi không gửi webhook (xem lỗi trong CRM). Website viết bằng ngôn ngữ nào cũng nhận được, ví dụ bên dưới là một yêu cầu đầy đủ gồm header và nội dung JSON.',
       items: [
         ['Content-Type', 'application/json'],
-        ['X-Article-Event', 'Luôn là article.ready (bài đã viết xong). Giá trị khác thì bỏ qua.'],
+        ['X-Article-Event', 'article.ready: bài mới, website tạo bài. article.updated: bản sửa hoặc bản làm mới của bài đã gửi, website ghi đè bài có mã IdPost. Giá trị khác thì trả HTTP 400.'],
         ['X-Event-Id', 'Mã sự kiện, giữ nguyên ở mọi lần gửi lại. Dùng để bỏ qua lần gửi trùng.'],
         ['X-Job-Id', 'Mã bài viết trong CRM.'],
         ['X-Client-Request-Id', 'Mã yêu cầu lúc tạo bài.'],
         ['X-Timestamp', 'Thời điểm gửi, tính bằng giây Unix.'],
         ['X-Signature', 'sha256= và chữ ký HMAC-SHA256 dạng hex. Code dựng sẵn ở mục 6 và 7 tự kiểm, cách tự kiểm ở mục 8.'],
         ['Nội dung', 'Mảng gồm một bài như ví dụ. Image là ảnh đại diện. Images chứa ảnh đại diện và ảnh trong bài, kèm dữ liệu WebP dạng Base64. PublishAt chỉ có khi bài được hẹn giờ đăng.'],
+        ['IdPost', 'Chỉ có khi sự kiện là article.updated: mã bài website đã trả về (id_post) ở lần gửi đầu. Website cập nhật đúng bài đó rồi trả lại cùng mã. Chưa cập nhật được thì trả HTTP 400, CRM dừng gửi và không tạo bài trùng.'],
       ],
       code: `POST /crm-webhook.php HTTP/1.1
 Content-Type: application/json
@@ -160,7 +161,7 @@ X-Signature: sha256=3a7f...c91e
       text: 'Code dưới đây tự kiểm chữ ký, từ chối yêu cầu cũ, bỏ qua lần gửi trùng, lưu ảnh vào thư mục của website, thay đường dẫn ảnh trong bài và trả lời CRM. Website chỉ cần làm 4 việc rồi bài viết xong sẽ được gửi về tự động.',
       items: [
         ['Bước 1', 'Sao chép code, lưu thành file trên máy chủ website, ví dụ crm-webhook.php. Thư mục ảnh và thư mục crm-data cần quyền ghi.'],
-        ['Bước 2', 'Sửa thư mục ảnh (CRM_IMAGE_DIR, CRM_IMAGE_URL) và viết hàm crm_save_article để lưu bài vào cơ sở dữ liệu của website, trả về mã bài.'],
+        ['Bước 2', 'Sửa thư mục ảnh (CRM_IMAGE_DIR, CRM_IMAGE_URL) và viết hàm crm_save_article để lưu bài vào cơ sở dữ liệu của website, trả về mã bài. Viết thêm hàm crm_update_article để nhận bài sửa và bài làm mới từ CRM (ghi đè bài cũ).'],
         ['Bước 3', `Dán khóa webhook vào CRM_WEBHOOK_SECRET (thay ${webhookSecretPlaceholder}). Hoặc bấm "Code nhận bài" ở bước 3 của tab Kết nối để lấy code đã gắn sẵn khóa của website.`],
         ['Bước 4', 'Khai báo URL của file, ví dụ https://ten-mien/crm-webhook.php, ở bước 3 của tab Kết nối.'],
         ['Lưu ý', 'Cấp lại khóa webhook thì phải thay khóa trong file. Không đưa file có khóa lên kho mã công khai.'],
@@ -173,7 +174,7 @@ X-Signature: sha256=3a7f...c91e
       items: [
         ['Bước 1', `Thêm khóa webhook vào .env (thay ${webhookSecretPlaceholder}). Hoặc bấm "Code nhận bài" ở bước 3 của tab Kết nối, chọn Laravel để lấy dòng .env đã có khóa.`],
         ['Bước 2', 'Thêm cấu hình vào mảng trong config/services.php và route vào routes/web.php. Route đã bỏ kiểm tra CSRF vì yêu cầu đến từ CRM.'],
-        ['Bước 3', 'Tạo app/Http/Controllers/CrmWebhookController.php và viết hàm saveArticle để lưu bài, trả về mã bài.'],
+        ['Bước 3', 'Tạo app/Http/Controllers/CrmWebhookController.php và viết hàm saveArticle để lưu bài, trả về mã bài. Viết thêm hàm updateArticle để nhận bài sửa và bài làm mới từ CRM (ghi đè bài cũ).'],
         ['Bước 4', 'Chạy php artisan storage:link (một lần) và php artisan config:cache nếu website có cache cấu hình. Khai báo URL https://ten-mien/crm/webhook ở bước 3 của tab Kết nối.'],
         ['Lưu ý', 'Cache phải lưu bền (file, database hoặc redis, không dùng array) để bỏ qua đúng lần gửi trùng.'],
       ],
